@@ -7,7 +7,8 @@ Barefoot Dive is deployed as an assets-only Cloudflare Worker. It remains a clie
 - `wrangler.jsonc` names the `barefoot-dive` Worker, serves `dist/`, and declares `barefootdive.app` plus `www.barefootdive.app` as Custom Domains.
 - `public/_headers` applies the same security-header baseline as Barefoot Blender, plus the two Cloudflare Web Analytics hosts described below.
 - Wrangler is pinned in `package.json`; `npm run check:deploy` validates the built upload without publishing it.
-- `.github/workflows/ci.yml` runs `npm ci`, `npm run check`, and the Wrangler dry run for pull requests and `main` pushes. It does not deploy or hold Cloudflare credentials.
+- `.github/workflows/ci.yml` runs `npm ci`, a high-severity `npm audit --omit=dev` gate, `npm run check`, the scientific `verify:*` suites, the Wrangler dry run, browser smoke, the macOS phone/tablet/desktop visual suite (uploading diffs on failure), and unsigned Android and iOS compile gates for pull requests and `main` pushes. It does not deploy or hold Cloudflare credentials.
+- `.github/dependabot.yml` opens weekly grouped npm and GitHub Actions updates, with all security fixes grouped into one pull request so lockfile changes do not conflict.
 
 ## Cloudflare Workers Builds
 
