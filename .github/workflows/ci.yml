@@ -31,6 +31,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Run repository gate
         run: npm run check
 
@@ -74,6 +77,35 @@ jobs:
 
       - name: Run browser smoke tests
         run: npm run test:ui
+
+  visual-regression:
+    name: Visual regression
+    # The committed baselines are rendered on macOS with Google Chrome (see playwright.config.ts).
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run phone, tablet, and desktop visual suite
+        run: npm run test:visual
+
+      - name: Upload visual diffs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-diffs
+          path: test-results/playwright
+          retention-days: 7
 
   android-native:
     name: Android native smoke
