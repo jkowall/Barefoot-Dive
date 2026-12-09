@@ -7,6 +7,16 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      # Capacitor majors need one coordinated upgrade: core, cli, ios, and
+      # android together, plus the CapApp-SPM Swift package pin and native
+      # migration steps. Do those by hand instead of single-package bumps.
+      - dependency-name: "@capacitor/*"
+        update-types: ["version-update:semver-major"]
+      # typescript-eslint 8.x does not accept TypeScript 7 as a peer, so the
+      # bump fails npm ci (ERESOLVE). Remove once typescript-eslint supports 7.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       # Capacitor core, CLI, and platform packages must move together.
       capacitor:
