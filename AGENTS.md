@@ -50,6 +50,7 @@ src/
 ├── main.tsx        # Entry point and PWA registration
 ├── index.css       # Global visual system entry; imports src/styles/
 └── styles/         # Tokens, base, shell, controls, layout, results, profile, pages, motion
+scripts/            # Icon generation
 tests/ui/           # Playwright smoke and phone/tablet/desktop visual suites
 documentation/      # Architecture, calculations, flows, tests, tools, trust boundaries, and work briefs
 ios/                # Capacitor iOS project
@@ -73,6 +74,7 @@ npm run verify:cave         # Cave route/scenario suites
 npm run test:ui             # Playwright desktop smoke suite
 npm run test:visual         # Phone/tablet/desktop visual regression suite
 npm run test:visual:update  # Deliberately refresh committed visual baselines
+npm run icons               # Regenerate every logo, icon, and splash image from assets/logo.png
 npm run mobile:sync         # Build and sync the production bundle to both native shells
 ```
 
