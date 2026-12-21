@@ -37,7 +37,7 @@ const projectLinks = [
   { label: "Report an issue", href: "https://github.com/jkowall/Barefoot-Dive/issues/new" },
 ] as const;
 
-export function AppShell({ children, activeRoute, appVersion, engineVersion, navigation = defaultNavigation, onNavigate, onOpenSettings, title = "Barefoot Dive" }: {
+export function AppShell({ children, activeRoute, appVersion, engineVersion, navigation = defaultNavigation, onNavigate, onOpenSettings, title = "Barefoot Planner" }: {
   readonly children: ReactNode;
   readonly activeRoute: RouteKey;
   readonly appVersion: string;

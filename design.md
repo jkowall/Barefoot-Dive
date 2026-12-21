@@ -1,10 +1,10 @@
-# Barefoot Dive product specification
+# Barefoot Planner product specification
 
-Barefoot Dive is a planning-first sibling product to Barefoot Blender for technical OC and CCR divers. The current client-only implementation is an offline PWA plus Capacitor shells. Calculations stay local and pure; there is no remote calculation path.
+Barefoot Planner is a planning-first sibling product to Barefoot Blender for technical OC and CCR divers. The current client-only implementation is an offline PWA plus Capacitor shells. Calculations stay local and pure; there is no remote calculation path.
 
 ## Brand identity
 
-The Barefoot Dive mark uses the illustrated rope-badge language of Barefoot Blender while depicting technical dive planning: a barefoot diver with twin open-circuit cylinders reviews a stepped profile in a cave. The full warm-white artwork is stored at `assets/logo.png`; `assets/logo-transparent.png` is the background-free production cutout used to create dark-field launcher and splash variants.
+The Barefoot Planner mark uses the illustrated rope-badge language of Barefoot Blender while depicting technical dive planning: a barefoot diver with twin open-circuit cylinders reviews a stepped profile in a cave. The full warm-white artwork is stored at `assets/logo.png`; `assets/logo-transparent.png` is the background-free production cutout used to create dark-field launcher and splash variants.
 
 Browser and PWA derivatives live in `public/` at 32, 64, 180, 192, and 512 pixels, with a separately padded 512-pixel maskable icon. The iOS app icon, Android legacy and adaptive launchers, and native splash images use the same cutout on the application navy (`#08111f`). Native icons retain the platform mask rather than baking rounded corners into the artwork.
 

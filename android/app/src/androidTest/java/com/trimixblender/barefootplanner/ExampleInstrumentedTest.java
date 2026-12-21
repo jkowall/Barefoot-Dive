@@ -1,4 +1,4 @@
-package com.trimixblender.barefootdive;
+package com.trimixblender.barefootplanner;
 
 import static org.junit.Assert.assertEquals;
 
@@ -12,9 +12,9 @@ import org.junit.runner.RunWith;
 public class ExampleInstrumentedTest {
 
     @Test
-    public void usesBarefootDiveApplicationId() {
+    public void usesBarefootPlannerApplicationId() {
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
 
-        assertEquals("com.trimixblender.barefootdive", appContext.getPackageName());
+        assertEquals("com.trimixblender.barefootplanner", appContext.getPackageName());
     }
 }

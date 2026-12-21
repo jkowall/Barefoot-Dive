@@ -1,5 +1,5 @@
 {
-  "name": "Barefoot Dive",
+  "name": "Barefoot Planner",
   "install": "bash .cursor/install.sh",
   "terminals": [
     {

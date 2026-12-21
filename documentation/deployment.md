@@ -1,6 +1,6 @@
 # Web deployment
 
-Barefoot Dive is deployed as an assets-only Cloudflare Worker. It remains a client-only application: calculations, Tank Bank records, and saved plans stay in the browser, and Cloudflare serves only the generated `dist/` bundle.
+Barefoot Planner is deployed as an assets-only Cloudflare Worker. It remains a client-only application: calculations, Tank Bank records, and saved plans stay in the browser, and Cloudflare serves only the generated `dist/` bundle.
 
 ## Repository configuration
 

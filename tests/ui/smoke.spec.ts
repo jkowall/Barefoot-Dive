@@ -6,7 +6,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("persists the safety acknowledgement and exposes every primary workspace", async ({ page }) => {
+  await expect(page).toHaveTitle("Barefoot Planner");
   await expect(page.getByRole("dialog", { name: /decision support/i })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /decision support/i })).toContainText("Barefoot Planner does not replace training");
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await expect(page.getByRole("heading", { name: "Plan", exact: true })).toBeVisible();
   await page.reload();

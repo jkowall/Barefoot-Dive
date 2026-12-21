@@ -1,6 +1,6 @@
-# Barefoot Dive
+# Barefoot Planner
 
-Barefoot Dive is an offline-first, client-only technical dive-planning PWA with Capacitor iOS and Android shells. It supports open-circuit (OC) and CCR planning with low and high setpoints, gas and reserve accounting (with or without cylinders), Tank Bank equipment records, saved local snapshots, and an experimental cave route/scenario workflow.
+Barefoot Planner is an offline-first, client-only technical dive-planning PWA with Capacitor iOS and Android shells. It supports open-circuit (OC) and CCR planning with low and high setpoints, gas and reserve accounting (with or without cylinders), Tank Bank equipment records, saved local snapshots, and an experimental cave route/scenario workflow.
 
 ## Implemented scope
 
