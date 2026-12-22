@@ -100,6 +100,18 @@ describe("verifyIdToken", () => {
     void stuck;
   });
 
+  it("keeps a new key when an older answer arrives after it", async () => {
+    const old = await createTestProvider("old");
+    let answerLate: (response: Response) => void = () => undefined;
+    const late = verifyIdToken(await old.sign(claims()), options({ fetcher: () => new Promise<Response>((resolve) => { answerLate = resolve; }) }));
+    const token = await provider.sign(claims());
+    expect((await verifyIdToken(token, options())).ok).toBe(true);
+    answerLate(Response.json(old.jwks));
+    expect((await late).ok).toBe(true);
+    expect((await verifyIdToken(token, options())).ok).toBe(true);
+    expect(fetches).toBe(1);
+  });
+
   it("does not put an empty key set in place of one that worked", async () => {
     const token = await provider.sign(claims());
     await verifyIdToken(token, options());

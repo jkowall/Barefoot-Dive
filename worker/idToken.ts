@@ -77,12 +77,16 @@ function maxAgeMs(cacheControl: string | null): number {
  * another one started. Only the keys themselves are shared.
  */
 async function loadKeys(url: string, fetcher: typeof fetch, now: number): Promise<CachedKeys> {
+  const before = keyCache.get(url);
   const response = await fetcher(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`key set fetch failed: ${response.status}`);
   const body = (await response.json()) as { keys?: unknown };
   const keys = Array.isArray(body.keys) ? (body.keys as Jwk[]) : [];
   // Never in place of keys that worked.
   if (keys.length === 0) throw new Error("key set is empty");
+  // Another request may have published its own meanwhile, with a new key this answer does not have yet.
+  const other = keyCache.get(url);
+  if (other !== undefined && other !== before) keys.push(...other.keys.filter((key) => !keys.some((mine) => mine.kid === key.kid)));
   const cached = { keys, fetchedAt: now, expiresAt: now + maxAgeMs(response.headers.get("cache-control")) };
   keyCache.set(url, cached);
   return cached;
