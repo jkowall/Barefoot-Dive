@@ -43,6 +43,11 @@ export function PlansIcon(props: IconProps) {
   return <Icon {...props}><rect height="11" rx="1.5" width="11" x="3" y="6" /><path d="M6.5 3.5h9a1.5 1.5 0 0 1 1.5 1.5v9" strokeOpacity=".6" /><path d="M6 10h5M6 13h3" /></Icon>;
 }
 
+/** Delete or remove: a bin. Sized to sit beside button text. */
+export function BinIcon(props: IconProps) {
+  return <Icon height="16" width="16" {...props}><path d="M3.5 5.5h13" /><path d="M8 5.5v-2h4v2" /><path d="m5 5.5.8 11h8.4l.8-11" /><path d="M8.5 9v4.5M11.5 9v4.5" /></Icon>;
+}
+
 /** Settings: a gear. */
 export function SettingsIcon(props: IconProps) {
   return <Icon {...props}><circle cx="10" cy="10" r="2.5" /><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4" /></Icon>;

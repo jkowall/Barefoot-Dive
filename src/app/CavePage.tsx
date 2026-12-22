@@ -20,6 +20,7 @@ import type { Diagnostic } from "../domain/types";
 import { barGauge, meters, seconds } from "../domain/units";
 import type { SavedPlansStore, TankBankStore } from "../storage";
 import {
+  BinIcon,
   CompletionNotice,
   FieldGroup,
   PageHeader,
@@ -151,7 +152,7 @@ function RouteEditor({
   return <article className="bf-route-editor" id={`cave-route-${route.id}`} ref={containerRef} tabIndex={-1}>
     <header className="bf-row-header">
       <div><p className="bf-eyebrow">PENETRATION LEG</p><h3>{route.id}</h3></div>
-      {onRemove && <ActionButton danger onClick={onRemove} quiet small>Remove</ActionButton>}
+      {onRemove && <ActionButton icon={<BinIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
     </header>
     <div className="bf-form-grid bf-form-grid--route">
       <FieldGroup label="Leg label"><input aria-label="Leg label" onChange={(event) => set("id", event.currentTarget.value)} value={route.id} /></FieldGroup>

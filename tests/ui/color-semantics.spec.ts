@@ -59,3 +59,20 @@ test("Cave Review statuses are neutral when no error is present", async ({ page 
     await expect(metric(page, label)).toHaveAttribute("data-tone", "default");
   }
 });
+
+test("delete and remove buttons are neutral with a bin icon", async ({ page }) => {
+  const remove = page.getByRole("button", { name: "Remove", exact: true }).first();
+  const neutral = await textColor(page);
+  await expect(remove).toHaveCSS("color", neutral);
+  await expect(remove.locator("svg")).toBeVisible();
+
+  await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
+  await page.getByRole("button", { name: "Add cylinder" }).click();
+  await page.getByRole("button", { name: "Save cylinder" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete this cylinder?" });
+  const confirm = dialog.getByRole("button", { name: "Delete cylinder" });
+  await expect(confirm).toHaveCSS("color", neutral);
+  await expect(confirm.locator("svg")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+});

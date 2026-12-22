@@ -19,8 +19,6 @@
 .bf-button:not(:disabled):hover { border-color: var(--bf-accent-hover); background: var(--bf-accent-hover); }
 .bf-button--quiet { border-color: var(--bf-line-strong); color: var(--bf-text); background: var(--bf-surface-1); }
 .bf-button--quiet:not(:disabled):hover { border-color: var(--bf-line-strong); background: var(--bf-surface-2); }
-.bf-button--danger { border-color: var(--bf-danger); color: var(--bf-danger); background: transparent; }
-.bf-button--danger:not(:disabled):hover { border-color: var(--bf-danger); background: var(--bf-danger-bg); }
 .bf-button--sm { min-height: 44px; padding: 0 var(--bf-space-3); font-size: var(--bf-text-sm); }
 .bf-button:disabled { cursor: not-allowed; opacity: .45; }
 
@@ -171,8 +169,6 @@ ul.bf-field-group__error { display: grid; gap: var(--bf-space-1); margin: var(--
 .bf-dialog > p { margin-top: var(--bf-space-2); color: var(--bf-text-muted); line-height: 1.5; }
 .bf-dialog__input { display: grid; gap: var(--bf-space-1); margin-top: var(--bf-space-4); color: var(--bf-text-muted); font-size: var(--bf-text-sm); font-weight: 500; }
 .bf-dialog__actions { display: flex; justify-content: flex-end; gap: var(--bf-space-2); margin-top: var(--bf-space-5); }
-.bf-dialog__actions .bf-button--danger { color: var(--bf-bg); background: var(--bf-danger); }
-.bf-dialog__actions .bf-button--danger:not(:disabled):hover { background: var(--bf-danger); opacity: .9; }
 
 @media (min-width: 900px) {
   .bf-dialog-backdrop { place-items: center; }

@@ -4,6 +4,7 @@ import { calculateMOD } from "../calculations";
 import { DEFAULT_ENVIRONMENT } from "../domain/defaults";
 import type { CylinderRole } from "../domain/types";
 import {
+  BinIcon,
   CompletionNotice,
   ConfirmDialog,
   EmptyState,
@@ -311,7 +312,7 @@ export function TankBankPage({
                       Archive
                     </ActionButton>
                   )}
-                  <ActionButton danger small onClick={() => setConfirm(record)} quiet>
+                  <ActionButton icon={<BinIcon />} small onClick={() => setConfirm(record)} quiet>
                     Delete
                   </ActionButton>
                 </div>
@@ -581,7 +582,7 @@ export function TankBankPage({
         </Panel>
       )}
       <ConfirmDialog
-        danger
+        destructive
         confirmLabel="Delete cylinder"
         description={`Delete “${confirm?.name ?? "this cylinder"}” permanently from the local Tank Bank.`}
         onCancel={() => setConfirm(undefined)}

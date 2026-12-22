@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef } from "react";
-import { CaveIcon, PlanIcon, PlansIcon, SettingsIcon, TankIcon, ToolsIcon } from "./icons";
+import { BinIcon, CaveIcon, PlanIcon, PlansIcon, SettingsIcon, TankIcon, ToolsIcon } from "./icons";
 
+export { BinIcon } from "./icons";
 export { ProfileChart, type ProfileChartProps } from "./ProfileChart";
 export type { ChartSegmentInput, ReserveCrossingInput } from "./profileChartModel";
 
@@ -178,13 +179,13 @@ function useModalKeyboard<T extends HTMLElement>(open: boolean, onCancel: (() =>
   return onKeyDown;
 }
 
-export function ConfirmDialog({ open, title, description, confirmLabel = "Confirm", cancelLabel = "Cancel", danger, onConfirm, onCancel }: { readonly open: boolean; readonly title: string; readonly description: string; readonly confirmLabel?: string; readonly cancelLabel?: string; readonly danger?: boolean; readonly onConfirm?: () => void; readonly onCancel?: () => void }) {
+export function ConfirmDialog({ open, title, description, confirmLabel = "Confirm", cancelLabel = "Cancel", destructive = false, onConfirm, onCancel }: { readonly open: boolean; readonly title: string; readonly description: string; readonly confirmLabel?: string; readonly cancelLabel?: string; readonly destructive?: boolean; readonly onConfirm?: () => void; readonly onCancel?: () => void }) {
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const onKeyDown = useModalKeyboard(open, onCancel, dialogRef);
   if (!open) return null;
-  return <div className="bf-dialog-backdrop" role="presentation"><section aria-describedby={descriptionId} aria-labelledby={titleId} aria-modal="true" className="bf-dialog" onKeyDown={onKeyDown} ref={dialogRef} role="dialog"><h2 id={titleId}>{title}</h2><p id={descriptionId}>{description}</p><div className="bf-dialog__actions"><button className="bf-button bf-button--quiet" data-initial-focus onClick={onCancel} type="button">{cancelLabel}</button><button className={`bf-button ${danger ? "bf-button--danger" : ""}`} onClick={onConfirm} type="button">{confirmLabel}</button></div></section></div>;
+  return <div className="bf-dialog-backdrop" role="presentation"><section aria-describedby={descriptionId} aria-labelledby={titleId} aria-modal="true" className="bf-dialog" onKeyDown={onKeyDown} ref={dialogRef} role="dialog"><h2 id={titleId}>{title}</h2><p id={descriptionId}>{description}</p><div className="bf-dialog__actions"><button className="bf-button bf-button--quiet" data-initial-focus onClick={onCancel} type="button">{cancelLabel}</button><button className={`bf-button${destructive ? " bf-button--quiet" : ""}`} onClick={onConfirm} type="button">{destructive && <BinIcon />}{confirmLabel}</button></div></section></div>;
 }
 
 export function SavePlanDialog({ open, defaultName = "", onSave, onCancel }: { readonly open: boolean; readonly defaultName?: string; readonly onSave?: (name: string) => void; readonly onCancel?: () => void }) {

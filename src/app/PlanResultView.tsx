@@ -139,7 +139,7 @@ function ledgerRow(entry: GasLedgerEntry, preferences: UnitPreferences): GasLedg
     reserve,
     remaining,
     margin: entry.sufficient && entry.remainingVolumeL !== undefined && entry.reserveL !== undefined
-      ? `${volume(Math.max(0, entry.remainingVolumeL - entry.reserveL))} above reserve`
+      ? `${volume(Math.max(0, entry.remainingVolumeL - entry.reserveL))} above\u00a0reserve`
       : undefined,
     status: entry.sufficient ? "ok" : entry.reserveCrossing ? "short" : "warning",
   };

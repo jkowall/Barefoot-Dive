@@ -7,7 +7,7 @@ export function ActionButton({
   children,
   onClick,
   quiet = false,
-  danger = false,
+  icon,
   small = false,
   disabled = false,
   type = "button",
@@ -15,17 +15,17 @@ export function ActionButton({
   readonly children: ReactNode;
   readonly onClick?: () => void;
   readonly quiet?: boolean;
-  readonly danger?: boolean;
+  readonly icon?: ReactNode;
   readonly small?: boolean;
   readonly disabled?: boolean;
   readonly type?: "button" | "submit";
 }) {
   return <button
-    className={`bf-button${quiet ? " bf-button--quiet" : ""}${danger ? " bf-button--danger" : ""}${small ? " bf-button--sm" : ""}`}
+    className={`bf-button${quiet ? " bf-button--quiet" : ""}${small ? " bf-button--sm" : ""}`}
     disabled={disabled}
     onClick={onClick}
     type={type}
-  >{children}</button>;
+  >{icon}{children}</button>;
 }
 
 export function NumberField({
