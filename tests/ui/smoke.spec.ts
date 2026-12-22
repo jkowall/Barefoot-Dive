@@ -68,6 +68,19 @@ test("only the accept button closes the safety notice", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Calculate plan" })).toBeEnabled();
 });
 
+test("opens the safety notice at its start when it is longer than the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.reload();
+  const notice = page.getByRole("dialog", { name: /decision support/i });
+  await expect(notice.getByRole("heading", { name: /decision support/i })).toBeFocused();
+  await expect(notice.getByText("Before you plan", { exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await notice.evaluate((dialog) => dialog.scrollTop)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: /understand and accept/i }).click();
+  await expect(notice).toHaveCount(0);
+});
+
 test("keeps the safety-gated workspace and Settings controls accessible", async ({ page }) => {
   const safetyGate = page.getByRole("dialog", { name: /decision support/i });
   await expect(safetyGate).toBeVisible();
