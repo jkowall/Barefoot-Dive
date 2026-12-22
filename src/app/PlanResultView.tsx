@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Checkbox } from "barefoot-design";
 import type { DivePlan, DivePlanInput, GasLedgerEntry } from "../domain/types";
 import {
@@ -235,6 +235,7 @@ export function PlanResultView({
   readonly calculatedInput: DivePlanInput | undefined;
   readonly preferences: UnitPreferences;
   readonly stale?: boolean;
+  /** Offered beside the title. The Plan bar has the action instead when nothing in the plan is unsafe. */
   readonly onSave?: () => void;
   readonly title?: string;
   readonly completion?: ReactNode;
@@ -252,18 +253,30 @@ export function PlanResultView({
   readonly attentionDiagnostics?: readonly WarningItem[];
 }) {
   const showResult = plan !== undefined && !stale && statusNotice === undefined && attentionDiagnostics === undefined;
+  // The switches stand below the result, which leaves the page while a toggle recalculates and then
+  // comes back above them. Put them back where the diver's finger or focus was.
+  const includesRef = useRef<HTMLDivElement>(null);
+  const includesTop = useRef<number | undefined>(undefined);
+  const toggleGas = (key: string, included: boolean) => {
+    includesTop.current = includesRef.current?.getBoundingClientRect().top;
+    onToggleReviewGas?.(key, included);
+  };
+  useLayoutEffect(() => {
+    if (includesTop.current === undefined || !includesRef.current || statusNotice !== undefined) return;
+    if (!showResult && attentionDiagnostics === undefined) return;
+    window.scrollBy({ top: includesRef.current.getBoundingClientRect().top - includesTop.current, behavior: "instant" });
+    includesTop.current = undefined;
+  }, [attentionDiagnostics, showResult, statusNotice]);
   // One stable "Gases in this plan" panel keeps the same checkbox DOM across updating / current /
   // needs-attention so keyboard focus survives recalculation (ledger placement remounted them).
   const reviewIncludes = reviewGasSwitches && onToggleReviewGas && reviewGasSwitches.length > 0
     ? <Panel title="Gases in this plan">
-      <ReviewGasIncludes gases={reviewGasSwitches} onToggle={onToggleReviewGas} />
+      <div ref={includesRef}><ReviewGasIncludes gases={reviewGasSwitches} onToggle={toggleGas} /></div>
     </Panel>
     : null;
 
   return <section className="bf-results" aria-label={title}>
     {completion}
-    {/* Fixed slot so include checkboxes are not remounted when status/result siblings appear or leave. */}
-    {reviewIncludes}
     {statusNotice && <Panel eyebrow="Updating" title={title}>
       <p>{statusNotice}</p>
     </Panel>}
@@ -272,7 +285,7 @@ export function PlanResultView({
     </Panel>}
     {showResult && plan && <>
       <Panel
-        actions={onSave ? <ActionButton disabled={stale} onClick={onSave}>Save snapshot</ActionButton> : undefined}
+        actions={onSave ? <ActionButton disabled={stale} onClick={onSave} quiet>Save snapshot</ActionButton> : undefined}
         eyebrow={stale ? "Inputs changed · recalculate before saving" : plan.metadata.validationStatus}
         title={title}
       >
@@ -309,5 +322,7 @@ export function PlanResultView({
         <ScheduleAndLedger compact={compact} input={calculatedInput} plan={plan.bailoutPlan} preferences={preferences} title="Bailout" />
       </>}
     </>}
+    {/* Always the last slot, so include checkboxes are not remounted when status/result siblings appear or leave. */}
+    {reviewIncludes}
   </section>;
 }

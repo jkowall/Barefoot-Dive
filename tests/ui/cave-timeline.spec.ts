@@ -1,9 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openRows } from "./choose";
 
 async function openCave(page: Page) {
   await page.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
   await page.goto("/");
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await expect(page.getByRole("region", { name: "Cave route timeline" })).toBeVisible();
 }
 

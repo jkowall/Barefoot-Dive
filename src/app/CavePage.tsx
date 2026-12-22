@@ -22,6 +22,8 @@ import { barGauge, meters, seconds } from "../domain/units";
 import type { SavedPlansStore, TankBankStore } from "../storage";
 import {
   CompletionNotice,
+  FoldMark,
+  FoldTitle,
   FieldGroup,
   PageHeader,
   Panel,
@@ -30,6 +32,8 @@ import {
   SegmentedControl,
   WarningList,
   WorkspaceStatusBadge,
+  useFolds,
+  type Folds,
   type WarningItem,
 } from "../ui";
 import { ActionButton, DepthField, NumberField, SelectField, TextField } from "./controls";
@@ -83,7 +87,7 @@ import {
   pressureUnit,
   type UnitPreferences,
 } from "./helpers";
-import { PlannerEditor, readTankBank } from "./PlanPage";
+import { PlannerEditor, readTankBank, useForcedFold } from "./PlanPage";
 import { PlanResultView } from "./PlanResultView";
 import { resolvePlanInput, tankSourceSignature, type PlanDraft } from "./planning";
 import { invalidateForUnavailableSource, workspaceStatus, type WorkspaceStatus } from "./workspaceStatus";
@@ -118,6 +122,8 @@ const enteredLimitLabel = (
   ? "Entered limit"
   : "Gas-derived: every leg scaled together; failure scenarios not rechecked";
 
+const legFoldKey = (id: string) => `leg-${id}`;
+
 function RouteEditor({
   containerRef,
   route,
@@ -125,6 +131,9 @@ function RouteEditor({
   preferences,
   onChange,
   onRemove,
+  folds,
+  first,
+  added,
 }: {
   readonly containerRef?: Ref<HTMLElement>;
   readonly route: RouteDraft;
@@ -132,6 +141,11 @@ function RouteEditor({
   readonly preferences: UnitPreferences;
   readonly onChange: (next: RouteDraft) => void;
   readonly onRemove?: () => void;
+  readonly folds: Folds;
+  /** The first leg starts open, the others as rows. */
+  readonly first: boolean;
+  /** Just added: the page is about to scroll to it, so it opens. */
+  readonly added: boolean;
 }) {
   const set = <K extends keyof RouteDraft>(key: K, value: RouteDraft[K]) => onChange({ ...route, [key]: value });
   const stage = routeStageCylinder(route, cylinders);
@@ -145,16 +159,35 @@ function RouteEditor({
   const unsetNames = unset.map((cylinder) => `“${cylinder.name}”`);
   const unsetList = unsetNames.length < 2 ? unsetNames.join("") : `${unsetNames.slice(0, -1).join(", ")} and ${unsetNames.at(-1)}`;
   const checksRef = useRef<HTMLDivElement>(null);
+  const carried = cylinders.filter((cylinder) => routeCylinderAccess(route, cylinder) === "accessible").length;
+  const unit = depthUnit(preferences.depth);
+  const shown = (valueM: number) => depthFromCanonical(valueM, preferences.depth).toFixed(0);
+  const fold = useForcedFold(folds, legFoldKey(route.id), added || unset.length > 0, [
+    `${shown(route.distanceM)} ${unit}`,
+    `${shown(route.startDepthM)} to ${shown(route.endDepthM)} ${unit}`,
+    `${route.durationMinutes} min`,
+    `${route.propulsion}${route.stageAction === "none" ? "" : `, ${route.stageAction} stage`}`,
+    `${carried} of ${cylinders.length} cylinders`,
+  ].join(" · "), first);
+  const open = !fold || fold.open;
   const keepUnsetNotCarried = () => {
     onChange(withUnsetGasesKept(route, cylinders));
     // The button leaves with the notice; keep keyboard focus on the first gas it was about.
     checksRef.current?.querySelector<HTMLInputElement>(`[data-cylinder-id="${CSS.escape(unset[0].id)}"] input`)?.focus();
   };
-  return <article className="bf-route-editor" id={`cave-route-${route.id}`} ref={containerRef} tabIndex={-1}>
+  return <article className="bf-route-editor" data-fold={open ? "open" : "closed"} id={`cave-route-${route.id}`} ref={containerRef} tabIndex={-1}>
     <header className="bf-row-header">
-      <div><p className="bf-eyebrow">Penetration leg</p><h3>{route.id}</h3></div>
-      {onRemove && <ActionButton danger onClick={onRemove} quiet small>Remove</ActionButton>}
+      <div>
+        {open && <p className="bf-eyebrow">Penetration leg</p>}
+        <h3><FoldTitle fold={fold}>{route.id}</FoldTitle></h3>
+        {!open && <p className="bf-fold__summary">{fold?.summary}</p>}
+      </div>
+      <div className="bf-row-header__actions">
+        {open && onRemove && <ActionButton danger onClick={onRemove} quiet small>Remove</ActionButton>}
+      </div>
+      <FoldMark fold={fold} />
     </header>
+    {open && <>
     <div className="bf-form-grid bf-form-grid--route">
       <TextField label="Leg label" onChange={(next) => set("id", next)} value={route.id} />
       <DepthField label={`Start depth (${depthUnit(preferences.depth)})`} min={0} onChange={(value) => set("startDepthM", value)} units={preferences.depth} valueM={route.startDepthM} />
@@ -210,6 +243,7 @@ function RouteEditor({
           ? "Tick it if you carry it on this leg, or keep it not carried."
           : "Tick any you carry on this leg, or keep them not carried."}</Callout>
     </div>}
+    </>}
   </article>;
 }
 
@@ -276,6 +310,7 @@ export default function CavePage({
     selectedScenario,
     pendingRouteId,
   } = session;
+  const folds = useFolds();
   const [completion, setCompletion] = useState<CompletionEvent>();
   const [saveOpen, setSaveOpen] = useState(false);
   const completionRef = useRef<HTMLDivElement>(null);
@@ -421,6 +456,7 @@ export default function CavePage({
   }, [onSessionChange, reviewAvailable, session.view]);
 
   const updateRoute = (index: number, next: RouteDraft) => {
+    if (route[index]) folds.rename(legFoldKey(route[index].id), legFoldKey(next.id));
     onSessionChange((current) => {
       const updated = [...current.route];
       const previousId = updated[index]?.id;
@@ -508,6 +544,7 @@ export default function CavePage({
     onSessionChange((current) => ({ ...current, selectedScenario: index }));
   };
   const focusSetupRoute = (routeId: string) => {
+    folds.set(legFoldKey(routeId), true);
     const target = document.getElementById(`cave-route-${routeId}`);
     target?.scrollIntoView({
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
@@ -595,8 +632,11 @@ export default function CavePage({
             : status === "cylinder-shared"
               ? <ActionButton disabled>Resolve shared cylinder</ActionButton>
               : <ActionButton disabled>Fix inputs</ActionButton>;
+  // Saving is the next step only for a result with nothing unsafe in it. An unsafe one leads back to its inputs.
   const action = session.view === "review" && reviewAvailable
-    ? <ActionButton onClick={() => selectView("setup")} quiet>Edit inputs</ActionButton>
+    ? aggregateCaveUnsafe
+      ? <ActionButton onClick={() => selectView("setup")}>Edit inputs</ActionButton>
+      : <ActionButton onClick={() => setSaveOpen(true)}>Save cave snapshot</ActionButton>
     : setupAction;
   const caveStatusWarning = <WarningList items={[{
     id: "cave-experimental",
@@ -640,13 +680,19 @@ export default function CavePage({
       <WarningList items={diagnosticsToItems(resolved.diagnostics, preferences.depth)} title="Tank Bank sources unavailable" />
       <WarningList items={diagnosticsToItems(normalizedRoute.diagnostics, preferences.depth)} title="Shared Tank Bank cylinders" />
       <WarningList items={diagnosticsToItems(routeNotices, preferences.depth)} title="Leg cylinders to confirm" />
-      <PlannerEditor draft={draft} environment="cave" onChange={changeMode} preferences={preferences} showBottomTime={false} tankBank={tankBank} unavailableSources={resolved.unavailableSources} />
+      <div className="bf-fold-group">
+        <h2>Dive and gases</h2>
+        <PlannerEditor draft={draft} environment="cave" folds={folds} onChange={changeMode} preferences={preferences} showBottomTime={false} tankBank={tankBank} unavailableSources={resolved.unavailableSources} />
+      </div>
       <Panel actions={<ActionButton onClick={addLeg} quiet>Add route leg</ActionButton>} title="Penetration route">
         <CaveRouteTimeline model={timeline} onScenarioActivate={focusSetupScenario} onSegmentActivate={focusSetupRoute} preferences={preferences} />
         <CaveAccessTable cylinders={cylinders} preferences={preferences} route={route} />
         {route.map((leg, index) => <RouteEditor
           containerRef={leg.id === pendingRouteId ? pendingRouteRef : undefined}
+          added={leg.id === pendingRouteId}
           cylinders={cylinders}
+          first={index === 0}
+          folds={folds}
           key={leg.id}
           onChange={(next) => updateRoute(index, next)}
           onRemove={route.length > 1 ? () => removeRoute(index) : undefined}
@@ -719,7 +765,7 @@ export default function CavePage({
     </div> : calculatedIsCurrent && calculated ? <section aria-label="Calculated cave plan" className="bf-results">
       {completion && <CompletionNotice containerRef={completionRef} description={completion.description} key={completion.revision} label={completion.label} />}
       <Panel
-        actions={<ActionButton onClick={() => setSaveOpen(true)}>Save cave snapshot</ActionButton>}
+        actions={aggregateCaveUnsafe ? <ActionButton onClick={() => setSaveOpen(true)} quiet>Save cave snapshot</ActionButton> : undefined}
         eyebrow={`Experimental · ${aggregateCaveUnsafe ? "safety errors present" : "calculated route and scenarios"}`}
         title="Cave summary"
       >

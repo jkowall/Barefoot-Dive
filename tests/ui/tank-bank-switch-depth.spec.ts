@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { choose, openSettings } from "./choose";
+import { choose, editInputs, openRows, openSettings } from "./choose";
 
 async function acceptSafety(page: Page) {
   await page.getByRole("button", { name: /understand and accept/i }).click();
@@ -42,7 +42,7 @@ test("choosing an Oxygen Tank Bank cylinder fills Plan deco switch depth at 20 f
 
   await createOxygenDecoWithSwitch20ft(page);
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
-
+  await openRows(page);
   const switchDepth = oxygenSwitchDepth(page);
   // Default oxygen is already 20 ft; move it away so the Tank Bank copy is observable.
   await switchDepth.fill("70");
@@ -63,6 +63,7 @@ test("choosing the same cylinder for a Cave deco gas fills 20 ft", async ({ page
 
   await createOxygenDecoWithSwitch20ft(page);
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   const switchDepth = oxygenSwitchDepth(page);
   await switchDepth.fill("70");
   await page.getByLabel("Oxygen cylinder source", { exact: true }).selectOption({ label: "Oxygen stage · Oxygen" });
@@ -77,13 +78,14 @@ test("editing Tank Bank switch depth prompts Update plan and leaves the plan val
 
   await createOxygenDecoWithSwitch20ft(page);
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
+  await openRows(page);
   const switchDepth = oxygenSwitchDepth(page);
   await switchDepth.fill("70");
   await page.getByLabel("Oxygen cylinder source", { exact: true }).selectOption({ label: "Oxygen stage · Oxygen" });
   await expect(switchDepth).toHaveValue("20");
   await page.getByRole("button", { name: "Calculate plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
 
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
@@ -93,6 +95,7 @@ test("editing Tank Bank switch depth prompts Update plan and leaves the plan val
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
   await expect(page.getByRole("status").filter({ hasText: /^Source changed$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Update plan" })).toBeVisible();
+  await openRows(page);
   await expect(switchDepth).toHaveValue("20");
   await page.clock.fastForward(1_000);
   await expect(page.getByRole("status").filter({ hasText: /^Source changed$/ })).toBeVisible();
@@ -160,6 +163,7 @@ test("choosing an EAN50 bailout Tank Bank cylinder fills the CCR bailout switch 
 
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
   await choose(page.getByRole("group", { name: "Mode" }), "CCR");
+  await openRows(page);
 
   const switchDepth = page
     .locator(".bf-gas-editor")

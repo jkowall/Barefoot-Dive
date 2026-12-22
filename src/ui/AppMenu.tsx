@@ -12,7 +12,7 @@ function Apps() {
   </>;
 }
 
-/** Open state for the two menus, shared by the buttons in the top bar and in the rail. */
+/** Open state for the two menus, shared by the buttons in the top row and in a page's title row. */
 export function useAppMenu() {
   const [open, setOpen] = useState<MenuKind>();
   return { open, show: setOpen, close: () => setOpen(undefined) };
