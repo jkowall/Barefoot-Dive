@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
+import { Checkbox } from "barefoot-design";
 import type { DivePlan, DivePlanInput, GasLedgerEntry } from "../domain/types";
 import {
-  CheckInput,
   GasLedger,
   Panel,
   ProfileChart,
@@ -153,8 +153,8 @@ function ReviewGasIncludes({
   if (gases.length === 0) return null;
   return <ul className="bf-review-gas-includes">
     {gases.map((gas) => <li key={gas.key}>
-      <CheckInput
-        aria-label={`Include ${gas.name} in plan`}
+      <Checkbox
+        spokenLabel={`Include ${gas.name} in plan`}
         checked={gas.included}
         label="Include in plan"
         onChange={(included) => onToggle(gas.key, included)}

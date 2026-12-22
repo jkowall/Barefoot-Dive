@@ -8,14 +8,11 @@ import {
   CompletionNotice,
   ConfirmDialog,
   EmptyState,
-  FieldGroup,
   NumberInput,
   PageHeader,
   Panel,
   ResultMetric,
   SegmentedControl,
-  SelectInput,
-  TextInput,
   WarningList,
   type WarningItem,
 } from "../ui";
@@ -34,7 +31,7 @@ import {
   waterVolumeFromRatedCapacity,
   type UnitPreferences,
 } from "./helpers";
-import { ActionButton, OptionalDepthField } from "./controls";
+import { ActionButton, OptionalDepthField, SelectField, TextField } from "./controls";
 import { PLAN_STOP_INCREMENT_M } from "./planning";
 import {
   draftStateFromRecord,
@@ -228,37 +225,21 @@ export function TankBankPage({
             value={archived ? "archived" : "active"}
             onChange={(value) => setArchived(value === "archived")}
           />
-          <FieldGroup label="Search">
-            <TextInput
-              aria-label="Search tanks"
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Name, id, or gas"
-              value={search}
-            />
-          </FieldGroup>
-          <FieldGroup label="Role">
-            <SelectInput
-              aria-label="Filter by role"
-              onChange={(event) =>
-                setRole(event.target.value as CylinderRole | "")
-              }
-              value={role}
-            >
-              {roleOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </SelectInput>
-          </FieldGroup>
-          <FieldGroup label="Gas">
-            <TextInput
-              aria-label="Filter by gas"
-              onChange={(event) => setGas(event.target.value)}
-              placeholder="Gas name"
-              value={gas}
-            />
-          </FieldGroup>
+          <TextField
+            label="Search"
+            onChange={setSearch}
+            placeholder="Name, id, or gas"
+            spokenLabel="Search tanks"
+            value={search}
+          />
+          <SelectField label="Role" spokenLabel="Filter by role" onChange={setRole} options={roleOptions} value={role} />
+          <TextField
+            label="Gas"
+            onChange={setGas}
+            placeholder="Gas name"
+            spokenLabel="Filter by gas"
+            value={gas}
+          />
         </div>
       </Panel>
       {readError ? (
@@ -357,33 +338,18 @@ export function TankBankPage({
           eyebrow="Analyzer-first equipment record"
         >
           <div className="bf-form-grid">
-            <FieldGroup
-              label="Name"
+            <TextField
               error={errors.find((item) => item.includes("name"))}
-            >
-              <TextInput
-                aria-label="Cylinder name"
-                onChange={(event) =>
-                  setEditing({
-                    ...editing,
-                    draft: { ...editing.draft, name: event.target.value },
-                  })
-                }
-                value={editing.draft.name}
-              />
-            </FieldGroup>
-            <FieldGroup label="Gas name">
-              <TextInput
-                aria-label="Gas name"
-                onChange={(event) =>
-                  setEditing({
-                    ...editing,
-                    draft: { ...editing.draft, gasName: event.target.value },
-                  })
-                }
-                value={editing.draft.gasName}
-              />
-            </FieldGroup>
+              label="Name"
+              onChange={(name) => setEditing({ ...editing, draft: { ...editing.draft, name } })}
+              spokenLabel="Cylinder name"
+              value={editing.draft.name}
+            />
+            <TextField
+              label="Gas name"
+              onChange={(gasName) => setEditing({ ...editing, draft: { ...editing.draft, gasName } })}
+              value={editing.draft.gasName}
+            />
             <NumberInput
               hint={
                 units.cylinderCapacity === "imperial"
@@ -497,33 +463,21 @@ export function TankBankPage({
                 }
               />
             ))}
-            <FieldGroup label="Role">
-              <SelectInput
-                aria-label="Cylinder role"
-                onChange={(event) => {
-                  const nextRole = event.target.value as CylinderRole;
-                  const draft = {
-                    ...editing.draft,
-                    role: nextRole,
-                    ...(roleStoresSwitchDepth(nextRole)
-                      ? {}
-                      : { switchDepthM: undefined }),
-                  };
-                  setEditing({
-                    ...editing,
-                    draft,
-                  });
-                  revalidateSwitchDepth(draft);
-                }}
-                value={editing.draft.role}
-              >
-                {TANK_BANK_ROLES.map((item) => (
-                  <option key={item} value={item}>
-                    {item[0].toUpperCase() + item.slice(1)}
-                  </option>
-                ))}
-              </SelectInput>
-            </FieldGroup>
+            <SelectField
+              label="Role"
+              onChange={(role) => {
+                const draft = {
+                  ...editing.draft,
+                  role,
+                  ...(roleStoresSwitchDepth(role) ? {} : { switchDepthM: undefined }),
+                };
+                setEditing({ ...editing, draft });
+                revalidateSwitchDepth(draft);
+              }}
+              options={TANK_BANK_ROLES.map((item) => ({ value: item, label: item[0].toUpperCase() + item.slice(1) }))}
+              spokenLabel="Cylinder role"
+              value={editing.draft.role}
+            />
             {roleStoresSwitchDepth(editing.draft.role) && <>
               <OptionalDepthField
                 bound="max-ppo2"

@@ -56,11 +56,12 @@ function readSafetyAcknowledgement(): boolean {
 }
 
 function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?: string) => void }) {
-  // Not a native dialog: a browser can close one of those on a second Escape, and this must stay until it is accepted.
-  return <main className="bf-safety-gate">
-    <section aria-describedby="safety-description" aria-labelledby="safety-title" aria-modal="true" className="bf-dialog bf-dialog--inline" role="dialog"><div className="bf-dialog__panel">
-      <p className="bf-eyebrow bf-eyebrow--warning">Before you plan</p>
-      <h1 className="bf-dialog__title" id="safety-title">Decision support, not life-support equipment</h1>
+  return <DialogFrame focusSelector="[data-safety-accept]" mustAnswer open presentation="modal" titleId="safety-title">
+    <div aria-describedby="safety-description" aria-labelledby="safety-title" className="bf-dialog__panel bf-safety-notice" role="group">
+      <div>
+        <p className="bf-eyebrow bf-eyebrow--warning">Before you plan</p>
+        <h1 className="bf-dialog__title" id="safety-title">Decision support, not life-support equipment</h1>
+      </div>
       <p className="bf-dialog__description" id="safety-description">Barefoot Planner does not replace training, team procedures, a dive computer, analyzed gas, manufacturer limits, or independent plan verification. Cave outputs are experimental. Confirm every gas and cylinder before use.</p>
       <ul className="bf-safety-list">
         <li>I will independently verify the plan and contingency gas.</li>
@@ -69,7 +70,7 @@ function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?:
       </ul>
       <div className="bf-dialog__actions">
         <Button
-          autoFocus
+          data-safety-accept=""
           onClick={() => {
             try {
               localStorage.setItem(SAFETY_KEY, "true");
@@ -81,8 +82,8 @@ function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?:
           variant="primary"
         >I understand and accept</Button>
       </div>
-    </div></section>
-  </main>;
+    </div>
+  </DialogFrame>;
 }
 
 function SettingsDialog({
@@ -293,7 +294,7 @@ export default function App({ library, libraryError }: {
     { key: "cave", label: "Cave" },
     { key: "tools", label: "Tools" },
     { key: "tanks", label: "Tank bank" },
-    { key: "plans", label: "Saved plans", ...(savedCount > 0 ? { badge: savedCount } : {}) },
+    { key: "plans", label: "Saved plans", ...(savedCount > 0 ? { count: savedCount } : {}) },
   ];
   const reportError = useCallback((message: string) => setGlobalError(message), []);
   const refreshData = useCallback(() => setDataRevision((revision) => revision + 1), []);

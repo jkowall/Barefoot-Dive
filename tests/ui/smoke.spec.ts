@@ -51,6 +51,25 @@ test("persists the safety acknowledgement and exposes every primary workspace", 
   }
 });
 
+test("only the accept button closes the safety notice", async ({ page }) => {
+  const notice = page.getByRole("dialog", { name: /decision support/i });
+  const accept = notice.getByRole("button", { name: /understand and accept/i });
+  await expect(accept).toBeFocused();
+  for (let press = 0; press < 5; press += 1) await page.keyboard.press("Escape");
+  await expect(notice).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(notice).toBeVisible();
+  // A browser can close a dialog without asking, as Chrome does on a repeated Android back gesture.
+  await notice.evaluate((dialog: HTMLDialogElement) => dialog.close());
+  await expect(notice).toBeVisible();
+  await expect(accept).toBeFocused();
+  await expect(page.getByRole("button", { name: "Calculate plan" })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("barefoot-dive:safety-acknowledged"))).toBeNull();
+  await accept.click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Calculate plan" })).toBeEnabled();
+});
+
 test("keeps the safety-gated workspace and Settings controls accessible", async ({ page }) => {
   const safetyGate = page.getByRole("dialog", { name: /decision support/i });
   await expect(safetyGate).toBeVisible();
@@ -1452,7 +1471,7 @@ test("keeps every Tank Bank delete action inside its card and clickable", async 
 
     await deleteButton.click();
     await expect(page.getByRole("dialog", { name: "Delete this cylinder?" })).toBeVisible();
-    await page.getByRole("dialog").getByText("Cancel", { exact: true }).click();
+    await page.getByRole("button", { name: "Cancel" }).click();
   }
 });
 
@@ -1646,7 +1665,7 @@ test("uses the configured surface-gas units throughout Tools without rewriting c
   const confirmation = page.getByRole("dialog", { name: "Apply this exact change?" });
   await expect(confirmation).toContainText("ft³/min");
   await expect(confirmation).not.toContainText("L/min");
-  await confirmation.getByText("Keep checking", { exact: true }).click();
+  await confirmation.getByRole("button", { name: "Keep checking" }).click();
 
   await page.getByRole("button", { name: "All tools" }).click();
   await page.getByRole("button", { name: /^Gas Duration/ }).click();
