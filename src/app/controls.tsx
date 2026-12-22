@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { Button, Checkbox, DeleteIcon, SelectField as SharedSelectField, TextField as SharedTextField } from "barefoot-design";
+import { Button, Checkbox, DeleteIcon, InlineFlag, SelectField as SharedSelectField, TextField as SharedTextField, type SelectFieldProps, type TextFieldProps } from "barefoot-design";
 import type { Meters } from "../domain/types";
 import { NumberInput } from "../ui";
 import { depthInputStep, depthInputValue, resolveDepthEntry, type DepthEntryBound, type UnitPreferences } from "./helpers";
@@ -200,22 +200,20 @@ export function OptionalNumberField({
   />;
 }
 
-export function TextField(props: {
-  readonly label: string;
-  readonly value: string;
+export function TextField({ error, ...props }: Pick<TextFieldProps, "label" | "value" | "placeholder" | "spokenLabel" | "type"> & {
   readonly onChange: (value: string) => void;
+  readonly error?: string;
 }) {
-  return <SharedTextField {...props} />;
+  return <SharedTextField {...props} error={error && <InlineFlag tone="alert">{error}</InlineFlag>} />;
 }
 
-export function SelectField<T extends string>({ onChange, ...props }: {
-  readonly label: string;
+export function SelectField<T extends string>({ onChange, error, ...props }: Pick<SelectFieldProps, "label" | "hint" | "ref" | "spokenLabel"> & {
   readonly value: T;
-  readonly options: readonly { readonly value: T; readonly label: string }[];
+  readonly options: readonly { readonly value: T; readonly label: string; readonly disabled?: boolean }[];
   readonly onChange: (value: T) => void;
-  readonly hint?: string;
+  readonly error?: string;
 }) {
-  return <SharedSelectField {...props} onChange={(value) => onChange(value as T)} />;
+  return <SharedSelectField {...props} error={error && <InlineFlag tone="alert">{error}</InlineFlag>} onChange={(value) => onChange(value as T)} />;
 }
 
 export function ToggleField({ hint, ...props }: {

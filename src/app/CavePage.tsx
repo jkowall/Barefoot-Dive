@@ -8,7 +8,7 @@ import {
   type Ref,
   type SetStateAction,
 } from "react";
-import { Callout, type StatusTone } from "barefoot-design";
+import { Callout, Checkbox, type StatusTone } from "barefoot-design";
 import {
   calculateCavePlan,
   type CavePlanInput,
@@ -21,7 +21,6 @@ import type { Diagnostic } from "../domain/types";
 import { barGauge, meters, seconds } from "../domain/units";
 import type { SavedPlansStore, TankBankStore } from "../storage";
 import {
-  CheckInput,
   CompletionNotice,
   FieldGroup,
   PageHeader,
@@ -29,13 +28,11 @@ import {
   ResultMetric,
   SavePlanDialog,
   SegmentedControl,
-  SelectInput,
-  TextInput,
   WarningList,
   WorkspaceStatusBadge,
   type WarningItem,
 } from "../ui";
-import { ActionButton, DepthField, NumberField, SelectField } from "./controls";
+import { ActionButton, DepthField, NumberField, SelectField, TextField } from "./controls";
 import { CaveAccessTable } from "./CaveAccessTable";
 import { CaveRouteTimeline } from "./CaveRouteTimeline";
 import { collectCaveDiagnostics, formatCaveCeilingViolation } from "./caveDiagnostics";
@@ -152,7 +149,7 @@ function RouteEditor({
   const keepUnsetNotCarried = () => {
     onChange(withUnsetGasesKept(route, cylinders));
     // The button leaves with the notice; keep keyboard focus on the first gas it was about.
-    checksRef.current?.querySelector<HTMLInputElement>(`input[data-cylinder-id="${CSS.escape(unset[0].id)}"]`)?.focus();
+    checksRef.current?.querySelector<HTMLInputElement>(`[data-cylinder-id="${CSS.escape(unset[0].id)}"] input`)?.focus();
   };
   return <article className="bf-route-editor" id={`cave-route-${route.id}`} ref={containerRef} tabIndex={-1}>
     <header className="bf-row-header">
@@ -160,7 +157,7 @@ function RouteEditor({
       {onRemove && <ActionButton danger onClick={onRemove} quiet small>Remove</ActionButton>}
     </header>
     <div className="bf-form-grid bf-form-grid--route">
-      <FieldGroup label="Leg label"><TextInput aria-label="Leg label" onChange={(event) => set("id", event.currentTarget.value)} value={route.id} /></FieldGroup>
+      <TextField label="Leg label" onChange={(next) => set("id", next)} value={route.id} />
       <DepthField label={`Start depth (${depthUnit(preferences.depth)})`} min={0} onChange={(value) => set("startDepthM", value)} units={preferences.depth} valueM={route.startDepthM} />
       <DepthField label={`End depth (${depthUnit(preferences.depth)})`} min={0} onChange={(value) => set("endDepthM", value)} units={preferences.depth} valueM={route.endDepthM} />
       <NumberField label="Duration (min)" min={0.1} onChange={(durationMinutes) => set("durationMinutes", durationMinutes)} step={0.5} value={route.durationMinutes} />
@@ -177,33 +174,29 @@ function RouteEditor({
         options={[{ value: "none", label: "None" }, { value: "drop", label: "Drop" }, { value: "recover", label: "Recover" }]}
         value={route.stageAction}
       />
-      {route.stageAction !== "none" && <FieldGroup label="Stage cylinder">
-        <SelectInput
-          aria-label="Stage cylinder"
-          onChange={(event) => {
-            const id = event.currentTarget.value;
-            onChange(withStageCylinder(route, cylinders.find((cylinder) => cylinder.id === id)));
-          }}
-          value={stage?.id ?? ""}
-        >
-          <option value="">Select cylinder</option>
-          {cylinders.map((cylinder) => <option disabled={cylinder.gases.length > 1} key={cylinder.id} value={cylinder.id}>{cylinder.name}</option>)}
-        </SelectInput>
-      </FieldGroup>}
+      {route.stageAction !== "none" && <SelectField
+        label="Stage cylinder"
+        onChange={(id) => onChange(withStageCylinder(route, cylinders.find((cylinder) => cylinder.id === id)))}
+        options={[
+          { value: "", label: "Select cylinder" },
+          ...cylinders.map((cylinder) => ({ value: cylinder.id, label: cylinder.name, disabled: cylinder.gases.length > 1 })),
+        ]}
+        value={stage?.id ?? ""}
+      />}
     </div>
     <FieldGroup error={sharedNote} hint="A dropped stage must be absent after its drop point until a recovery leg." label="Cylinders accessible on this leg">
       <div className="bf-check-grid" ref={checksRef}>
         {cylinders.map((cylinder) => {
           const access = routeCylinderAccess(route, cylinder);
-          return <CheckInput
-            checked={access === "accessible"}
-            data-cylinder-id={cylinder.id}
-            disabled={cylinder.gases.length > 1}
-            key={cylinder.id}
-            label={cylinder.name}
-            mixed={access === "mixed"}
-            onChange={(checked) => onChange(withCylinderAccess(route, cylinder, checked, cylinders))}
-          />;
+          return <div data-cylinder-id={cylinder.id} key={cylinder.id}>
+            <Checkbox
+              checked={access === "accessible"}
+              disabled={cylinder.gases.length > 1}
+              label={cylinder.name}
+              onChange={(checked) => onChange(withCylinderAccess(route, cylinder, checked, cylinders))}
+              partly={access === "mixed"}
+            />
+          </div>;
         })}
       </div>
     </FieldGroup>
@@ -686,7 +679,7 @@ export default function CavePage({
               const trigger = scenarioTriggers[kind];
               const point = scenarioTriggerPoint(trigger, route);
               return <article className="bf-scenario-editor__item" id={`cave-scenario-${kind}`} key={kind} tabIndex={-1}>
-                <CheckInput
+                <Checkbox
                   checked={enabledScenarios.includes(kind)}
                   disabled={!applicability.applicable}
                   label={scenarioLabel(kind)}
@@ -695,11 +688,12 @@ export default function CavePage({
                 {!applicability.applicable && <p className="bf-scenario-editor__reason">{applicability.reason}</p>}
                 <p className="bf-scenario-editor__model">{scenarioModelLine(kind)}</p>
                 {applicability.applicable && <div className="bf-form-grid">
-                  <FieldGroup label={`${scenarioLabel(kind)} trigger leg`}>
-                    <SelectInput aria-label={`${scenarioLabel(kind)} trigger leg`} onChange={(event) => changeScenarioTrigger(kind, { targetLegId: event.currentTarget.value })} value={trigger.targetLegId}>
-                      {route.filter((leg) => applicability.eligibleLegIds.includes(leg.id)).map((leg) => <option key={leg.id} value={leg.id}>{leg.id}</option>)}
-                    </SelectInput>
-                  </FieldGroup>
+                  <SelectField
+                    label={`${scenarioLabel(kind)} trigger leg`}
+                    onChange={(targetLegId) => changeScenarioTrigger(kind, { targetLegId })}
+                    options={route.filter((leg) => applicability.eligibleLegIds.includes(leg.id)).map((leg) => ({ value: leg.id, label: leg.id }))}
+                    value={trigger.targetLegId}
+                  />
                   <DepthField
                     label={`${scenarioLabel(kind)} trigger distance (${depthUnit(preferences.depth)}; 0 = end of leg)`}
                     min={0}

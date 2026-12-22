@@ -1,10 +1,10 @@
 import { type ReactNode, type RefObject, useId, useState } from "react";
-import { AlertIcon, Button, CautionIcon, ConfirmDialog as SharedConfirmDialog, DeleteIcon, DialogFrame, StatusBadge, TextField, toneIcon, type MessageTone, type StatusTone } from "barefoot-design";
+import { AlertIcon, Button, CautionIcon, ConfirmDialog as SharedConfirmDialog, DeleteIcon, DialogFrame, NavBar, StatusBadge, TankIcon, TextField, toneIcon, type MessageTone, type StatusTone } from "barefoot-design";
 import { AppMenus, MenuButtons, useAppMenu, type AccountRow } from "./AppMenu";
-import { CaveIcon, PlanIcon, PlansIcon, TankIcon, ToolsIcon } from "./icons";
+import { CaveIcon, PlanIcon, PlansIcon, ToolsIcon } from "./icons";
 
 export { EmptyState } from "barefoot-design";
-export { CheckInput, FieldGroup, NumberInput, SegmentedControl, SelectInput, TextInput } from "./fields";
+export { FieldGroup, NumberInput, SegmentedControl } from "./fields";
 
 export { ProfileChart, type ProfileChartProps } from "./ProfileChart";
 export type { ChartSegmentInput, ReserveCrossingInput } from "./profileChartModel";
@@ -14,7 +14,8 @@ export type RouteKey = "plan" | "cave" | "tools" | "tanks" | "plans";
 export type NavigationItem = {
   readonly key: RouteKey;
   readonly label: string;
-  readonly badge?: string | number;
+  /** How many things wait there, shown when above zero. */
+  readonly count?: number;
 };
 
 const routeIcons: Record<RouteKey, () => ReactNode> = {
@@ -57,19 +58,16 @@ export function AppShell({ accountRow, children, activeRoute, appVersion, engine
   readonly title?: string;
 }) {
   const menu = useAppMenu();
-  const navigationButtons = (location: "rail" | "bottom") => (
-    <nav className={location === "bottom" ? "bf-nav bf-nav--bottom" : "bf-rail-nav"} aria-label="Primary navigation">
-      {navigation.map((item) => <button aria-current={item.key === activeRoute ? "page" : undefined} className={location === "bottom" ? "bf-nav__item" : "bf-rail-nav__item"} data-active={item.key === activeRoute ? "" : undefined} key={item.key} onClick={() => onNavigate?.(item.key)} type="button">
-        {routeIcons[item.key]()}<span>{item.label}</span>{item.badge !== undefined && <span className="bf-nav__badge">{item.badge}</span>}
-      </button>)}
-    </nav>
-  );
   return <div className="bf-app-shell">
     {/* First, so that a menu has closed and given the focus back before the Settings it leads to opens. */}
     <AppMenus accountRow={accountRow} links={projectLinks} menu={menu} name={diverName} onAddName={onAddName} onOpenSettings={onOpenSettings} />
     <aside className="bf-rail">
       <div className="bf-brand"><img alt="" aria-hidden="true" className="bf-brand__mark" src="/logo-64.png" /><strong>{title}</strong></div>
-      {navigationButtons("rail")}
+      <nav aria-label="Primary navigation" className="bf-rail-nav">
+        {navigation.map((item) => <button aria-current={item.key === activeRoute ? "page" : undefined} className="bf-rail-nav__item" data-active={item.key === activeRoute ? "" : undefined} key={item.key} onClick={() => onNavigate?.(item.key)} type="button">
+          {routeIcons[item.key]()}<span>{item.label}</span>{item.count !== undefined && item.count > 0 && <span className="bf-rail-nav__count">{item.count}</span>}
+        </button>)}
+      </nav>
       <div className="bf-rail__footer"><MenuButtons attention={accountRow?.attention} menu={menu} name={diverName} /></div>
     </aside>
     <div className="bf-workspace">
@@ -87,7 +85,12 @@ export function AppShell({ accountRow, children, activeRoute, appVersion, engine
         </nav>
       </footer>
     </div>
-    {navigationButtons("bottom")}
+    <NavBar
+      active={activeRoute}
+      items={navigation.map(({ key, label, count }) => ({ key, label, count, icon: routeIcons[key]() }))}
+      label="Primary navigation"
+      onNavigate={(key) => onNavigate?.(key as RouteKey)}
+    />
   </div>;
 }
 

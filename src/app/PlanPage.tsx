@@ -1,18 +1,15 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react";
-import { Callout, type StatusTone } from "barefoot-design";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react";
+import { Callout, Checkbox, type StatusTone } from "barefoot-design";
 import { calculateDivePlan } from "../engine/planner";
 import type { Diagnostic, GasRole, PlannerConventionId, StopGridId } from "../domain/types";
 import type { SavedPlansStore, TankBankStore, TankRecord } from "../storage";
 import {
-  CheckInput,
   CompletionNotice,
-  FieldGroup,
   GasChip,
   PageHeader,
   Panel,
   SavePlanDialog,
   SegmentedControl,
-  SelectInput,
   WarningList,
   WorkspaceStatusBadge,
   type WarningItem,
@@ -161,7 +158,6 @@ function GasEditor({
   readonly stopIncrementM: number;
 }) {
   const sourceRef = useRef<HTMLSelectElement>(null);
-  const sharedErrorId = useId();
   const selected = gasOnly ? undefined : tanks.find((tank) => tank.id === value.cylinderId);
   // One cylinder cannot supply two gases, so a record another active gas selects is named and not offered.
   const otherGases = (tankId: string) => (selectedBy.get(tankId) ?? []).filter((gas) => gas.key !== value.key);
@@ -207,7 +203,7 @@ function GasEditor({
         </div>}
       </div>
       <div className="bf-row-header__actions">
-        {switchable && <CheckInput aria-label={`Include ${gas?.name ?? value.name} in plan`} checked={included} label="Include in plan" onChange={(next) => change("enabled", next)} />}
+        {switchable && <Checkbox spokenLabel={`Include ${gas?.name ?? value.name} in plan`} checked={included} label="Include in plan" onChange={(next) => change("enabled", next)} />}
         {onRemove && <ActionButton danger onClick={onRemove} quiet small>Remove</ActionButton>}
       </div>
     </header>
@@ -230,23 +226,22 @@ function GasEditor({
       {switchDepthField}
     </div>}
     {included && !gasOnly && <div className="bf-form-grid bf-form-grid--gas">
-      <FieldGroup error={sharedError} errorId={sharedErrorId} label="Cylinder source">
-        <SelectInput
-          aria-describedby={sharedError ? sharedErrorId : undefined}
-          aria-invalid={sharedError ? true : undefined}
-          aria-label={`${value.name} cylinder source`}
-          onChange={(event) => onChange(withTankSourceSelection(value, event.currentTarget.value || undefined, tanks))}
-          ref={sourceRef}
-          value={value.cylinderId ?? ""}
-        >
-          {unavailable && <option disabled value={unavailable.cylinderId}>Unavailable · {unavailable.cylinderName ?? "selected cylinder"}</option>}
-          <option value="">Ad hoc plan cylinder</option>
-          {tanks.map((tank) => {
+      <SelectField
+        error={sharedError}
+        label="Cylinder source"
+        onChange={(next) => onChange(withTankSourceSelection(value, next || undefined, tanks))}
+        options={[
+          ...(unavailable ? [{ value: unavailable.cylinderId, label: `Unavailable · ${unavailable.cylinderName ?? "selected cylinder"}`, disabled: true }] : []),
+          { value: "", label: "Ad hoc plan cylinder" },
+          ...tanks.map((tank) => {
             const others = otherGases(tank.id);
-            return <option disabled={others.length > 0} key={tank.id} value={tank.id}>{tankSourceOptionLabel(tank, others)}</option>;
-          })}
-        </SelectInput>
-      </FieldGroup>
+            return { value: tank.id, label: tankSourceOptionLabel(tank, others), disabled: others.length > 0 };
+          }),
+        ]}
+        ref={sourceRef}
+        spokenLabel={`${value.name} cylinder source`}
+        value={value.cylinderId ?? ""}
+      />
       {selected || unavailable ? null : <>
         <TextField label="Gas name" onChange={(next) => change("name", next)} value={value.name} />
         <NumberField label="O₂ (%)" max={100} min={0} onChange={(next) => change("oxygenPercent", next)} step={0.1} value={value.oxygenPercent} />

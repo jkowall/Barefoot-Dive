@@ -1,17 +1,11 @@
 import { useId, useState } from "react";
-import { AppsIcon, AppSwitcher, CautionIcon, ExternalIcon, Menu, PersonIcon, SettingsIcon } from "barefoot-design";
-import { initialsOf } from "./initials";
+import { AppsIcon, AppSwitcher, Avatar, AvatarButton, ExternalIcon, Menu, PersonIcon, SettingsIcon } from "barefoot-design";
 import { BAREFOOT_APPS } from "./siblings";
 
 export type ProjectLink = { readonly label: string; readonly href: string };
 /** What the menu says of the account, and what opens it. */
 export type AccountRow = { readonly value?: string; /** What waits for the diver, added to the menu button's name with a mark on it. */ readonly attention?: string; readonly onOpen: () => void };
 type MenuKind = "profile" | "apps";
-
-function Avatar({ name }: { readonly name: string }) {
-  const initials = initialsOf(name);
-  return <span aria-hidden="true" className="bf-shell-avatar">{initials || <PersonIcon />}</span>;
-}
 
 function Apps() {
   return <>
@@ -35,7 +29,7 @@ export function MenuButtons({ menu, name, attention }: { readonly menu: AppMenuS
     menu.show(kind);
   };
   return <div className="bf-shell-tools">
-    <button aria-haspopup="dialog" aria-label={["Menu", name.trim(), attention].filter(Boolean).join(", ")} className="bf-shell-tools__button" onClick={show("profile")} type="button"><Avatar name={name} />{attention && <span aria-hidden="true" className="bf-shell-tools__mark"><CautionIcon /></span>}</button>
+    <AvatarButton attention={attention !== undefined} label={["Menu", name.trim(), attention].filter(Boolean).join(", ")} name={name} onClick={show("profile")} />
     <button aria-haspopup="dialog" aria-label="Barefoot apps" className="bf-shell-tools__button bf-shell-tools__apps" onClick={show("apps")} title="Barefoot apps" type="button"><AppsIcon /></button>
   </div>;
 }
@@ -86,7 +80,6 @@ export function AppMenus({ menu, name, links, accountRow, onAddName, onOpenSetti
     </Menu>
     <Menu
       head={<h2 className="bf-shell-menu__heading">Barefoot apps</h2>}
-      items={[]}
       label="Barefoot apps"
       onClose={menu.close}
       open={menu.open === "apps"}
