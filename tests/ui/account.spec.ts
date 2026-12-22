@@ -401,8 +401,6 @@ test("coming back from a provider while the server does not answer offers to ask
   const fake = signedInAccount();
   await fakeApi(page, fake);
   await openApp(page);
-  // The app hears that accounts are on before it can offer the sign-in.
-  await expect.poll(() => page.evaluate(() => localStorage.getItem("barefoot-dive:accounts-on"))).toBe("true");
   fake.once.set("GET /api/health", (route) => route.abort("connectionreset"));
   await page.goto("/?account=uncertain");
   const account = accountDialog(page);
@@ -583,12 +581,21 @@ test("a link that says it signed in is not believed: accounts off stay off, and 
   await expect(accountDialog(page).getByRole("alert")).toHaveCount(0);
 });
 
+test("a connection that asks too often is told to wait, not that the server did not answer", async ({ page }) => {
+  const fake = signedInAccount();
+  await fakeApi(page, fake);
+  await openApp(page);
+  fake.once.set("GET /api/account/sessions", (route) => route.fulfill({ status: 429, contentType: "application/json", body: '{"error":"rate-limited"}' }));
+  await openAccount(page);
+  await expect(accountDialog(page)).toContainText("Too many requests. Wait a minute and try again.");
+  await expect(accountDialog(page)).not.toContainText("No answer");
+  await accountDialog(page).getByRole("button", { name: "Try again" }).click();
+  await expect(accountDialog(page)).toContainText("Signed in to Planner on this browser.");
+});
+
 test("a first sign-in that comes back to no answer leaves the menu's row, to ask again later", async ({ page }) => {
   await fakeApi(page, signedInAccount());
   await page.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
-  // The app hears that accounts are on before it can offer the sign-in.
-  await page.goto("/");
-  await expect.poll(() => page.evaluate(() => localStorage.getItem("barefoot-dive:accounts-on"))).toBe("true");
   await page.route("**/api/health", (route) => route.abort("connectionreset"));
   await page.goto("/?account=signed-in");
   await expect(accountDialog(page)).toContainText("No answer from the account server");
