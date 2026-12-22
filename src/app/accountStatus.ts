@@ -40,8 +40,9 @@ export function useAccountStatus(dialogAsks: boolean): readonly [AccountStatus, 
   const [status, setStatus] = useState<AccountStatus>(() => (!Capacitor.isNativePlatform() && hasSeenAccounts() ? "unknown" : "off"));
   const report = useCallback((next: AccountStatus) => {
     if (next !== "unknown") storeSeen(next !== "off");
-    // Not knowing is no news about a row that is there, or about one that is not.
-    setStatus((current) => (next === "unknown" && current === "off" ? current : next));
+    // The dialog says "unknown" only of a server it knows has accounts, so the row stays, or comes,
+    // as the way to ask again.
+    setStatus(next);
   }, []);
   const [asks] = useState(!dialogAsks && !Capacitor.isNativePlatform());
   useEffect(() => {

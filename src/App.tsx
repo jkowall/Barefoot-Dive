@@ -261,6 +261,9 @@ export default function App() {
   const [planNotice, setPlanNotice] = useState<{ readonly revision: number; readonly label: string; readonly description: string }>();
   const [toolsSession, setToolsSession] = useState<ToolsSessionState>(createInitialToolsSessionState);
   const [dataRevision, setDataRevision] = useState(0);
+  // Signing in leaves the page, and none of this is stored: what differs from the start would be lost.
+  const unsavedWork = () => JSON.stringify([planDraft, planSession, caveSession, toolsSession]);
+  const [workAtStart] = useState(unsavedWork);
 
   const saveDiverName = (next: string) => {
     setDiverName(next);
@@ -426,7 +429,7 @@ export default function App() {
       label={planNotice.label}
     />}
     {content}
-    <AccountDialog onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
+    <AccountDialog hasUnsavedWork={() => unsavedWork() !== workAtStart} onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
     <SettingsDialog
       onChange={savePreferences}
       onClose={() => setSettingsOpen(undefined)}

@@ -23,7 +23,12 @@ export const ACCOUNT = {
   holds: "The account holds a random identifier, the ID each linked provider gives you, your sessions, and any records you choose to sync from one of the apps. It holds no name and no email address.",
   recordsStay: "Signing in here does not copy, back up, or sync anything from Planner. Your saved plans and cylinders stay in this browser only, as they do without an account.",
   signIn: (provider: string) => `Sign in with ${provider}`,
-  signInHint: "Opens the provider's sign-in page, then brings you back here.",
+  signInHint: "Opens the provider's sign-in page, then brings you back here. Planner starts fresh then, so save your work first.",
+  /** The server is set up for no provider. */
+  noProviders: "Signing in is not available right now. The app works fully without an account.",
+  leaveTitle: "Leave without saving your work?",
+  leaveBody: "The provider's page replaces Planner, and Planner starts fresh when you come back, also if you cancel there. What you entered or calculated and did not save is lost. To keep a plan, stay and save it first.",
+  leaveLabel: "Leave without saving",
   signedIn: "Signed in to Planner on this browser.",
   methodsTitle: "Sign-in methods",
   linked: "Linked",

@@ -54,6 +54,8 @@ export interface Health {
   readonly accounts: "on" | "off" | "no-answer";
   /** Whether the Worker takes records. Never true while accounts are off. */
   readonly sync: boolean;
+  /** The providers the Worker is set up for. None while accounts are not known to be on. */
+  readonly providers: readonly Provider[];
 }
 
 export type AccountResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: AccountFailure };

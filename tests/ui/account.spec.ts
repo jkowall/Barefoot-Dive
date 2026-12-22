@@ -16,6 +16,8 @@ interface FakeAccount {
   /** When set, the next request to this "METHOD /path" is answered by it instead (once). */
   readonly once: Map<string, (route: Route) => Promise<void>>;
   providers: string[];
+  /** The providers the Worker is set up for. */
+  available: string[];
   sessions: { id: string; client: string; createdAt: number; lastSeenAt: number; expiresAt: number; current: boolean }[];
   /** Every request the fake answered, as "METHOD /path", with the Origin it carried. */
   readonly calls: { readonly call: string; readonly origin: string | null }[];
@@ -32,6 +34,7 @@ function signedInAccount(): FakeAccount {
     accountId: "a-this",
     once: new Map(),
     providers: ["google"],
+    available: ["google", "apple"],
     sessions: [
       { id: "s-this", client: "web", createdAt: now - 2 * DAY, lastSeenAt: now - 3_600_000, expiresAt: now + 88 * DAY, current: true },
       { id: "s-other", client: "web", createdAt: now - 10 * DAY, lastSeenAt: now - 5 * DAY, expiresAt: now + 80 * DAY, current: false },
@@ -63,7 +66,7 @@ async function fakeApi(page: Page, account: FakeAccount): Promise<void> {
     // Every account write names the session the screen showed; the Worker refuses another.
     const shown = await request.headerValue("x-planner-session");
     const write = method !== "GET" && !/\/start$/.test(path);
-    if (path === "/api/health") return reply({ ok: true, accounts: account.accounts, sync: false });
+    if (path === "/api/health") return reply({ ok: true, accounts: account.accounts, sync: false, providers: account.accounts ? account.available : [] });
     if (!account.accounts) return reply({ error: "accounts-disabled" }, 503);
     const start = /^\/api\/auth\/(google|apple)\/start$/.exec(path);
     if (start !== null && method === "GET") {
@@ -288,7 +291,7 @@ test("each result mounts its own alert, and the old controls stay out of reach u
   const held = new Promise<void>((resolve) => { release = resolve; });
   fake.once.set("GET /api/health", async (route) => {
     await held;
-    await route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", body: JSON.stringify({ ok: true, accounts: true, sync: false }) });
+    await route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", body: JSON.stringify({ ok: true, accounts: true, sync: false, providers: ["google", "apple"] }) });
   });
   await others.first().getByRole("button", { name: "End this session" }).click();
   await expect(account.getByRole("status")).toHaveText("Reading the account from the server again.");
@@ -314,7 +317,7 @@ test("going back to a page the browser kept shows no old controls until the acco
   const held = new Promise<void>((resolve) => { release = resolve; });
   fake.once.set("GET /api/health", async (route) => {
     await held;
-    await route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", body: JSON.stringify({ ok: true, accounts: true, sync: false }) });
+    await route.fulfill({ status: 200, contentType: "application/json; charset=utf-8", body: JSON.stringify({ ok: true, accounts: true, sync: false, providers: ["google", "apple"] }) });
   });
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await expect(account.getByRole("status")).toHaveText("Reading the account from the server again.");
@@ -521,4 +524,57 @@ test("a returning visitor's service worker leaves /api/ addresses to the server"
   expect((await page.goto("/elsewhere"))?.fromServiceWorker()).toBe(true);
   const back = await page.goto("/api/auth/google/callback?state=s&code=c");
   expect(back?.fromServiceWorker()).toBe(false);
+});
+
+test("signing in or linking asks first when work would be lost, and not when there is none", async ({ page }) => {
+  const fake: FakeAccount = { ...signedInAccount(), signedIn: false, providers: [], sessions: [] };
+  await fakeApi(page, fake);
+  await openApp(page);
+  const starts = () => fake.calls.filter((entry) => entry.call.includes("/start")).length;
+  await page.getByRole("spinbutton", { name: "Time at target depth (min)" }).fill("26");
+  const account = await openAccount(page);
+  await account.getByRole("button", { name: "Sign in with Google" }).click();
+  const question = page.getByRole("dialog", { name: "Leave without saving your work?" });
+  await expect(question).toBeVisible();
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(question).toBeHidden();
+  expect(starts()).toBe(0);
+  await account.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("spinbutton", { name: "Time at target depth (min)" })).toHaveValue("26");
+
+  await openAccount(page);
+  await account.getByRole("button", { name: "Sign in with Google" }).click();
+  await question.getByRole("button", { name: "Leave without saving" }).click();
+  await expect(account.getByRole("alert")).toHaveText(/Signed in\./);
+  expect(starts()).toBe(1);
+  // Back with a fresh start: nothing to lose, so linking goes straight on.
+  await account.getByRole("button", { name: "Link Apple" }).click();
+  await expect(account.getByRole("alert")).toHaveText(/is linked to the account/);
+  expect(starts()).toBe(2);
+});
+
+test("only the providers the server is set up for are offered, and a linked one stays listed", async ({ page }) => {
+  const fake: FakeAccount = { ...signedInAccount(), signedIn: false, available: ["google"] };
+  await fakeApi(page, fake);
+  await openApp(page);
+  const account = await openAccount(page);
+  await expect(account.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+  await expect(account.getByRole("button", { name: /Apple/ })).toHaveCount(0);
+  fake.signedIn = true;
+  fake.providers = ["apple"];
+  await account.getByRole("button", { name: "Close" }).click();
+  await openAccount(page);
+  await expect(account.getByRole("listitem").filter({ hasText: "Apple" })).toContainText("Linked");
+  await expect(account.getByRole("button", { name: "Link Google" })).toBeVisible();
+});
+
+test("a first sign-in that comes back to no answer leaves the menu's row, to ask again later", async ({ page }) => {
+  await fakeApi(page, signedInAccount());
+  await page.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
+  await page.route("**/api/health", (route) => route.abort("connectionreset"));
+  await page.goto("/?account=signed-in");
+  await expect(accountDialog(page)).toContainText("No answer from the account server");
+  await accountDialog(page).getByRole("button", { name: "Close" }).click();
+  await openAccount(page);
+  await expect(accountDialog(page)).toContainText("No answer from the account server");
 });

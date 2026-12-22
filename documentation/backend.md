@@ -13,7 +13,7 @@ Planner, Choptima, and Blender each have their own Worker, session cookie, and s
 - Choptima's repository owns `users`, `identities`, `sessions`, and `oauth_transactions`. Never create or alter them here.
 - This repository owns `planner_versions`, created in `migrations/`. Its migration history is in `planner_migrations`, apart from Choptima's. A copy of Choptima's migrations is in `worker/testing/choptima-migrations/`, for the tests only.
 - Never read or write another app's sync table, Choptima's `record_versions` included.
-- Deleting the account deletes it for all three apps. The other apps' records go with the `users` row, through `ON DELETE CASCADE`, so this Worker never names their tables. `worker/worker.test.ts` checks it with both repositories' migrations applied.
+- Deleting the account deletes it for all three apps. The other apps' records go with the `users` row, through `ON DELETE CASCADE`, so this Worker never names their tables. `worker/worker.test.ts` checks it with both repositories' migrations applied, and with a stand-in for Blender's table, whose migration is not here. So each app's table must reference `users` with `ON DELETE CASCADE`: check the live schema before accounts go on.
 - `sessions` does not say which app a session belongs to, so the list in the app says that it covers all three and cannot tell them apart.
 
 ## Layout
@@ -37,7 +37,7 @@ Planner, Choptima, and Blender each have their own Worker, session cookie, and s
 
 | Method and path | What it does |
 | --- | --- |
-| `GET /api/health` | `{ ok, accounts, sync }`: whether each switch is on |
+| `GET /api/health` | `{ ok, accounts, sync, providers }`: whether each switch is on, and which providers are set up. The app offers only those |
 | `GET /api/auth/google/start`, `GET /api/auth/apple/start` | Redirects to the provider. `?link=1&session=<id>` links the provider to the signed-in account instead of signing in, when `id` is the session the browser carries |
 | `GET /api/auth/google/callback` | Google returns here with a code |
 | `POST /api/auth/apple/callback` | Apple posts its ID token here (`response_mode=form_post`) |
