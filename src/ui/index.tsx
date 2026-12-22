@@ -99,7 +99,7 @@ export function Panel({ title, eyebrow, actions, children, className = "" }: { r
   return <section className={`bf-panel ${className}`.trim()}>{(title || eyebrow || actions) && <header className="bf-panel__header"><div>{eyebrow && <p className="bf-eyebrow">{eyebrow}</p>}{title && <h2>{title}</h2>}</div>{actions}</header>}<div className="bf-panel__body">{children}</div></section>;
 }
 
-export function ResultMetric({ label, value, detail, tone = "default", kind = "number" }: { readonly label: string; readonly value: string; readonly detail?: string; readonly tone?: "default" | "safe" | "warning" | "danger"; readonly kind?: "number" | "text" }) {
+export function ResultMetric({ label, value, detail, tone = "default", kind = "number" }: { readonly label: string; readonly value: string; readonly detail?: string; readonly tone?: "default" | "warning" | "danger"; readonly kind?: "number" | "text" }) {
   return <div className={`bf-metric bf-metric--${kind}`} data-tone={tone}><span>{label}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</div>;
 }
 
@@ -209,6 +209,8 @@ export type GasLedgerRow = {
   readonly remaining?: string;
   /** Gas-only planning: minimum surface volume to carry, expected use plus the reserve policy. */
   readonly required?: string;
+  /** Shown as the status when the cylinder keeps its reserve, for example "49.3 ft³ above reserve". */
+  readonly margin?: string;
   readonly status: "ok" | "warning" | "short" | "unchecked";
 };
 const ledgerStatusLabel: Record<GasLedgerRow["status"], string> = {
@@ -220,5 +222,5 @@ const ledgerStatusLabel: Record<GasLedgerRow["status"], string> = {
 export function GasLedger({ rows }: { readonly rows: readonly GasLedgerRow[] }) {
   const showRequired = rows.some((row) => row.required !== undefined);
   const showRemaining = rows.some((row) => row.status !== "unchecked");
-  return <div className="bf-scroll-table"><table className="bf-ledger"><caption>Gas ledger</caption><thead><tr><th>Gas</th><th>Used</th><th>Reserve</th>{showRemaining && <th>Remaining</th>}{showRequired && <th>Minimum to carry</th>}<th>Status</th></tr></thead><tbody>{rows.map((row, index) => <tr data-status={row.status} key={index}><td>{row.gas}</td><td>{row.used}</td><td>{row.reserve ?? "—"}</td>{showRemaining && <td>{row.remaining ?? "—"}</td>}{showRequired && <td>{row.required ?? "—"}</td>}<td>{ledgerStatusLabel[row.status]}</td></tr>)}</tbody></table></div>;
+  return <div className="bf-scroll-table"><table className="bf-ledger"><caption>Gas ledger</caption><thead><tr><th>Gas</th><th>Used</th><th>Reserve</th>{showRemaining && <th>Remaining</th>}{showRequired && <th>Minimum to carry</th>}<th>Status</th></tr></thead><tbody>{rows.map((row, index) => <tr data-status={row.status} key={index}><td>{row.gas}</td><td>{row.used}</td><td>{row.reserve ?? "—"}</td>{showRemaining && <td>{row.remaining ?? "—"}</td>}{showRequired && <td>{row.required ?? "—"}</td>}<td>{row.margin ?? ledgerStatusLabel[row.status]}</td></tr>)}</tbody></table></div>;
 }

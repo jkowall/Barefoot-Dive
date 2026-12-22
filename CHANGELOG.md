@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Calculated results are no longer green. Tools results, the Calculated, Current, and Live result labels, Cave statuses and reserve margin, and the current engine version on Saved Plans are neutral, so PPO₂ 2.13 bar no longer looks approved. In the gas ledger, a cylinder that keeps its reserve shows the margin, such as "49.3 ft³ above reserve", instead of a green "Sufficient". Warnings and errors keep their colors, and calculations are unchanged.
 - The iOS and Android shells use Capacitor 8.7.1, and the committed iOS Swift package pin moved from 8.4.3 to 8.7.1 to match. The Capacitor CLI's `tar` dependency is 8.1.12. No signed native build has been released with this change.
 
 ## [0.9.0] - 2026-12-21

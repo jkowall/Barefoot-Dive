@@ -720,14 +720,14 @@ export default function CavePage({
               : "Calculation status only; not a safety or field-validation claim."}
             kind="text"
             label="Aggregate cave status"
-            tone={aggregateCaveUnsafe ? "danger" : "safe"}
+            tone={aggregateCaveUnsafe ? "danger" : "default"}
             value={aggregateCaveUnsafe ? "Unsafe or unavailable" : "No calculation errors"}
           />
           <ResultMetric label="Penetration distance" value={`${depthFromCanonical(calculated.result.route.penetrationDistanceM, preferences.depth).toFixed(0)} ${depthUnit(preferences.depth)}`} />
           <ResultMetric label="Penetration time" value={formatDuration(calculated.result.route.penetrationTimeSeconds)} />
           <ResultMetric label="Total runtime" value={formatDuration(calculated.result.route.runtimeSeconds)} />
-          <ResultMetric detail={limitingCylinderContext} kind="text" label="Limiting resource" tone={calculated.result.limitingResource === "none" ? "safe" : "warning"} value={calculated.result.limitingResource} />
-          <ResultMetric detail={limitingCylinderContext} label="Reserve margin" tone={calculated.result.reserveMarginL >= 0 ? "safe" : "danger"} value={formatSurfaceGas(calculated.result.reserveMarginL, preferences.cylinderCapacity)} />
+          <ResultMetric detail={limitingCylinderContext} kind="text" label="Limiting resource" tone={calculated.result.limitingResource === "none" ? "default" : "warning"} value={calculated.result.limitingResource} />
+          <ResultMetric detail={limitingCylinderContext} label="Reserve margin" tone={calculated.result.reserveMarginL >= 0 ? "default" : "danger"} value={formatSurfaceGas(calculated.result.reserveMarginL, preferences.cylinderCapacity)} />
           {calculated.result.turnPressureBar !== undefined && <ResultMetric
             detail={turnCylinderContext ?? "No unique cylinder assignment; pressure hidden."}
             label="Operational turn pressure"
@@ -771,7 +771,7 @@ export default function CavePage({
           value={String(selectedScenarioIndex)}
         />
         {scenarioResult ? <div className="bf-scenario-summary">
-          <ResultMetric kind="text" label="Scenario status" tone={scenarioResult.safe ? "safe" : "danger"} value={scenarioResult.safe ? "Calculated sufficient" : "Unsafe or unavailable"} />
+          <ResultMetric kind="text" label="Scenario status" tone={scenarioResult.safe ? "default" : "danger"} value={scenarioResult.safe ? "Calculated sufficient" : "Unsafe or unavailable"} />
           <p className="bf-scenario-editor__model">{scenarioModelLine(scenarioResult.kind)}</p>
           {scenarioTriggerPoint(scenarioTriggers[scenarioResult.kind], route) && <p className="bf-scenario-editor__point">Trigger: {scenarioTriggerPoint(scenarioTriggers[scenarioResult.kind], route)!.leg.id} · {depthFromCanonical(scenarioTriggerPoint(scenarioTriggers[scenarioResult.kind], route)!.distanceM, preferences.depth).toFixed(0)} {depthUnit(preferences.depth)} from entrance · {depthFromCanonical(scenarioTriggerPoint(scenarioTriggers[scenarioResult.kind], route)!.depthM, preferences.depth).toFixed(0)} {depthUnit(preferences.depth)} depth</p>}
           <WarningList items={diagnosticsToItems(scenarioResult.diagnostics, preferences.depth)} title={`${scenarioLabel(scenarioResult.kind)} diagnostics`} />
