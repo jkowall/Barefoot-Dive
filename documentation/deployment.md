@@ -4,10 +4,11 @@ Barefoot Planner is deployed as a Cloudflare Worker that serves the generated `d
 
 ## Repository configuration
 
-- `wrangler.jsonc` names the `barefoot-planner` Worker, serves `dist/`, runs `worker/index.ts` for `/api/*` only, binds the shared D1 database and two rate limits, holds the two switches, and declares `planner.barefootdive.app` as its only Custom Domain. `barefootdive.app` and `www.barefootdive.app` belong to the Barefoot family site, which has its own repository and Worker.
+- `wrangler.jsonc` names the `barefoot-planner` Worker, serves `dist/`, runs `worker/index.ts` for `/api/*` only, binds the shared D1 database and three rate limits, holds the two switches, and declares `planner.barefootdive.app` as its only Custom Domain. `barefootdive.app` and `www.barefootdive.app` belong to the Barefoot family site, which has its own repository and Worker.
 - `public/_headers` applies the same security-header baseline as Barefoot Blender, plus the two Cloudflare Web Analytics hosts described below.
 - Wrangler is pinned in `package.json`; `npm run check:deploy` validates the built upload without publishing it.
-- `.github/workflows/ci.yml` runs `npm ci`, a high-severity `npm audit --omit=dev` gate, `npm run check`, the scientific `verify:*` suites, the Wrangler dry run, browser smoke, the macOS phone/tablet/desktop visual suite (uploading diffs on failure), and unsigned Android and iOS compile gates for pull requests and `main` pushes. It does not deploy or hold Cloudflare credentials.
+- `.github/workflows/ci.yml` runs `npm ci`, a high-severity `npm audit --omit=dev` gate, `npm run check`, the scientific `verify:*` suites, the Wrangler dry run, browser smoke, and the unsigned Android compile gate for pull requests and `main` pushes. It does not deploy or hold Cloudflare credentials.
+- The macOS phone/tablet/desktop visual suite and the unsigned iOS compile gate run on a maintainer's Mac with `npm run check:mac`, before merging a change to rendered output, dependencies, or `ios/`. Pull requests do not run them, and nothing on GitHub blocks a merge without them, so record the result in the pull request. `.github/workflows/mac.yml` runs the same two checks on GitHub only when started by hand (uploading visual diffs on failure).
 - `.github/dependabot.yml` opens weekly grouped npm and GitHub Actions updates, with all security fixes grouped into one pull request so lockfile changes do not conflict.
 
 ## Cloudflare Workers Builds
@@ -22,7 +23,7 @@ Cloudflare owns the deployment credential and connects directly to the GitHub re
 | Deploy command | `npx wrangler d1 migrations apply barefoot-choptima --remote && npx wrangler deploy` |
 | Non-production deploy command | `npx wrangler versions upload` |
 
-A successful Cloudflare build from `main` promotes the resulting Worker version. Other branches create preview versions but do not replace production. No Cloudflare token, account identifier, or application secret belongs in the repository or client bundle.
+A successful Cloudflare build from `main` promotes the resulting Worker version. Other branches upload versions but do not replace production. They get no address of their own, because every version binds the live database. No Cloudflare token, account identifier, or application secret belongs in the repository or client bundle.
 
 ## Move from barefootdive.app
 

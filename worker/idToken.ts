@@ -44,16 +44,15 @@ interface CachedKeys {
 }
 
 const keyCache = new Map<string, CachedKeys>();
-/** One fetch per key set at a time: concurrent verifications share it. */
-const inFlight = new Map<string, Promise<CachedKeys>>();
 /** A key set is fetched again for an unknown key ID at most this often. */
 const MIN_REFETCH_MS = 60_000;
 const DEFAULT_KEYS_TTL_MS = 3_600_000;
+/** A provider that has not answered by then fails the sign-in, which can be tried again. */
+export const PROVIDER_TIMEOUT_MS = 5_000;
 
 /** Test hook: forget cached key sets. */
 export function clearKeyCache(): void {
   keyCache.clear();
-  inFlight.clear();
 }
 
 function decodeJson(segment: string): Record<string, unknown> | null {
@@ -68,24 +67,22 @@ function decodeJson(segment: string): Record<string, unknown> | null {
 }
 
 function maxAgeMs(cacheControl: string | null): number {
-  const match = cacheControl?.match(/max-age=(\d+)/);
+  const match = cacheControl?.match(/(?:^|[\s,])max-age=(\d+)/i);
   if (!match) return DEFAULT_KEYS_TTL_MS;
   return Math.min(Number(match[1]) * 1000, 24 * DEFAULT_KEYS_TTL_MS);
 }
 
-function fetchKeys(url: string, fetcher: typeof fetch, now: number): Promise<CachedKeys> {
-  const pending = inFlight.get(url);
-  if (pending !== undefined) return pending;
-  const request = loadKeys(url, fetcher, now).finally(() => inFlight.delete(url));
-  inFlight.set(url, request);
-  return request;
-}
-
+/**
+ * Two sign-ins at once each fetch the keys: in a Worker one request cannot wait for a fetch that
+ * another one started. Only the keys themselves are shared.
+ */
 async function loadKeys(url: string, fetcher: typeof fetch, now: number): Promise<CachedKeys> {
-  const response = await fetcher(url, { headers: { accept: "application/json" } });
+  const response = await fetcher(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`key set fetch failed: ${response.status}`);
   const body = (await response.json()) as { keys?: unknown };
   const keys = Array.isArray(body.keys) ? (body.keys as Jwk[]) : [];
+  // Never in place of keys that worked.
+  if (keys.length === 0) throw new Error("key set is empty");
   const cached = { keys, fetchedAt: now, expiresAt: now + maxAgeMs(response.headers.get("cache-control")) };
   keyCache.set(url, cached);
   return cached;
@@ -93,11 +90,11 @@ async function loadKeys(url: string, fetcher: typeof fetch, now: number): Promis
 
 async function findKey(url: string, kid: string, fetcher: typeof fetch, now: number): Promise<Jwk | undefined> {
   let cached = keyCache.get(url);
-  if (cached === undefined || cached.expiresAt <= now) cached = await fetchKeys(url, fetcher, now);
+  if (cached === undefined || cached.expiresAt <= now) cached = await loadKeys(url, fetcher, now);
   let key = cached.keys.find((candidate) => candidate.kid === kid);
   // Providers rotate keys; an unknown key ID earns one early refetch, rate-limited.
   if (key === undefined && now - cached.fetchedAt >= MIN_REFETCH_MS) {
-    cached = await fetchKeys(url, fetcher, now);
+    cached = await loadKeys(url, fetcher, now);
     key = cached.keys.find((candidate) => candidate.kid === kid);
   }
   return key;
@@ -141,10 +138,9 @@ export async function verifyIdToken(token: string, options: VerifyOptions): Prom
   if (!verified) return { ok: false, reason: "signature" };
 
   if (typeof claims.iss !== "string" || !options.issuers.includes(claims.iss)) return { ok: false, reason: "issuer" };
-  const audiences = typeof claims.aud === "string" ? [claims.aud] : Array.isArray(claims.aud) ? claims.aud : [];
-  if (!audiences.some((audience) => typeof audience === "string" && options.audiences.includes(audience))) {
-    return { ok: false, reason: "audience" };
-  }
+  // Google and Apple name one audience. A token for several is not one they made for this app.
+  const audience: unknown = Array.isArray(claims.aud) && claims.aud.length === 1 ? claims.aud[0] : claims.aud;
+  if (typeof audience !== "string" || !options.audiences.includes(audience)) return { ok: false, reason: "audience" };
   const nowSeconds = now / 1000;
   if (typeof claims.exp !== "number" || claims.exp + SKEW_SECONDS <= nowSeconds) return { ok: false, reason: "expired" };
   if (typeof claims.iat !== "number" || claims.iat - SKEW_SECONDS > nowSeconds) return { ok: false, reason: "issued-in-future" };

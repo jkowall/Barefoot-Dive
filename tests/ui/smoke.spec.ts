@@ -70,6 +70,19 @@ test("only the accept button closes the safety notice", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Calculate plan" })).toBeEnabled();
 });
 
+test("opens the safety notice at its start when it is longer than the screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.reload();
+  const notice = page.getByRole("dialog", { name: /decision support/i });
+  await expect(notice.getByRole("heading", { name: /decision support/i })).toBeFocused();
+  await expect(notice.getByText("Before you plan", { exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await notice.evaluate((dialog) => dialog.scrollTop)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: /understand and accept/i }).click();
+  await expect(notice).toHaveCount(0);
+});
+
 test("keeps the safety-gated workspace and Settings controls accessible", async ({ page }) => {
   const safetyGate = page.getByRole("dialog", { name: /decision support/i });
   await expect(safetyGate).toBeVisible();
@@ -829,7 +842,7 @@ async function storedTankGases(page: Page): Promise<Record<string, { readonly id
   // Shown at once and stored right behind it, so wait until every card on screen is there.
   const shown = await page.locator(".bf-record").count();
   await expect.poll(async () => (await storedRecords(page, "cylinder")).length).toBe(shown);
-  return Object.fromEntries((await storedRecords(page, "cylinder")).map(({ id, values }) => [values.name as string, { id, gasId: (values.gas as { gas: { id: string } }).gas.id }]));
+  return Object.fromEntries((await storedRecords(page, "cylinder")).map(({ id, values }) => [values.name as string, { id, gasId: (values.fill as { gas: { id: string } }).gas.id }]));
 }
 /** Saves the calculated Plan and returns the stored snapshot's normalized input. */
 async function saveSnapshotInput(page: Page, title: string): Promise<StoredInput> {
@@ -837,7 +850,10 @@ async function saveSnapshotInput(page: Page, title: string): Promise<StoredInput
   await page.getByLabel("Plan name").fill(title);
   await page.getByRole("button", { name: "Save plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Snapshot saved locally" })).toBeVisible();
-  const find = async () => (await storedRecords(page, "savedPlan")).map(({ values }) => values.plan as { title: string; normalizedInputSnapshot: StoredInput }).find((plan) => plan.title === title);
+  const find = async () => {
+    const id = (await storedRecords(page, "savedPlanState")).find(({ values }) => values.title === title)?.id;
+    return (await storedRecords(page, "savedPlan")).find((record) => record.id === id)?.values.plan as { normalizedInputSnapshot: StoredInput } | undefined;
+  };
   await expect.poll(find).toBeDefined();
   return (await find())!.normalizedInputSnapshot;
 }
@@ -1448,7 +1464,7 @@ test("keeps PSI cylinder fields whole-number while retaining canonical precision
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Cylinder saved locally" })).toBeVisible();
   await expect(page.getByText("3365 psi", { exact: true })).toBeVisible();
-  await expect.poll(async () => (await storedRecords(page, "cylinder")).map(({ values }) => (values.gas as { currentPressureBar: number }).currentPressureBar)).toEqual([232]);
+  await expect.poll(async () => (await storedRecords(page, "cylinder")).map(({ values }) => (values.fill as { currentPressureBar: number }).currentPressureBar)).toEqual([232]);
 
   await page.getByRole("button", { name: "Tools", exact: true }).first().click();
   await page.getByRole("button", { name: /^Gas Duration/ }).click();

@@ -26,7 +26,7 @@ import { ActionButton } from "./app/controls";
 import { formatDiagnostic } from "./app/diagnosticText";
 import { DEFAULT_PREFERENCES, type UnitPreferences } from "./app/helpers";
 import { DEFAULT_PLAN_DRAFT, type PlanDraft } from "./app/planning";
-import { cylindersIn, keepPins, NO_PINS, pinChanged, type PinnedTanks } from "./app/pinnedTanks";
+import { cylindersIn, keepPins, NO_PINS, pinChanged, withPins, type PinnedTanks } from "./app/pinnedTanks";
 import PlanPage from "./app/PlanPage";
 import { buildRecalculation } from "./app/recalculation";
 import { PlanResultView } from "./app/PlanResultView";
@@ -57,7 +57,7 @@ function readSafetyAcknowledgement(): boolean {
 
 function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?: string) => void }) {
   return <DialogFrame focusSelector="[data-safety-accept]" mustAnswer open presentation="modal" titleId="safety-title">
-    <div aria-describedby="safety-description" aria-labelledby="safety-title" className="bf-dialog__panel bf-safety-notice" role="group">
+    <div aria-describedby="safety-description" aria-labelledby="safety-title" className="bf-dialog__panel" role="group">
       <div>
         <p className="bf-eyebrow bf-eyebrow--warning">Before you plan</p>
         <h1 className="bf-dialog__title" id="safety-title">Decision support, not life-support equipment</h1>
@@ -211,10 +211,12 @@ function SavedPlanDetail({
   </>;
 }
 
-export default function App({ library, libraryError }: {
+export default function App({ library, libraryError, onRestore }: {
   readonly library?: Library;
   /** Why the stored records did not open. The calculations work without them. */
   readonly libraryError?: string;
+  /** Opens the old copy of the records, when that is all that is left. */
+  readonly onRestore?: () => void;
 }) {
   const [acknowledged, setAcknowledged] = useState(readSafetyAcknowledgement);
   const [preferences, setPreferences] = useState<UnitPreferences>(() => library?.preferences() ?? DEFAULT_PREFERENCES);
@@ -224,7 +226,7 @@ export default function App({ library, libraryError }: {
   const [accountOpen, setAccountOpen] = useState(cameBackFromSignIn);
   const [accountStatus, reportAccountStatus] = useAccountStatus(accountOpen);
   const [settingsOpen, setSettingsOpen] = useState<"settings" | "name">();
-  const [globalError, setGlobalError] = useState<string>();
+  const [globalError, setGlobalError] = useState<string | undefined>(() => library?.notices[0]);
   const [openedRecord, setOpenedRecord] = useState<SavedPlanRecord>();
   const [planDraft, setPlanDraft] = useState<PlanDraft>(() => structuredClone(DEFAULT_PLAN_DRAFT));
   const [planSession, setPlanSession] = useState<PlanWorkspaceSession>(createInitialPlanWorkspaceSession);
@@ -234,33 +236,48 @@ export default function App({ library, libraryError }: {
   const [toolsSession, setToolsSession] = useState<ToolsSessionState>(createInitialToolsSessionState);
   const [dataRevision, setDataRevision] = useState(0);
   const [externalRevision, setExternalRevision] = useState(0);
-  const [pins, setPins] = useState<PinnedTanks>(NO_PINS);
+  // Each keeps its own: a plan started now takes a cylinder as it is now, whatever Cave still uses.
+  const [planPins, setPlanPins] = useState<PinnedTanks>(NO_PINS);
+  const [cavePins, setCavePins] = useState<PinnedTanks>(NO_PINS);
   const sync = useSync(library);
 
   const usedInPlan = cylindersIn(planDraft);
   const usedInCave = cylindersIn(caveSession.draft);
-  const isUsed = (id: string) => usedInPlan.has(id) || usedInCave.has(id);
-  // A cylinder no plan uses any more is read as it is now, also when it is chosen again.
-  const usedPins = keepPins(pins, isUsed);
-  if (usedPins !== pins) setPins(usedPins);
-  const used = useRef(new Set<string>());
-  useEffect(() => { used.current = new Set([...usedInPlan, ...usedInCave]); });
+  // A cylinder the plan does not use any more is read as it is now, also when it is chosen again.
+  const usedPlanPins = keepPins(planPins, (id) => usedInPlan.has(id));
+  if (usedPlanPins !== planPins) setPlanPins(usedPlanPins);
+  const usedCavePins = keepPins(cavePins, (id) => usedInCave.has(id));
+  if (usedCavePins !== cavePins) setCavePins(usedCavePins);
+  const used = useRef({ plan: usedInPlan, cave: usedInCave });
+  useEffect(() => { used.current = { plan: usedInPlan, cave: usedInCave }; });
   useEffect(() => library?.subscribe((event) => {
+    if (event.kind === "sync") return;
     if (event.kind === "written") {
-      setPins((current) => keepPins(current, (id) => !event.keys.some(([kind, key]) => kind === "cylinder" && key === id)));
+      const untouched = (current: PinnedTanks) => keepPins(current, (id) => !event.keys.some(([kind, key]) => kind === "cylinder" && key === id));
+      setPlanPins(untouched);
+      setCavePins(untouched);
       return;
     }
-    if (event.kind === "arrived") setPins((current) => pinChanged(current, event.cylinders, used.current));
+    if (event.kind === "arrived") {
+      const { plan, cave } = used.current;
+      setPlanPins((current) => pinChanged(current, event.cylinders, plan));
+      setCavePins((current) => pinChanged(current, event.cylinders, cave));
+    }
     else setGlobalError(event.message);
     setExternalRevision((revision) => revision + 1);
     setDataRevision((revision) => revision + 1);
   }), [library]);
 
   // Signing in or out elsewhere, or here, is what a paused sync waits for.
-  const { now: syncNow, syncs } = sync;
+  const { now: syncNow, stop: syncStop, syncs } = sync;
   useEffect(() => {
+    if (syncs && accountStatus === "signed-out") syncStop();
     if (syncs && (accountStatus === "signed-in" || accountStatus === "signed-out")) syncNow();
-  }, [accountStatus, syncNow, syncs]);
+  }, [accountStatus, syncNow, syncStop, syncs]);
+
+  // Signing in leaves the page, and none of this is stored: what differs from the start would be lost.
+  const unsavedWork = () => JSON.stringify([planDraft, planSession, caveSession, toolsSession]);
+  const [workAtStart] = useState(unsavedWork);
 
   const saveDiverName = (next: string) => {
     setDiverName(next);
@@ -305,6 +322,7 @@ export default function App({ library, libraryError }: {
   }));
 
   const useCylinder = (record: TankRecord) => {
+    setPlanPins(NO_PINS);
     setPlanDraft(draftFromCylinder(record));
     setPlanSession(createInitialPlanWorkspaceSession());
     showPlanNotice("Plan started", `Started a new plan with ${record.name}.`);
@@ -321,7 +339,7 @@ export default function App({ library, libraryError }: {
       const assignedId = planDraft.bottomGas.cylinderId;
       const listed = library?.tankBank.list({ archived: false });
       const assigned = listed?.ok
-        ? listed.value.find((record) => record.id === assignedId)
+        ? withPins(listed.value, usedPlanPins).find((record) => record.id === assignedId)
         : undefined;
       const exactMatch = assigned
         && Math.abs(assigned.gas.oxygen * 100 - patch.oxygenPercent) < 1e-9
@@ -346,7 +364,7 @@ export default function App({ library, libraryError }: {
     content = <SavedPlanDetail onBack={() => setOpenedRecord(undefined)} preferences={preferences} record={openedRecord} />;
   } else if (route === "plan") {
     content = <PlanPage
-      pins={usedPins}
+      pins={usedPlanPins}
       draft={planDraft}
       onDraftChange={(next) => {
         setPlanDraft(next);
@@ -362,7 +380,7 @@ export default function App({ library, libraryError }: {
     />;
   } else if (route === "cave") {
     content = <CavePage
-      pins={usedPins}
+      pins={usedCavePins}
       onSessionChange={setCaveSession}
       onStorageChange={refreshData}
       plans={library?.savedPlans}
@@ -402,7 +420,7 @@ export default function App({ library, libraryError }: {
       : <><PageHeader title="Saved plans" /><EmptyState title="Saved plans unavailable">Local storage is unavailable, so saved plan snapshots cannot be opened.</EmptyState></>;
   }
 
-  const pinnedHere = [...usedPins.values()].filter((record) => (route === "plan" && usedInPlan.has(record.id)) || (route === "cave" && usedInCave.has(record.id)));
+  const pinnedHere = route === "plan" ? [...usedPlanPins.values()] : route === "cave" ? [...usedCavePins.values()] : [];
   return <AppShell
     accountRow={accountStatus === "off" ? undefined : { value: syncRowValue(sync, accountStatus) ?? accountRowValue(accountStatus), ...(needsAttention(sync) ? { attention: SYNC.attention } : {}), onOpen: () => setAccountOpen(true) }}
     activeRoute={route}
@@ -423,6 +441,7 @@ export default function App({ library, libraryError }: {
       message: libraryError ?? globalError ?? "Unknown application error.",
       severity: "error",
     }]} title="Application status" />}
+    {libraryError && onRestore && <div className="bf-inline-actions"><ActionButton onClick={onRestore}>Open the old copy</ActionButton></div>}
     {globalError && <div className="bf-inline-actions"><ActionButton onClick={() => setGlobalError(undefined)} quiet>Dismiss error</ActionButton></div>}
     {route === "plan" && planNotice && <CompletionNotice
       actions={<ActionButton onClick={() => setPlanNotice(undefined)} quiet>Dismiss</ActionButton>}
@@ -431,13 +450,13 @@ export default function App({ library, libraryError }: {
       label={planNotice.label}
     />}
     {pinnedHere.length > 0 && !openedRecord && <div className="bf-pinned-notice"><Callout
-      actions={<ActionButton onClick={() => setPins((current) => keepPins(current, (id) => !pinnedHere.some((record) => record.id === id)))} quiet>{SYNC.pinnedUse}</ActionButton>}
+      actions={<ActionButton onClick={() => (route === "plan" ? setPlanPins : setCavePins)(NO_PINS)} quiet>{SYNC.pinnedUse}</ActionButton>}
       announce
       title={SYNC.pinnedTitle}
       tone="caution"
     ><p>{SYNC.pinnedBody(pinnedHere.map((record) => `“${record.name}”`).join(", "))}</p></Callout></div>}
     {content}
-    <AccountDialog library={library} sync={sync} onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
+    <AccountDialog hasUnsavedWork={() => unsavedWork() !== workAtStart} library={library} sync={sync} onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
     <SettingsDialog
       onChange={savePreferences}
       onClose={() => setSettingsOpen(undefined)}

@@ -13,6 +13,7 @@
 | `npm run verify:exposure` | domain validation and tissue suites |
 | `npm run verify:cave` | cave suites |
 | `npm run test:ui` / `npm run test:visual` | Playwright smoke/visual browser gates. Each run builds, then serves its own preview on a free port, preferring one derived from the checkout's path and moving on when another server answers there or another run has reserved it; `PLAYWRIGHT_PORT` pins a port from 1024 to 65535, and `PLAYWRIGHT_REUSE_SERVER=1` reuses a preview on the preferred port without building |
+| `npm run check:mac` | on a Mac only: `test:visual`, then the production build, Capacitor iOS sync, and the unsigned iOS simulator build. CI does not run these on pull requests; `.github/workflows/mac.yml` runs them when started by hand |
 | `npm run build:mobile` | web build plus Capacitor iOS/Android sync |
 | `npm audit --omit=optional` | registry advisory check for the installed dependency tree |
 | `cd android && ./gradlew assembleDebug` | unsigned Android debug build |

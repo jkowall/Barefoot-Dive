@@ -16,6 +16,8 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     account: "account" in options ? options.account : "a-1",
     session: undefined as Awaited<ReturnType<AccountClient["session"]>> | undefined,
     sessions: 0,
+    /** How often storage heard that another account is signed in. */
+    elsewhere: 0,
     calls: [] as Batch[],
     answer: (): Promise<CallResult> => Promise.resolve({ kind: "page", page: { accepted: 0, cursor: 1, more: false, changes: [] } }),
     lockedElsewhere: false,
@@ -23,15 +25,22 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     statuses: [] as SyncStatus[],
   };
   const store = {
-    overview: () => Promise.resolve({ ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, held: [], refused: [] }),
+    overview: () => Promise.resolve({ ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, arriving: false, held: [], refused: [] }),
     beginAccount: (accountId: string, replace: boolean) => {
-      if (world.state !== undefined && world.state.accountId !== accountId && !replace) return Promise.resolve("other-account" as const);
+      if (world.state !== undefined && world.state.accountId !== accountId && !replace) {
+        world.elsewhere += 1;
+        return Promise.resolve("other-account" as const);
+      }
       if (world.state?.accountId !== accountId) world.state = { accountId, cursor: 0 };
       return Promise.resolve("started" as const);
     },
     retryHeld: () => Promise.resolve([]),
     nextBatch: () => Promise.resolve({ accountId: world.state?.accountId ?? "", deviceId: "d", cursor: 0, changes: [], entries: [] }),
-    applyPage: () => { world.waiting = 0; return Promise.resolve([]); },
+    applyPage: (_batch: Batch, _page: unknown, stopped: () => boolean) => {
+      if (stopped()) return Promise.resolve("dropped" as const);
+      world.waiting = 0;
+      return Promise.resolve([]);
+    },
     finished: () => Promise.resolve(),
   };
   const exclusive: Exclusive = (work, wait) => (world.lockedElsewhere && !wait ? Promise.resolve("busy" as const) : work());
@@ -93,6 +102,7 @@ describe("when this tab syncs", () => {
     await pass(2 * REGULAR_MS);
     expect(world.calls).toEqual([]);
     expect(world.statuses.at(-1)?.outcome).toBe("other-account");
+    expect(world.elsewhere).toBe(1);
     await service.begin("a-2", true);
     expect(world.calls.map((sent) => sent.accountId)).toEqual(["a-2"]);
   });
@@ -267,6 +277,19 @@ describe("when this tab syncs", () => {
     world.lockedElsewhere = false;
     await pass(REGULAR_MS);
     expect(world.calls.length).toBeGreaterThan(0);
+  });
+
+  it("stops: a sync under way applies nothing more, and a later one runs again", async () => {
+    const { world, service } = setUp({ state: synced });
+    const page = world.answer;
+    world.answer = () => { service.stop(); return page(); };
+    world.waiting = 1;
+    await service.now();
+    expect(world.waiting).toBe(1);
+    expect(world.statuses.at(-1)).toEqual({ running: false, outcome: "stopped" });
+    world.answer = page;
+    await service.now();
+    expect(world.statuses.at(-1)).toEqual({ running: false, outcome: "done" });
   });
 
   it("closes: a sync under way ends after its call, and none follows", async () => {

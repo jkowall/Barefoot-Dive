@@ -24,7 +24,7 @@ async function connect(context: BrowserContext, state: Server): Promise<void> {
     state.calls.push(pathname);
     if (state.offline) return route.abort("internetdisconnected");
     const reply = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-    if (pathname === "/api/health") return reply({ ok: true, accounts: true, sync: state.sync });
+    if (pathname === "/api/health") return reply({ ok: true, accounts: true, sync: state.sync, providers: ["google", "apple"] });
     if (pathname === "/api/auth/session") return reply(state.signedIn ? { signedIn: true, sessionId: "s", accountId: state.accountId, providers: ["google"] } : { signedIn: false });
     if (pathname === "/api/auth/signout") {
       state.signedIn = false;
@@ -144,9 +144,55 @@ test("another tab shows a change at once and keeps its plan as it was", async ({
   await nav(tab, "Tank bank");
   await tab.locator(".bf-record").getByRole("button", { name: "Use", exact: true }).click();
   await editPressure(page, "1500");
-  await expect(tab.getByText("A cylinder in this plan changed on another device or in another tab")).toBeVisible();
+  const notice = tab.getByText("A cylinder in this plan changed on another device or in another tab");
+  await expect(notice).toBeVisible();
   await nav(tab, "Tank bank");
   await expect(tab.locator(".bf-record")).toContainText("1500 psi");
+  // A plan started from the cylinder as it is shown now has nothing older in it.
+  await tab.locator(".bf-record").getByRole("button", { name: "Use", exact: true }).click();
+  await expect(tab.getByText("Plan started")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("a browser that lost the records says so, and opens the old copy only when asked", async ({ page, context }) => {
+  await connect(context, server());
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await page.goto("/privacy-that-is-not-there.txt");
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const gone = indexedDB.deleteDatabase("barefoot-planner");
+    gone.onsuccess = () => resolve();
+    gone.onerror = () => reject(new Error("still there"));
+  }));
+  await page.goto("/");
+  await expect(page.getByText("This browser no longer has your saved cylinders")).toBeVisible();
+  await nav(page, "Tank bank");
+  await expect(page.getByText("Tank Bank unavailable")).toBeVisible();
+  await page.getByRole("button", { name: "Open the old copy" }).click();
+  await nav(page, "Tank bank");
+  await expect(page.getByText("Tank Bank is empty")).toBeVisible();
+  await addCylinder(page, "Right twin");
+});
+
+test("what changed while another account was signed in waits for the diver's word", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await startSync(page);
+  state.accountId = "a-2";
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Menu, sync needs your attention" })).toBeVisible();
+  await addCylinder(page, "Theirs");
+  state.accountId = "a-1";
+  await page.reload();
+  const dialog = await openAccount(page);
+  await expect(dialog.getByText("1 record changed while another account was signed in")).toBeVisible();
+  await expect(dialog).not.toContainText("everything the server had");
+  expect(state.versions).toEqual([]);
+  await dialog.getByRole("button", { name: "Add them to this account" }).click();
+  await expect.poll(() => state.versions.length).toBe(1);
+  await expect(dialog.getByText("changed while another account")).toHaveCount(0);
+  await expect(dialog).toContainText("everything the server had");
 });
 
 test("signing out pauses sync, marks the menu button, and keeps the records", async ({ page, context }) => {

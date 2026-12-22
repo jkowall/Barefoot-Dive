@@ -57,7 +57,7 @@ export class Device {
     const now = () => this.world.now + this.skew;
     this.library = await openLibrary({ storage: this.storage, factory: this.factory, now, clock: () => new Date(now()).toISOString(), channel: () => undefined });
   }
-  public async sync(options: { readonly replace?: boolean } = {}): Promise<SyncResult["kind"]> {
+  public async sync(options: { readonly replace?: boolean; readonly stopped?: () => boolean } = {}): Promise<SyncResult["kind"]> {
     await this.library.settled();
     const post: CallOptions["fetch"] = (_input, init) => {
       this.sent.push(...(JSON.parse(init!.body as string) as SyncRequest).changes);

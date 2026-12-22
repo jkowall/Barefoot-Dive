@@ -866,7 +866,7 @@ export default function PlanPage({
     ? "Current inputs could not produce a plan. Switch a gas back on here, or fix the diagnostics in Setup."
     : statusDescription[status];
 
-  const save = (title: string) => {
+  const save = async (title: string) => {
     if (!plans || !session.calculated || !calculatedIsCurrent) return;
     const result = plans.create({
       title,
@@ -880,8 +880,9 @@ export default function PlanPage({
     }));
     else {
       setSaveOpen(false);
-      showCompletion("Snapshot saved locally", `${title} is now available in Saved plans.`);
       onStorageChange?.();
+      // The app says it when a plan could not be stored after all.
+      if (await plans.stored()) showCompletion("Snapshot saved locally", `${title} is now available in Saved plans.`);
     }
   };
 

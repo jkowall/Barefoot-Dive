@@ -145,8 +145,15 @@ describe("routing and switches", () => {
 
   it("reports health and which features are on", async () => {
     const response = await new Browser(makeEnv({ AUTH_ENABLED: undefined })).request("/api/health");
-    expect(await response.json()).toEqual({ ok: true, accounts: false, sync: false });
+    expect(await response.json()).toEqual({ ok: true, accounts: false, sync: false, providers: [] });
     expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("names only the providers it is set up for", async () => {
+    const providers = async (settings: Parameters<typeof makeEnv>[0]) => ((await (await new Browser(makeEnv(settings)).request("/api/health")).json()) as { providers: unknown }).providers;
+    expect(await providers({})).toEqual(["google", "apple"]);
+    expect(await providers({ APPLE_SERVICES_ID: undefined })).toEqual(["google"]);
+    expect(await providers({ GOOGLE_CLIENT_SECRET: undefined })).toEqual(["apple"]);
   });
 
   it("answers 503 for every account and sync request the app makes while sign-in is off", async () => {
@@ -210,6 +217,53 @@ describe("routing and switches", () => {
     const browser = new Browser();
     expect((await browser.request("/api/nope")).status).toBe(404);
     expect((await browser.request("/api/auth/facebook/start")).status).toBe(404);
+    for (const path of ["/api/auth/session/more", "/api/auth/google/start/more", "/api//auth/session", "/api/auth/session/", "/api/account/sessions/a/b"]) {
+      expect((await browser.request(path)).status, path).toBe(404);
+    }
+  });
+
+  it("is off at every address but the app's own, and with an address that is no origin", async () => {
+    const ask = async (url: string, env: Env) => (await handle(new Request(url), env, { now: () => clock, fetch: fakeFetch })).json();
+    expect(await ask(`${ORIGIN}/api/health`, makeEnv())).toMatchObject({ accounts: true });
+    expect(await ask("https://barefoot-planner.example.workers.dev/api/health", makeEnv())).toEqual({ ok: true, accounts: false, sync: false, providers: [] });
+    expect(await ask("https://barefoot-planner.example.workers.dev/api/auth/session", makeEnv())).toEqual({ error: "accounts-disabled" });
+    for (const origin of [`${ORIGIN}/`, "http://planner.example", "httpfoo"]) expect(await ask(`${ORIGIN}/api/health`, makeEnv({ APP_ORIGIN: origin }))).toMatchObject({ accounts: false });
+    expect(await ask(`${ORIGIN}/api/health`, makeEnv({ APP_ORIGIN: "http://localhost:8787" }))).toMatchObject({ accounts: true });
+  });
+
+  it("starts no sign-in for another site, and leaves the limit and one under way alone", async () => {
+    let asked = 0;
+    const browser = new Browser(makeEnv({ AUTH_LIMITER: { limit: async () => { asked += 1; return { success: true }; } } }));
+    for (const headers of [{ "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" }, { "sec-fetch-site": "same-site", "sec-fetch-dest": "image" }, { "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" }]) {
+      const response = await browser.request("/api/auth/google/start", { headers: headers as Record<string, string> });
+      expect(outcome(response)).toBe("failed");
+      expect(response.headers.getSetCookie()).toEqual([]);
+    }
+    expect(asked).toBe(0);
+    const own = await browser.request("/api/auth/google/start", { headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "document" } });
+    expect(own.status).toBe(302);
+    expect(own.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  it("limits lookups of a session by address, and asks nothing for a browser that has none", async () => {
+    let asked = 0;
+    const browser = new Browser(makeEnv({ SESSION_LIMITER: { limit: async () => { asked += 1; return { success: false }; } } }));
+    expect((await browser.request("/api/auth/session")).status).toBe(200);
+    expect(asked).toBe(0);
+    browser.cookies.set("__Host-planner_session", "a".repeat(43));
+    expect((await browser.request("/api/auth/session")).status).toBe(429);
+    expect((await browser.request("/api/sync", { method: "POST", body: "{}" })).status).toBe(429);
+  });
+
+  it("takes no session of another Barefoot app, whose tokens are hashed without this app's name", async () => {
+    const env = makeEnv();
+    const browser = new Browser(env);
+    await browser.signInWithGoogle("g-1");
+    const token = "b".repeat(43);
+    const plain = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("base64url");
+    await env.DB.prepare("INSERT INTO sessions (id, user_id, token_hash, client, created_at, last_seen_at, expires_at) SELECT 'theirs', user_id, ?, 'web', created_at, last_seen_at, expires_at FROM sessions").bind(plain).run();
+    browser.cookies.set("__Host-planner_session", token);
+    expect(await (await browser.request("/api/auth/session")).json()).toEqual({ signedIn: false });
   });
 });
 
@@ -553,6 +607,9 @@ describe("sessions and account deletion", () => {
     await them.signInWithGoogle("them");
     const me = new Browser();
     await me.signInWithGoogle("me");
+    // Blender's migration is not here: a stand-in, with the reference to `users` every app's table needs.
+    db.raw.exec("CREATE TABLE blender_stand_in (user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE)");
+    db.raw.exec("INSERT INTO blender_stand_in SELECT id FROM users");
     // Choptima's table, as its own Worker fills it.
     for (const { id } of db.raw.prepare("SELECT id FROM users").all() as { id: string }[]) {
       db.raw.prepare("INSERT INTO record_versions (user_id, kind, record_id, hlc, device_id, deleted, body, received_at) VALUES (?, 'runRecord', 'r1', '1', 'd1', 0, '{}', 0)").run(id);
@@ -566,7 +623,7 @@ describe("sessions and account deletion", () => {
     };
     expect((await me.write("/api/account", "DELETE")).status).toBe(200);
     expect(statements.filter((sql) => sql.includes("record_versions"))).toEqual([]);
-    for (const table of ["record_versions", "identities", "sessions"]) {
+    for (const table of ["record_versions", "blender_stand_in", "identities", "sessions"]) {
       const owners = db.raw.prepare(`SELECT user_id FROM ${table}`).all() as { user_id: string }[];
       expect(owners).toHaveLength(1);
       expect(owners[0]?.user_id).not.toBe(mine);

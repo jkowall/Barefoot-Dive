@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 /** What the app has stored in its database: each record's values by field name, in no order. */
-export async function storedRecords(page: Page, kind: "cylinder" | "savedPlan"): Promise<{ readonly id: string; readonly values: Record<string, unknown> }[]> {
+export async function storedRecords(page: Page, kind: "cylinder" | "savedPlan" | "savedPlanState"): Promise<{ readonly id: string; readonly values: Record<string, unknown> }[]> {
   const rows = await page.evaluate(() => new Promise<unknown>((resolve, reject) => {
     const open = indexedDB.open("barefoot-planner");
     open.onerror = () => reject(new Error("no database"));

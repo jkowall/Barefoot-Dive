@@ -14,6 +14,11 @@ export type SyncKind = (typeof SYNC_KINDS)[number];
 export const TOMBSTONE_KINDS = ["cylinder", "savedPlan"] as const;
 export type TombstoneKind = (typeof TOMBSTONE_KINDS)[number];
 
+/**
+ * How far past the server's time a stamp may be. A device whose clock is further ahead has to be set
+ * right first: its changes would win over every later one until that time came.
+ */
+export const MAX_AHEAD_MS = 10 * 60_000;
 export const MAX_CHANGES_PER_PUSH = 200;
 export const PULL_PAGE = 100;
 /** A page stops before it passes this many bytes of bodies, but always holds at least one version. */

@@ -51,5 +51,7 @@ export type RecordSource<Entry> = {
   readonly shared?: boolean;
   readonly read: () => StorageResult<readonly Entry[]>;
   readonly write: (next: readonly Entry[]) => StorageResult<unknown>;
+  /** Absent where a write is stored by the time it answers. */
+  readonly stored?: () => Promise<boolean>;
 };
 export type StorageOptions = { readonly storage: StorageLike; readonly clock?: Clock; readonly idGenerator?: IdGenerator };

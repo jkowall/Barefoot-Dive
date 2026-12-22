@@ -47,6 +47,8 @@ export interface SyncService {
   returned(): void;
   /** The app is going out of view: what waits goes now, since a timer may not run there. */
   leaving(): void;
+  /** The browser signs out: a sync under way applies nothing more. */
+  stop(): void;
   /** Ends for good: no timer is left, and a sync under way stops after its call. */
   close(): void;
 }
@@ -61,7 +63,7 @@ export const FRESH_MS = 60_000;
 /** Endings that only the diver, or a return to the app, gets past. */
 const WAITS_FOR_DIVER: readonly SyncOutcome[] = ["signed-out", "off", "other-account"];
 /** Endings a later try gets past by itself, so what the diver agreed to still stands. */
-const AGREED_WHILE: readonly SyncOutcome[] = ["offline", "server", "rate-limited", "storage"];
+const AGREED_WHILE: readonly SyncOutcome[] = ["offline", "server", "rate-limited", "storage", "clock"];
 
 type Consent = { readonly accountId: string; readonly replace: boolean };
 /** Why a sync is tried: something was written, the regular time or a return came, or the diver asked. */
@@ -78,6 +80,8 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
   /** When the regular sync is due. Undefined when only the diver, or a return to the app, starts the next. */
   let nextRegularAt: number | undefined;
   let closed = false;
+  /** Rises with each `stop`. A sync that began before it is over. */
+  let stops = 0;
   let status: SyncStatus = { running: false };
   /** What the diver agreed to and no call could begin yet, as when the server did not answer. */
   let agreed: Consent | undefined;
@@ -134,12 +138,21 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     const { accountId } = signedIn.value;
     // What the diver agreed to was said of one account. Another tab may have signed in to another since.
     if (consent !== undefined && consent.accountId !== accountId) return { running: false, outcome: "account-changed" };
-    if (state !== undefined && state.accountId !== accountId && consent?.replace !== true) return { running: false, outcome: "other-account" };
+    if (state !== undefined && state.accountId !== accountId && consent?.replace !== true) {
+      try {
+        // Storage notes it, so that what is changed from now on waits for the diver's word.
+        await store.beginAccount(accountId, false);
+      } catch {
+        return { running: false, outcome: "storage" };
+      }
+      return { running: false, outcome: "other-account" };
+    }
     return { accountId };
   }
 
   async function sync(reason: Reason, given: Consent | undefined): Promise<void> {
     const before = status;
+    const began = stops;
     if (given !== undefined) agreed = given;
     const consent = agreed;
     const account = await accountFor(reason, consent);
@@ -157,7 +170,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     if ("accountId" in account) {
       report({ ...before, running: true });
       const result = await exclusive(
-        () => runSync({ store, call, accountId: account.accountId, replace: consent?.replace ?? false, changed, progress, stopped: () => closed }),
+        () => runSync({ store, call, accountId: account.accountId, replace: consent?.replace ?? false, changed, progress, stopped: () => closed || stops !== began }),
         reason === "asked",
       );
       if (result === "busy") {
@@ -191,6 +204,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       case "server":
       case "rate-limited":
       case "storage":
+      case "clock":
       case "account-changed":
         // A write during this try planned one of its own, which would pass over the wait.
         cancel("written");
@@ -241,6 +255,9 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     leaving() {
       if (!timers.has("written")) return;
       void attempt("written");
+    },
+    stop() {
+      stops += 1;
     },
     close() {
       closed = true;

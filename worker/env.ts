@@ -34,6 +34,7 @@ export interface Env {
   readonly DB: D1Database;
   /** Optional: absent in tests and local development without the binding. */
   readonly AUTH_LIMITER?: RateLimit;
+  readonly SESSION_LIMITER?: RateLimit;
   readonly SYNC_LIMITER?: RateLimit;
 
   /** The app's own origin, such as https://planner.barefootdive.app. Redirect URIs derive from it. */

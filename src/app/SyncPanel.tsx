@@ -33,7 +33,10 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
         <div><dt>{SYNC.waiting}</dt><dd>{overview?.waiting ?? 0}</dd></div>
       </dl>
       <OutcomeLine sync={sync} />
-      <p className="bf-field__hint">{SYNC.lastNote}</p>
+      {(overview?.unclaimed ?? 0) > 0 && <Callout actions={<Button disabled={held} onClick={() => sync.claim(accountId)} variant="secondary">{SYNC.unclaimedAdd}</Button>} title={SYNC.unclaimedTitle(overview!.unclaimed)} tone="caution">
+        <p>{SYNC.unclaimedBody}</p>
+      </Callout>}
+      <p className="bf-field__hint">{isComplete(sync) ? `${SYNC.lastNote} ` : ""}{SYNC.otherDevicesNote}</p>
       <div className="bf-account__buttons"><Button disabled={held} onClick={sync.now} variant="secondary">{SYNC.now}</Button></div>
       <p className="bf-field__hint">{SYNC.offerDeletes}</p>
       <p className="bf-field__hint">{SYNC.signOutNote}</p>
@@ -41,12 +44,16 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
   </div>;
 }
 
+/** Whether the time of the last sync says that nothing is missing, here or there. */
+const isComplete = ({ overview }: Sync): boolean =>
+  overview?.state?.syncedAt !== undefined && !overview.arriving && overview.held.length === 0 && overview.refused.length === 0 && overview.unclaimed === 0 && overview.waiting === 0;
+
 /** That a sync runs, or why the last one did not finish. Nothing after one that did: its time says so. */
 function OutcomeLine({ sync: { status } }: { readonly sync: Sync }) {
   if (status.running) return <p className="bf-field__hint" role="status">{SYNC.running}</p>;
   if (status.outcome === undefined || status.outcome === "done" || status.outcome === "stopped") return null;
   // No connection is ordinary at a dive site, so only what waits for the diver is marked.
-  const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage";
+  const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage" || status.outcome === "clock";
   return <Callout announce title={SYNC_OUTCOMES[status.outcome]} tone={waits ? "caution" : "info"} />;
 }
 
