@@ -73,6 +73,7 @@ npm run verify:exposure     # Domain validation and tissue suites
 npm run verify:cave         # Cave route/scenario suites
 npm run test:ui             # Playwright desktop smoke suite
 npm run test:visual         # Phone/tablet/desktop visual regression suite
+npm run check:mac           # On a Mac: visual suite plus unsigned iOS build, which CI does not run
 npm run test:visual:update  # Deliberately refresh committed visual baselines
 npm run icons               # Regenerate every logo, icon, and splash image from assets/logo.png
 npm run mobile:sync         # Build and sync the production bundle to both native shells
@@ -208,7 +209,7 @@ Use the branded types and constructors in `src/domain/types.ts` and `src/domain/
 
 - `npm run check`
 - `npm run test:ui`
-- `npm run test:visual` when rendered output changes
+- `npm run check:mac` on a Mac before merge when rendered output, dependencies, or `ios/` change, with the result in the pull request. CI does not run it. When no Mac is at hand, start the "Mac checks" workflow by hand
 - For every UI-affecting pull request, attach **before and after** screenshots of the changed surface (base branch vs this branch) in the PR description and agent walkthrough
 - Regenerate visual snapshots only after inspecting the new phone, tablet, and desktop images
 - Move the pointer to (0, 0) with `page.mouse.move(0, 0)` before `toHaveScreenshot`, so no stray hover state is captured, unless the case captures a pointer state on purpose, as the selected profile scrubber case does
