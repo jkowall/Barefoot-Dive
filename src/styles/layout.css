@@ -366,14 +366,15 @@
 .bf-disclosure + .bf-disclosure { margin-top: var(--bf-space-3); }
 
 .bf-segment-editor { margin-top: var(--bf-space-4); padding: var(--bf-space-3); border: 1px solid var(--bf-line); border-radius: var(--bf-radius); background: var(--bf-bg); }
-.bf-segment-row { display: grid; grid-template-columns: minmax(7.5rem, 1.3fr) repeat(3, minmax(0, 1fr)) auto; gap: var(--bf-space-2); align-items: end; padding: var(--bf-space-3) 0; border-bottom: 1px solid var(--bf-line); }
+.bf-segment-row { display: grid; grid-template-columns: minmax(7.375rem, 1.1fr) repeat(3, minmax(0, 1fr)) auto; gap: var(--bf-space-2); align-items: end; padding: var(--bf-space-3) 0; border-bottom: 1px solid var(--bf-line); }
 /* Five controls share this row, so its boxes are packed tighter than elsewhere. */
 .bf-segment-row .bf-text-input { padding-left: var(--bf-space-2); padding-right: 32px; }
 .bf-segment-row .bf-select__chevron { right: var(--bf-space-2); }
 .bf-segment-row .bf-number > .bf-field__label { padding: var(--bf-space-2) var(--bf-space-2) 0; font-size: var(--bf-text-sm); }
 .bf-segment-row .bf-number__entry { padding-left: var(--bf-space-2); padding-right: var(--bf-space-2); }
 .bf-segment-row .bf-number__unit { padding-left: var(--bf-space-1); font-size: var(--bf-text-sm); }
-.bf-segment-row .bf-button { padding-left: var(--bf-space-3); padding-right: var(--bf-space-3); }
+.bf-segment-row .bf-button { gap: var(--bf-space-1); padding-left: var(--bf-space-2); padding-right: var(--bf-space-2); font-size: var(--bf-text-sm); }
+.bf-segment-row .bf-button .bf-icon { width: 18px; height: 18px; }
 .bf-segment-row:last-child { border-bottom: 0; padding-bottom: 0; }
 .bf-segment-editor + .bf-form-grid { margin-top: var(--bf-space-4); }
 
