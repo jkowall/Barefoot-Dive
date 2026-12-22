@@ -33,8 +33,8 @@ export default defineConfig({
         "logo-512-maskable.png",
       ],
       manifest: {
-        name: "Barefoot Dive",
-        short_name: "Dive",
+        name: "Barefoot Planner",
+        short_name: "Planner",
         description: "Offline-first technical dive planning for OC and CCR divers.",
         theme_color: "#08111f",
         background_color: "#08111f",

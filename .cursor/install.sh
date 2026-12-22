@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Idempotent Cloud Agent bootstrap for Barefoot Dive.
+# Idempotent Cloud Agent bootstrap for Barefoot Planner.
 # Selects the Node version pinned in .node-version (via nvm when available),
 # installs the locked dependency tree, and provisions the Playwright browser
 # used by the smoke and visual suites.

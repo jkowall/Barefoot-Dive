@@ -1,6 +1,6 @@
-# AGENTS.md - Barefoot Dive development guide
+# AGENTS.md - Barefoot Planner development guide
 
-This document defines the repository-specific rules for AI/LLM assistants working on Barefoot Dive. Barefoot Dive shares application-shell patterns with Barefoot Blender, but its decompression, exposure, cave, gas-ledger, persistence, and unit contracts are independent.
+This document defines the repository-specific rules for AI/LLM assistants working on Barefoot Planner. Barefoot Planner shares application-shell patterns with Barefoot Blender, but its decompression, exposure, cave, gas-ledger, persistence, and unit contracts are independent.
 
 ## Mandatory first step
 
@@ -17,7 +17,7 @@ Every implementation plan must cover, when applicable:
 
 ## Project overview
 
-Barefoot Dive is an offline-first, client-only technical-diving planner for open-circuit and constant-setpoint CCR dives. It includes decompression planning, gas/reserve accounting, Tank Bank, immutable Saved Plan snapshots, eleven calculator capabilities, and experimental cave route/scenario planning.
+Barefoot Planner is an offline-first, client-only technical-diving planner for open-circuit and constant-setpoint CCR dives. It includes decompression planning, gas/reserve accounting, Tank Bank, immutable Saved Plan snapshots, eleven calculator capabilities, and experimental cave route/scenario planning.
 
 All output is decision support. Passing tests does not establish decompression safety, cave-procedure validity, or parity with a dive computer or third-party planner.
 
@@ -50,6 +50,7 @@ src/
 ├── main.tsx        # Entry point and PWA registration
 ├── index.css       # Global visual system entry; imports src/styles/
 └── styles/         # Tokens, base, shell, controls, layout, results, profile, pages, motion
+scripts/            # Icon generation
 tests/ui/           # Playwright smoke and phone/tablet/desktop visual suites
 documentation/      # Architecture, calculations, flows, tests, tools, trust boundaries, and work briefs
 ios/                # Capacitor iOS project
@@ -73,6 +74,7 @@ npm run verify:cave         # Cave route/scenario suites
 npm run test:ui             # Playwright desktop smoke suite
 npm run test:visual         # Phone/tablet/desktop visual regression suite
 npm run test:visual:update  # Deliberately refresh committed visual baselines
+npm run icons               # Regenerate every logo, icon, and splash image from assets/logo.png
 npm run mobile:sync         # Build and sync the production bundle to both native shells
 ```
 
@@ -142,6 +144,7 @@ Use the branded types and constructors in `src/domain/types.ts` and `src/domain/
 - Tool inputs and results are session-local and reset on application reload.
 - Storage schema or codec changes require migration and regression coverage.
 - `localStorage` is not cloud sync or backup; do not imply otherwise.
+- The app was named Barefoot Dive before the rename to Barefoot Planner. The `barefoot-dive:*` storage keys and the `barefoot-dive-engine-*` version string keep the old prefix on purpose: new keys would orphan saved data, and a new engine string would flag every saved plan as calculated by an older engine.
 
 ## React and UI conventions
 

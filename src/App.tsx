@@ -75,7 +75,7 @@ function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?:
     <section aria-describedby="safety-description" aria-labelledby="safety-title" aria-modal="true" className="bf-dialog bf-safety-gate" role="dialog">
       <p className="bf-eyebrow bf-eyebrow--warning">BEFORE YOU PLAN</p>
       <h1 id="safety-title">Decision support, not life-support equipment</h1>
-      <p id="safety-description">Barefoot Dive does not replace training, team procedures, a dive computer, analyzed gas, manufacturer limits, or independent plan verification. Cave outputs are experimental. Confirm every gas and cylinder before use.</p>
+      <p id="safety-description">Barefoot Planner does not replace training, team procedures, a dive computer, analyzed gas, manufacturer limits, or independent plan verification. Cave outputs are experimental. Confirm every gas and cylinder before use.</p>
       <ul className="bf-safety-list">
         <li>I will independently verify the plan and contingency gas.</li>
         <li>I will use final analyzer readings and current cylinder pressures.</li>

@@ -1,4 +1,4 @@
-package com.trimixblender.barefootdive;
+package com.trimixblender.barefootplanner;
 
 import com.getcapacitor.BridgeActivity;
 

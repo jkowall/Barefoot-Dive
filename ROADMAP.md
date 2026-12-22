@@ -1,8 +1,8 @@
-# Barefoot Dive roadmap
+# Barefoot Planner roadmap
 
-This roadmap starts from the `0.8.0` evaluation build (calculation engine `barefoot-dive-engine-0.4.0`). It describes priority and dependency order, not delivery dates or a claim of field readiness. Calculation breadth does not substitute for independent validation, and no item changes the analyzer-first, qualified-diver-review boundary.
+This roadmap starts from the `0.9.0` evaluation build (calculation engine `barefoot-dive-engine-0.4.0`). It describes priority and dependency order, not delivery dates or a claim of field readiness. Calculation breadth does not substitute for independent validation, and no item changes the analyzer-first, qualified-diver-review boundary.
 
-Barefoot Dive remains an offline-first, client-only product. Calculations and persistence stay on the device; a backend or remote calculation service is not part of this roadmap.
+Barefoot Planner remains an offline-first, client-only product. Calculations and persistence stay on the device; a backend or remote calculation service is not part of this roadmap.
 
 ## Status
 
@@ -11,7 +11,7 @@ Barefoot Dive remains an offline-first, client-only product. Calculations and pe
 - **Later candidate**: possible post-validation work, not a commitment. It requires evidence of user need and an explicit decision to start.
 - **Out of scope**: not planned and not a hidden prerequisite for any Current, Next, or Later candidate work.
 
-## Current: `0.8.0` evaluation build
+## Current: `0.9.0` evaluation build
 
 - Unit-safe ZH-L16C/GF engine, OC planning, CCR decompression/exposure with a low setpoint from the surface and a high setpoint below separate switch-up and switch-down depths, exact-trigger-state CCR bailout to open circuit, dil-out, travel/deco/diluent/bailout gases, and OC/CCR-bailout gas ledgers with reserve crossings.
 - Engine 0.4.0 (new plans): ambient-limited high-setpoint ascent after the high setpoint is active (`ascentSetpointMode: "ambient-limited-high"`), holding `min(high setpoint, max loop PPO₂ at depth)` instead of dropping to the fixed low setpoint when leaving switch-down. Stored plans without the field keep leave-to-low semantics, including the `CCR_STOP_ON_LOW_SETPOINT` warning. Provisional schedule convention pending scientific review — not controller or third-party parity.
@@ -31,7 +31,7 @@ Barefoot Dive remains an offline-first, client-only product. Calculations and pe
 
 The current build is not a field-validated planner. Its web deployment is an experimental build for evaluation; cave planning and named compatibility presets remain experimental.
 
-Current CCR scope covers decompression/exposure scheduling and exact-state bailout planning. Metabolic oxygen consumption and diluent use for descent, ADV operation, flushes, or loop-volume loss are not modeled. Barefoot Dive therefore makes no claim about remaining onboard oxygen or diluent pressure, reserve, or sufficiency.
+Current CCR scope covers decompression/exposure scheduling and exact-state bailout planning. Metabolic oxygen consumption and diluent use for descent, ADV operation, flushes, or loop-volume loss are not modeled. Barefoot Planner therefore makes no claim about remaining onboard oxygen or diluent pressure, reserve, or sufficiency.
 
 The Tools redesign is implemented with focused UI, debounced live Emergency results, exact-input result suppression, Tank Bank snapshots, exact patches, policy versions, SAC dual modes, unit presentation, and pressure-semantics regression coverage. The committed source-backed Tools fixtures establish their stated formula arithmetic only; qualified review and broader independent planner, reserve, CNS, and cave vectors remain required before safety or compatibility claims.
 
@@ -41,7 +41,7 @@ These items are listed in priority order and take precedence over adding planner
 
 | Work | Intended outcome | Exit evidence |
 | --- | --- | --- |
-| Evaluate current workflows with qualified divers | Confirm through dry-run or side-by-side planning that square-profile planning, CCR bailout, Tools, Saved Plans, and experimental Cave workflows are understandable and useful before expanding them | Structured observations, critical-task failures, and explicit keep/change/defer decisions for Later candidates; this is product evidence, not authorization to use Barefoot Dive as a sole planner underwater |
+| Evaluate current workflows with qualified divers | Confirm through dry-run or side-by-side planning that square-profile planning, CCR bailout, Tools, Saved Plans, and experimental Cave workflows are understandable and useful before expanding them | Structured observations, critical-task failures, and explicit keep/change/defer decisions for Later candidates; this is product evidence, not authorization to use Barefoot Planner as a sole planner underwater |
 | Decide the CCR onboard-gas promise | Choose whether CCR remains decompression/exposure plus bailout only or should later estimate onboard oxygen and diluent sufficiency | A written scope decision informed by qualified CCR evaluation, with UI and documentation aligned to the chosen boundary |
 | Decide the cave scope | Decide whether the implemented experimental CCR cave/bailout-derived behavior remains in scope alongside OC cave planning | An explicit OC/CCR scope decision before investing in further cave qualification or expansion |
 | Decide the named-preset strategy | Choose whether each compatibility-named preset stays explicitly experimental, loses the external product name, or enters a formal validation effort | A keep/rename/remove/validate decision for every preset; any validation path identifies pinned product/firmware versions and comparison evidence |

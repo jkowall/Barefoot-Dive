@@ -1,4 +1,4 @@
-/* Barefoot Dive global visual system. Sections live in src/styles; this file only orders them. */
+/* Barefoot Planner global visual system. Sections live in src/styles; this file only orders them. */
 @import "./styles/tokens.css";
 @import "./styles/base.css";
 @import "./styles/shell.css";

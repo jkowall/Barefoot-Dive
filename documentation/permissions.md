@@ -1,6 +1,6 @@
 # Permissions and data boundary
 
-Barefoot Dive is single-user and local-only. It requests no application-specific network, account, location, health, contacts, camera, microphone, or cloud permissions. The browser/native runtime provides only the storage and bundle capabilities needed by the app.
+Barefoot Planner is single-user and local-only. It requests no application-specific network, account, location, health, contacts, camera, microphone, or cloud permissions. The browser/native runtime provides only the storage and bundle capabilities needed by the app.
 
 | Resource | Operation | Boundary |
 | --- | --- | --- |
