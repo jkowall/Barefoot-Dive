@@ -1,5 +1,6 @@
 import { type ReactNode, type RefObject, useId, useState } from "react";
-import { AlertIcon, Button, CautionIcon, ConfirmDialog as SharedConfirmDialog, DeleteIcon, DialogFrame, IconButton, NavBar, SettingsIcon, StatusBadge, TankIcon, TextField, toneIcon, type MessageTone, type StatusTone } from "barefoot-design";
+import { AlertIcon, Button, CautionIcon, ConfirmDialog as SharedConfirmDialog, DeleteIcon, DialogFrame, NavBar, StatusBadge, TankIcon, TextField, toneIcon, type MessageTone, type StatusTone } from "barefoot-design";
+import { AppMenus, MenuButtons, useAppMenu } from "./AppMenu";
 import { CaveIcon, PlanIcon, PlansIcon, ToolsIcon } from "./icons";
 
 export { EmptyState } from "barefoot-design";
@@ -42,17 +43,23 @@ const projectLinks = [
   { label: "Report an issue", href: "https://github.com/jkowall/Barefoot-Planner/issues/new" },
 ] as const;
 
-export function AppShell({ children, activeRoute, appVersion, engineVersion, navigation = defaultNavigation, onNavigate, onOpenSettings, title = "Barefoot Planner" }: {
+export function AppShell({ children, activeRoute, appVersion, engineVersion, diverName = "", navigation = defaultNavigation, onAddName, onNavigate, onOpenSettings, title = "Barefoot Planner" }: {
   readonly children: ReactNode;
   readonly activeRoute: RouteKey;
   readonly appVersion: string;
   readonly engineVersion: string;
+  /** The name in Settings, for the initials on the menu button. */
+  readonly diverName?: string;
   readonly navigation?: readonly NavigationItem[];
+  readonly onAddName?: () => void;
   readonly onNavigate?: (route: RouteKey) => void;
   readonly onOpenSettings?: () => void;
   readonly title?: string;
 }) {
+  const menu = useAppMenu();
   return <div className="bf-app-shell">
+    {/* First, so that a menu has closed and given the focus back before the Settings it leads to opens. */}
+    <AppMenus links={projectLinks} menu={menu} name={diverName} onAddName={onAddName} onOpenSettings={onOpenSettings} />
     <aside className="bf-rail">
       <div className="bf-brand"><img alt="" aria-hidden="true" className="bf-brand__mark" src="/logo-64.png" /><strong>{title}</strong></div>
       <nav aria-label="Primary navigation" className="bf-rail-nav">
@@ -60,10 +67,10 @@ export function AppShell({ children, activeRoute, appVersion, engineVersion, nav
           {routeIcons[item.key]()}<span>{item.label}</span>{item.count !== undefined && item.count > 0 && <span className="bf-rail-nav__count">{item.count}</span>}
         </button>)}
       </nav>
-      <div className="bf-rail__footer"><button aria-label="Open settings" className="bf-rail-nav__item" onClick={onOpenSettings} type="button"><SettingsIcon /><span>Settings</span></button></div>
+      <div className="bf-rail__footer"><MenuButtons menu={menu} name={diverName} /></div>
     </aside>
     <div className="bf-workspace">
-      <header className="bf-topbar"><div className="bf-topbar__title">{title}</div><IconButton className="bf-topbar__settings" icon={<SettingsIcon />} label="Open settings" onClick={onOpenSettings} variant="quiet" /></header>
+      <header className="bf-topbar"><div className="bf-topbar__title">{title}</div><MenuButtons menu={menu} name={diverName} /></header>
       <main className="bf-content">{children}</main>
       <footer className="bf-app-footer">
         <dl aria-label="Software versions" className="bf-app-footer__versions">

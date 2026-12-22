@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { choose } from "./choose";
+import { choose, openSettings } from "./choose";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -98,8 +98,7 @@ test("keeps the safety-gated workspace and Settings controls accessible", async 
   }));
   expect(unnamedControls).toHaveLength(0);
 
-  const settingsButton = page.getByRole("button", { name: "Open settings" });
-  await settingsButton.click();
+  await openSettings(page);
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings).toBeVisible();
   await expect(settings.getByRole("heading", { name: "Settings" })).toBeVisible();
@@ -371,7 +370,7 @@ test("scrubs the planned profile with mouse, touch pointer, and keyboard input",
   await profile.getByText("Profile data", { exact: false }).click();
   await expect(profile.getByRole("table", { name: "Profile segment data" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Open settings" }).click();
+  await openSettings(page);
   const settings = page.getByRole("dialog", { name: "Settings" });
   await choose(settings, "Meters");
   await settings.getByRole("button", { name: "Done" }).click();
@@ -1435,12 +1434,12 @@ test("keeps PSI cylinder fields whole-number while retaining canonical precision
   const toolStartingPressure = page.getByRole("spinbutton", { name: "Starting pressure (psi)" });
   await expect(toolStartingPressure).toHaveValue("3365");
   await expect(page.getByRole("spinbutton", { name: "Reserve pressure (psi)" })).toHaveValue("508");
-  await page.getByRole("button", { name: "Open settings" }).click();
+  await openSettings(page);
   await choose(page.getByRole("group", { name: "Cylinder pressure" }), "Bar");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("combobox", { name: "Tank Bank source" })).toHaveValue(/.+/);
   await expect(page.getByRole("spinbutton", { name: "Starting pressure (bar)" })).toHaveValue("232");
-  await page.getByRole("button", { name: "Open settings" }).click();
+  await openSettings(page);
   await choose(page.getByRole("group", { name: "Cylinder pressure" }), "PSI");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(toolStartingPressure).toHaveValue("3365");
@@ -1625,13 +1624,13 @@ test("changes Tool presentation units without rewriting canonical inputs", async
   const depthMetric = page.getByText("Maximum operating depth").locator("..");
   await expect(depthMetric.getByText("110 ft", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Open settings" }).click();
+  await openSettings(page);
   await choose(page.getByRole("group", { name: "Depth and distance" }), "Meters");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(oxygen).toHaveValue("32");
   await expect(depthMetric.getByText("33 m", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Open settings" }).click();
+  await openSettings(page);
   await choose(page.getByRole("group", { name: "Depth and distance" }), "Feet");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(oxygen).toHaveValue("32");
@@ -1649,7 +1648,7 @@ test("uses the configured surface-gas units throughout Tools without rewriting c
   await expect(imperialGasUsed).toHaveAttribute("step", "0.1");
   await expect(sacMetric.getByText("0.53 ft³/min", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Open settings" }).click();
+  await openSettings(page);
   await choose(page.getByRole("group", { name: "Cylinder capacity" }), "Water-volume L");
   await page.getByRole("button", { name: "Done" }).click();
   const metricGasUsed = page.getByRole("spinbutton", { name: "Gas used (L)" });
@@ -1657,7 +1656,7 @@ test("uses the configured surface-gas units throughout Tools without rewriting c
   await expect(metricGasUsed).toHaveAttribute("step", "1");
   await expect(sacMetric.getByText("15.0 L/min", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Open settings" }).click();
+  await openSettings(page);
   await choose(page.getByRole("group", { name: "Cylinder capacity" }), "Rated ft³");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(imperialGasUsed).toHaveValue("21.2");

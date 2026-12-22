@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
-import { Button, DialogFrame } from "barefoot-design";
+import { Button, DialogFrame, TextField } from "barefoot-design";
 import { ENGINE_VERSION } from "./engine/planner";
+import { DIVER_NAME_MAX_LENGTH, readDiverName, storeDiverName } from "./platform/diverName";
 import { applyDisplayTheme, readDisplayTheme, storeDisplayTheme, type DisplayTheme } from "./platform/displayTheme";
 import {
   createSavedPlansStore,
@@ -103,26 +104,41 @@ function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?:
 
 function SettingsDialog({
   open,
+  startAtName,
+  diverName,
   preferences,
   theme,
   onChange,
+  onDiverNameChange,
   onThemeChange,
   onClose,
 }: {
   readonly open: boolean;
+  /** Opens with the focus on the name instead of on Done. */
+  readonly startAtName: boolean;
+  readonly diverName: string;
   readonly preferences: UnitPreferences;
   readonly theme: DisplayTheme;
   readonly onChange: (next: UnitPreferences) => void;
+  readonly onDiverNameChange: (next: string) => void;
   readonly onThemeChange: (next: DisplayTheme) => void;
   readonly onClose: () => void;
 }) {
-  return <DialogFrame focusSelector="[data-settings-done]" onCancel={onClose} open={open} presentation="modal" titleId="settings-title">
+  return <DialogFrame focusSelector={startAtName ? "[name='diver-name']" : "[data-settings-done]"} onCancel={onClose} open={open} presentation="modal" titleId="settings-title">
     <div className="bf-dialog__panel">
       <div>
         <p className="bf-eyebrow">Local preferences</p>
         <h2 className="bf-dialog__title" id="settings-title">Settings</h2>
       </div>
       <div className="bf-settings-fields">
+        <TextField
+          hint="Optional. Its initials show on the menu button. It stays on this device and is never synced or sent."
+          label="Your name"
+          maxLength={DIVER_NAME_MAX_LENGTH}
+          name="diver-name"
+          onChange={onDiverNameChange}
+          value={diverName}
+        />
         <SegmentedControl
           hint="Sunlight is a white, high-contrast theme for a bright deck."
           label="Display"
@@ -230,7 +246,8 @@ export default function App() {
   const [preferences, setPreferences] = useState(readPreferences);
   const [theme, setTheme] = useState(readDisplayTheme);
   const [route, setRoute] = useState<RouteKey>("plan");
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [diverName, setDiverName] = useState(readDiverName);
+  const [settingsOpen, setSettingsOpen] = useState<"settings" | "name">();
   const [globalError, setGlobalError] = useState<string>();
   const [openedRecord, setOpenedRecord] = useState<SavedPlanRecord>();
   const [planDraft, setPlanDraft] = useState<PlanDraft>(() => structuredClone(DEFAULT_PLAN_DRAFT));
@@ -241,6 +258,14 @@ export default function App() {
   const [toolsSession, setToolsSession] = useState<ToolsSessionState>(createInitialToolsSessionState);
   const [dataRevision, setDataRevision] = useState(0);
 
+  const saveDiverName = (next: string) => {
+    setDiverName(next);
+    try {
+      storeDiverName(next);
+    } catch (error) {
+      setGlobalError(error instanceof Error ? error.message : "Your name could not be stored.");
+    }
+  };
   const savePreferences = (next: UnitPreferences) => {
     setPreferences(next);
     try {
@@ -372,14 +397,16 @@ export default function App() {
   return <AppShell
     activeRoute={route}
     appVersion={__APP_VERSION__}
+    diverName={diverName}
     engineVersion={ENGINE_VERSION}
     navigation={navigation}
     onNavigate={(next) => {
       setOpenedRecord(undefined);
-      setSettingsOpen(false);
+      setSettingsOpen(undefined);
       setRoute(next);
     }}
-    onOpenSettings={() => setSettingsOpen(true)}
+    onAddName={() => setSettingsOpen("name")}
+    onOpenSettings={() => setSettingsOpen("settings")}
   >
     {(stores.error || globalError) && <WarningList items={[{
       id: "application-error",
@@ -396,9 +423,12 @@ export default function App() {
     {content}
     <SettingsDialog
       onChange={savePreferences}
-      onClose={() => setSettingsOpen(false)}
+      onClose={() => setSettingsOpen(undefined)}
+      diverName={diverName}
+      onDiverNameChange={saveDiverName}
       onThemeChange={saveTheme}
-      open={settingsOpen}
+      open={settingsOpen !== undefined}
+      startAtName={settingsOpen === "name"}
       preferences={preferences}
       theme={theme}
     />

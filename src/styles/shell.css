@@ -58,6 +58,33 @@
 .bf-app-footer__links a:hover { color: var(--bf-text); text-decoration: underline; text-underline-offset: .2em; }
 .bf-app-footer__links a:focus-visible { border-radius: 2px; }
 
+/* The menu buttons, and what the package's Menu holds for Planner. */
+.bf-shell-tools { display: flex; align-items: center; gap: var(--bf-space-1); }
+.bf-shell-tools__button {
+  display: grid;
+  width: var(--bf-target-min);
+  height: var(--bf-target-min);
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--bf-radius-pill);
+  color: var(--bf-text-muted);
+  background: transparent;
+}
+.bf-shell-tools__button:hover { color: var(--bf-text); background: var(--bf-surface-2); }
+.bf-shell-tools__apps { display: none; }
+.bf-shell-menu { display: contents; }
+.bf-shell-menu__who { display: flex; min-height: var(--bf-target-min); align-items: center; gap: var(--bf-space-3); }
+.bf-shell-menu__name { min-width: 0; margin: 0; overflow-wrap: anywhere; font-weight: 600; }
+.bf-shell-menu__add { min-height: var(--bf-target-min); padding: 0; border: 0; color: var(--bf-text); background: transparent; font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
+.bf-shell-menu__heading { margin: 0; font-size: var(--bf-text-md); }
+.bf-menu__head > .bf-shell-menu__heading { line-height: var(--bf-target-min); }
+.bf-shell-menu__links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.bf-shell-menu__links a { display: flex; min-height: var(--bf-target-min); align-items: center; gap: var(--bf-space-1); color: var(--bf-text); font-size: var(--bf-text-sm); }
+.bf-shell-menu__links .bf-icon { width: 16px; height: 16px; flex: none; color: var(--bf-text-muted); }
+.bf-shell-menu__apps { display: grid; gap: var(--bf-space-2); margin-top: var(--bf-space-3); padding-top: var(--bf-space-4); border-top: 1px solid var(--bf-line); }
+.bf-shell-menu__note { margin: var(--bf-space-2) 0 0; color: var(--bf-text-muted); font-size: var(--bf-text-sm); }
+
 @media (min-width: 900px) {
   .bf-app-shell { display: grid; grid-template-columns: var(--bf-rail-w) minmax(0, 1fr); }
   .bf-rail {
@@ -101,7 +128,11 @@
   .bf-nav--bottom { display: none; }
   .bf-workspace { grid-column: 2; }
   .bf-topbar { height: var(--bf-topbar-h); padding: 0 var(--bf-content-pad); }
-  .bf-topbar__settings { display: none; }
+  .bf-topbar .bf-shell-tools { display: none; }
+  .bf-shell-tools__apps { display: grid; }
+  .bf-shell-menu__apps { display: none; }
+  /* The buttons stand at the foot of the rail, so each panel opens just above them. */
+  .bf-shell-menu .bf-menu { max-height: calc(100svh - 5.5rem); margin: auto auto 4.5rem var(--bf-space-3); }
   .bf-app-footer { padding-bottom: var(--bf-space-6); }
   .bf-app-footer__links a { min-height: 32px; }
 }

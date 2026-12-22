@@ -11,6 +11,7 @@
 | Cloudflare Workers Builds generated API token | Cloudflare build and deployment service | Cloudflare account only | Cloudflare-managed secret; rotate after exposure or access changes | Grants deployment access; never commit or bundle it |
 | `localStorage` keys `barefoot-dive:tank-bank` and `barefoot-dive:saved-plans` | Tank Bank and saved snapshots | Device-local | Created by the app; removed when the user or platform clears storage | Contains local planning data with no cloud backup |
 | `localStorage` key `barefoot-dive:preferences` | Depth, cylinder-pressure, and cylinder-capacity display preferences; capacity also selects surface-gas and RMV units | Device-local | Created by the app; removed when the user or platform clears storage | Reset changes presentation defaults, not canonical saved values |
+| `localStorage` key `barefoot-dive:diver-name` | Optional name in Settings; its initials show on the menu button | Device-local; never synced or sent | Created when a name is entered; removed when the field is emptied or storage is cleared | Personal data that must not enter a request, a log, or a synced record |
 
 No `VITE_*` secrets or runtime credentials are required. Do not add credentials, account identifiers, network endpoints, analytics keys, subscriptions, or signing material to the client bundle. Changes to calculation assumptions must update engine/convention metadata and the reference-validation record.
 

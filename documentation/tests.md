@@ -62,7 +62,8 @@ Browser coverage includes:
 - mouse, touch, and keyboard timeline scrubbing with an accessible docked current-value readout, selectable numbered event details, graph/readout non-overlap, and touch scrolling preserved;
 - the CCR readout's loop PPO₂ mid-way through the default draft's final ascent, matching the displayed depth instead of the held 1.30 bar setpoint, and "Not recorded" for a saved plan whose segments lack the held setpoint (`tests/ui/ccr-loop-ppo2.spec.ts`);
 - Settings remaining limited to display and local preferences while exposing distinct app and calculation-engine identifiers;
-- neutral, not green, calculated results in Tools, Plan, Cave, and the gas ledger, with the reserve margin in the ledger and the danger color kept for insufficient gas, and neutral Delete and Remove buttons with a bin icon (`tests/ui/color-semantics.spec.ts`); and
+- neutral, not green, calculated results in Tools, Plan, Cave, and the gas ledger, with the reserve margin in the ledger and the danger color kept for insufficient gas, and neutral Delete and Remove buttons with a bin icon (`tests/ui/color-semantics.spec.ts`);
+- the profile menu and app switcher at phone, tablet, and desktop widths: initials, the name kept on the device, closing by Escape, button, and outside press with focus returned, no request beyond the app's own badge files, links to the other apps, and badges that load offline (`tests/ui/menu.spec.ts`); and
 - Cave route-leg insertion scrolling and current scenario/result selection behavior.
 
 These workflow cases verify application state and rendering only. They do not establish decompression, gas, reserve, cave-procedure, safety, compatibility, or planner-parity validity.

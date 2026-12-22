@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { choose } from "./choose";
+import { choose, openSettings } from "./choose";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
@@ -18,7 +18,7 @@ test("remembers the Sunlight display and keeps the entered plan", async ({ page 
   const root = page.locator("html");
   await expect(root).toHaveAttribute("data-theme", "dark");
   await page.getByRole("spinbutton", { name: "Time at target depth (min)" }).fill("31");
-  await page.getByRole("button", { name: "Open settings" }).first().click();
+  await openSettings(page);
   await choose(page.getByRole("group", { name: "Display", exact: true }), "Sunlight");
   await expect(root).toHaveAttribute("data-theme", "light-hc");
   await page.getByRole("button", { name: "Done" }).click();
