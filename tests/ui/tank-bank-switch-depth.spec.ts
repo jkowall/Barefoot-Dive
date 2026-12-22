@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { choose } from "./choose";
+import { choose, openSettings } from "./choose";
 
 async function acceptSafety(page: Page) {
   await page.getByRole("button", { name: /understand and accept/i }).click();
 }
 
 async function useFeet(page: Page) {
-  await page.getByRole("button", { name: "Open settings" }).click();
+  await openSettings(page);
   await choose(page.getByRole("group", { name: "Depth and distance" }), "Feet");
   await page.getByRole("button", { name: "Done" }).click();
 }
