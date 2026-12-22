@@ -10,6 +10,9 @@
   background: var(--bf-stage);
 }
 .bf-page-header:has(+ .bf-plan-context) { margin-bottom: 0; }
+/* A notice above the header takes over the space at the top of the screen, status bar included. */
+.bf-content > :first-child:not(.bf-page-header) { margin-top: calc(var(--bf-space-3) + env(safe-area-inset-top)); }
+.bf-content > * + .bf-page-header { padding-top: var(--bf-space-3); }
 .bf-page-header__title { min-width: 0; }
 .bf-page-header h1 { overflow-wrap: anywhere; font-size: var(--bf-text-2xl); font-weight: 600; line-height: 1.2; }
 .bf-page-header__tools { align-self: start; }
@@ -408,6 +411,7 @@
 }
 
 @media (min-width: 900px) {
+  .bf-content > :first-child:not(.bf-page-header) { margin-top: var(--bf-space-4); }
   .bf-page-header { padding-top: var(--bf-space-5); padding-bottom: var(--bf-space-5); background: none; }
   .bf-page-header:has(+ .bf-plan-context) { border-bottom: 1px solid var(--bf-line); }
   .bf-page-header__tools { display: none; }

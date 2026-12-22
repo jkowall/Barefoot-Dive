@@ -126,3 +126,20 @@ test("keeps the gas switches in place when one changes the plan above them", asy
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
   await expect.poll(async () => Math.abs((await include.boundingBox())!.y - before)).toBeLessThan(4);
 });
+
+for (const [size, viewport] of [["phone", phone], ["desktop", desktop]] as const) {
+  test(`leaves space above a notice that comes before the page title on a ${size}`, async ({ page }) => {
+    await open(page, viewport);
+    await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
+    await page.getByRole("button", { name: "Add cylinder" }).click();
+    await page.getByRole("button", { name: "Save cylinder" }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    const notice = page.getByRole("status").filter({ hasText: "Plan started" });
+    await page.evaluate(() => scrollTo(0, 0));
+    const box = (await notice.boundingBox())!;
+    const topRow = await page.locator(".bf-topbar").boundingBox();
+    expect(box.y - (topRow ? topRow.y + topRow.height : 0)).toBeGreaterThanOrEqual(8);
+    const title = (await page.getByRole("heading", { name: "Plan", exact: true }).boundingBox())!;
+    expect(title.y - box.y - box.height).toBeGreaterThanOrEqual(8);
+  });
+}
