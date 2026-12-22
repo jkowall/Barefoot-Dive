@@ -1,11 +1,11 @@
 import { useId, useState } from "react";
-import { AppsIcon, AppSwitcher, ExternalIcon, Menu, PersonIcon, SettingsIcon } from "barefoot-design";
+import { AppsIcon, AppSwitcher, CautionIcon, ExternalIcon, Menu, PersonIcon, SettingsIcon } from "barefoot-design";
 import { initialsOf } from "./initials";
 import { BAREFOOT_APPS } from "./siblings";
 
 export type ProjectLink = { readonly label: string; readonly href: string };
 /** What the menu says of the account, and what opens it. */
-export type AccountRow = { readonly value?: string; readonly onOpen: () => void };
+export type AccountRow = { readonly value?: string; /** What waits for the diver, added to the menu button's name with a mark on it. */ readonly attention?: string; readonly onOpen: () => void };
 type MenuKind = "profile" | "apps";
 
 function Avatar({ name }: { readonly name: string }) {
@@ -28,14 +28,14 @@ export function useAppMenu() {
 type AppMenuState = ReturnType<typeof useAppMenu>;
 
 /** The app switcher's button, which wide screens show, and the round button with the initials. */
-export function MenuButtons({ menu, name }: { readonly menu: AppMenuState; readonly name: string }) {
+export function MenuButtons({ menu, name, attention }: { readonly menu: AppMenuState; readonly name: string; readonly attention?: string }) {
   const show = (kind: MenuKind) => (event: { readonly currentTarget: HTMLButtonElement }) => {
     // Safari does not focus a button that is pressed, and a dialog gives the focus back to what had it.
     event.currentTarget.focus();
     menu.show(kind);
   };
   return <div className="bf-shell-tools">
-    <button aria-haspopup="dialog" aria-label={name.trim() ? `Menu, ${name.trim()}` : "Menu"} className="bf-shell-tools__button" onClick={show("profile")} type="button"><Avatar name={name} /></button>
+    <button aria-haspopup="dialog" aria-label={["Menu", name.trim(), attention].filter(Boolean).join(", ")} className="bf-shell-tools__button" onClick={show("profile")} type="button"><Avatar name={name} />{attention && <span aria-hidden="true" className="bf-shell-tools__mark"><CautionIcon /></span>}</button>
     <button aria-haspopup="dialog" aria-label="Barefoot apps" className="bf-shell-tools__button bf-shell-tools__apps" onClick={show("apps")} title="Barefoot apps" type="button"><AppsIcon /></button>
   </div>;
 }

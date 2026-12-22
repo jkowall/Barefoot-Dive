@@ -47,6 +47,7 @@ import {
   validateTankBankDraft,
   type TankBankDraftState,
 } from "./tankBankDraft";
+import { SYNC } from "./syncWords";
 import type { TankBankStore } from "../storage/tankBank";
 import type {
   TankRecord,
@@ -86,6 +87,10 @@ export type TankBankPageProps = {
   readonly onError: (message: string, error?: StorageDiagnostic) => void;
   readonly onSelectCylinder?: (record: TankRecord) => void;
   readonly onRecordsChange?: (records: readonly TankRecord[]) => void;
+  /** Rises when another device or tab changed records, so the list is read again. */
+  readonly externalRevision?: number;
+  /** Whether a deletion here reaches other devices. */
+  readonly syncs?: boolean;
 };
 
 export function TankBankPage({
@@ -94,13 +99,15 @@ export function TankBankPage({
   onError,
   onSelectCylinder,
   onRecordsChange,
+  externalRevision = 0,
+  syncs = false,
 }: TankBankPageProps) {
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [role, setRole] = useState<CylinderRole | "">("");
   const [gas, setGas] = useState("");
   const [records, setRecords] = useState<readonly TankRecord[]>([]);
-  const [editing, setEditing] = useState<{ id?: string; draft: TankBankDraftState }>();
+  const [editing, setEditing] = useState<{ id?: string; opened?: TankRecord; draft: TankBankDraftState }>();
   const [completion, setCompletion] = useState<{ readonly revision: number; readonly label: string; readonly description: string }>();
   const [errors, setErrors] = useState<string[]>([]);
   const [confirm, setConfirm] = useState<TankRecord>();
@@ -127,8 +134,9 @@ export function TankBankPage({
     onRecordsChange?.(result.value);
   }, [archived, gas, onError, onRecordsChange, role, search, store]);
   useEffect(() => {
+    void externalRevision;
     refresh();
-  }, [refresh]);
+  }, [externalRevision, refresh]);
   const mutate = (
     result:
       | ReturnType<TankBankStore["create"]>
@@ -151,13 +159,12 @@ export function TankBankPage({
     const nextErrors = validateTankBankDraft(editing.draft);
     setErrors(nextErrors);
     if (nextErrors.length) return;
-    const result = editing.id
+    // With what the editor opened with, so that a change another device made meanwhile to the rest stays.
+    const result = editing.opened
       ? store.edit(
-          editing.id,
-          toTankDraft(
-            editing.draft,
-            records.find((record) => record.id === editing.id),
-          ),
+          editing.opened.id,
+          toTankDraft(editing.draft, editing.opened),
+          toTankDraft(draftStateFromRecord(editing.opened), editing.opened),
         )
       : store.create(toTankDraft(editing.draft));
     if (mutate(result)) {
@@ -175,7 +182,7 @@ export function TankBankPage({
     setCompletion(undefined);
     setErrors([]);
     setEditing({
-      ...(record?.id ? { id: record.id } : {}),
+      ...(record?.id ? { id: record.id, opened: record } : {}),
       draft: record ? draftStateFromRecord(record) : { ...EMPTY_TANK_BANK_DRAFT },
     });
   };
@@ -577,7 +584,7 @@ export function TankBankPage({
       <ConfirmDialog
         danger
         confirmLabel="Delete cylinder"
-        description={`Delete “${confirm?.name ?? "this cylinder"}” permanently from the local Tank Bank.`}
+        description={`Delete “${confirm?.name ?? "this cylinder"}” permanently from the local Tank Bank.${syncs ? ` ${SYNC.deleteEverywhere}` : ""}`}
         onCancel={() => setConfirm(undefined)}
         onConfirm={() => {
           if (confirm) {

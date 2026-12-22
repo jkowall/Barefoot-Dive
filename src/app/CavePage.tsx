@@ -87,6 +87,7 @@ import {
   type UnitPreferences,
 } from "./helpers";
 import { PlannerEditor, readTankBank } from "./PlanPage";
+import type { PinnedTanks } from "./pinnedTanks";
 import { PlanResultView } from "./PlanResultView";
 import { resolvePlanInput, tankSourceSignature, type PlanDraft } from "./planning";
 import { invalidateForUnavailableSource, workspaceStatus, type WorkspaceStatus } from "./workspaceStatus";
@@ -260,6 +261,7 @@ export default function CavePage({
   tanks,
   plans,
   session,
+  pins,
   tankRevision,
   onSessionChange,
   onStorageChange,
@@ -269,6 +271,8 @@ export default function CavePage({
   readonly plans?: SavedPlansStore;
   readonly session: CaveWorkspaceSession;
   readonly tankRevision: number;
+  /** Cylinders in use that another device or tab changed, as they were. */
+  readonly pins?: PinnedTanks;
   readonly onSessionChange: Dispatch<SetStateAction<CaveWorkspaceSession>>;
   readonly onStorageChange?: () => void;
 }) {
@@ -289,8 +293,8 @@ export default function CavePage({
   const pendingRouteRef = useRef<HTMLElement>(null);
   const tankBank = useMemo(() => {
     void tankRevision;
-    return readTankBank(tanks);
-  }, [tanks, tankRevision]);
+    return readTankBank(tanks, pins);
+  }, [pins, tanks, tankRevision]);
   const resolved = useMemo(() => resolvePlanInput(draft, tankBank, "cave"), [draft, tankBank]);
   const cylinders = useMemo(() => routeCylinders(draft, resolved), [draft, resolved]);
   const normalizedRoute = useMemo(() => normalizeCaveRoute(route, cylinders), [cylinders, route]);

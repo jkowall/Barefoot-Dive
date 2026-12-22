@@ -2,7 +2,7 @@ import { clone } from "./codec";
 import { defaultClock, defaultIdGenerator } from "./adapter";
 import { cylinderIssues, quarantineDiagnostics, readEntries, writeEntries, type StoredEntry } from "./schema";
 import type { CylinderRole } from "../domain/types";
-import type { StorageDiagnostic, StorageOptions, StorageResult, TankDraft, TankRecord } from "./types";
+import type { RecordSource, StorageDiagnostic, StorageOptions, StorageResult, TankDraft, TankRecord } from "./types";
 
 export const TANK_BANK_KEY = "barefoot-dive:tank-bank";
 export type TankBankQuery = {
@@ -14,6 +14,15 @@ export type TankBankQuery = {
 type TankEntries = readonly StoredEntry<TankRecord>[];
 const loadedRecords = (entries: TankEntries): TankRecord[] => entries.flatMap((entry) => entry.valid ? [clone(entry.record)] : []);
 
+/** Values that are only safe together: a change to one sets them all, so none is left from another device. */
+const TOGETHER: readonly (readonly (keyof TankDraft)[])[] = [["name"], ["role"], ["waterVolumeL", "workingPressureBar"], ["gas", "maximumPPO2", "currentPressureBar", "minimumPressureBar"]];
+
+function changedDraft(record: TankRecord, draft: Partial<TankDraft>, opened: TankDraft): Partial<TankDraft> {
+  const pick = (from: Partial<TankDraft>, keys: readonly (keyof TankDraft)[]) => Object.fromEntries(keys.map((key) => [key, from[key]]));
+  const next = { ...opened, ...draft };
+  return Object.assign({}, ...TOGETHER.map((keys) => JSON.stringify(pick(next, keys)) === JSON.stringify(pick(opened, keys)) ? pick(record, keys) : pick(next, keys))) as Partial<TankDraft>;
+}
+
 /**
  * Tank Bank reads quarantine invalid stored records instead of failing the whole bank: valid records load, each
  * invalid one is reported as a `STORAGE_RECORD_QUARANTINED` diagnostic on every result, and writes copy its exact
@@ -22,13 +31,20 @@ const loadedRecords = (entries: TankEntries): TankRecord[] => entries.flatMap((e
  */
 export class TankBankStore {
   private readonly options: Required<StorageOptions>;
-  public constructor(options: StorageOptions) { this.options = { storage: options.storage, clock: options.clock ?? defaultClock, idGenerator: options.idGenerator ?? defaultIdGenerator }; }
-  private load(): StorageResult<TankEntries> { return readEntries<TankRecord>(this.options.storage, TANK_BANK_KEY, cylinderIssues); }
+  private readonly source: RecordSource<StoredEntry<TankRecord>>;
+  public constructor(options: StorageOptions, source?: RecordSource<StoredEntry<TankRecord>>) {
+    this.options = { storage: options.storage, clock: options.clock ?? defaultClock, idGenerator: options.idGenerator ?? defaultIdGenerator };
+    this.source = source ?? {
+      read: () => readEntries<TankRecord>(options.storage, TANK_BANK_KEY, cylinderIssues),
+      write: (next) => writeEntries(options.storage, TANK_BANK_KEY, next),
+    };
+  }
+  private load(): StorageResult<TankEntries> { return this.source.read(); }
   /** Writes `next`; failures leave storage untouched and report the loaded quarantine, success reports the written one. */
   private commit<T>(next: TankEntries, loadedDiagnostics: readonly StorageDiagnostic[], value: T): StorageResult<T> {
     const invalid = next.flatMap((entry) => entry.valid ? cylinderIssues(entry.record) : []);
     if (invalid.length > 0) return { ok: false, error: { code: "STORAGE_INVALID", key: TANK_BANK_KEY, message: `Cylinder record failed validation (${invalid.join(", ")}); nothing was written.` }, diagnostics: loadedDiagnostics };
-    const saved = writeEntries(this.options.storage, TANK_BANK_KEY, next);
+    const saved = this.source.write(next);
     return saved.ok
       ? { ok: true, value: clone(value), diagnostics: [...quarantineDiagnostics(TANK_BANK_KEY, next), ...saved.diagnostics] }
       : { ok: false, error: saved.error, diagnostics: [...loadedDiagnostics, ...saved.diagnostics] };
@@ -60,11 +76,12 @@ export class TankBankStore {
   }
   public get(id: string): StorageResult<TankRecord | undefined> { const result = this.list(); return result.ok ? { ok: true, value: result.value.find((record) => record.id === id), diagnostics: result.diagnostics } : result; }
   public create(draft: TankDraft): StorageResult<TankRecord> { const loaded = this.load(); if (!loaded.ok) return loaded; const now = this.options.clock(); const record: TankRecord = { ...clone(draft), id: this.options.idGenerator("cylinder"), revision: 1, archived: Boolean(draft.archived), createdAt: now, updatedAt: now, ...(draft.archived ? { archivedAt: now } : {}) }; return this.commit([...loaded.value, { valid: true, record }], loaded.diagnostics, record); }
-  public edit(id: string, draft: Partial<TankDraft>): StorageResult<TankRecord> { return this.mutate(id, (record) => ({ ...record, ...clone(draft), id: record.id, revision: record.revision + 1, updatedAt: this.options.clock() })); }
+  /** With `opened`, the values the editor opened with, only what the diver changed since is set: another device may have changed the rest. */
+  public edit(id: string, draft: Partial<TankDraft>, opened?: TankDraft): StorageResult<TankRecord> { if (opened) return this.mutate(id, (record) => { const change = changedDraft(record, draft, opened); return { ...record, ...clone(change), id: record.id, revision: record.revision + 1, updatedAt: this.options.clock() }; }); return this.mutate(id, (record) => ({ ...record, ...clone(draft), id: record.id, revision: record.revision + 1, updatedAt: this.options.clock() })); }
   public duplicate(id: string): StorageResult<TankRecord> { const found = this.get(id); if (!found.ok) return found; if (!found.value) return this.missing(id, found.diagnostics); const { name, waterVolumeL, workingPressureBar, currentPressureBar, minimumPressureBar, gas, maximumPPO2, role } = clone(found.value); return this.create({ name: `${name} copy`, waterVolumeL, workingPressureBar, currentPressureBar, ...(minimumPressureBar === undefined ? {} : { minimumPressureBar }), gas, maximumPPO2, ...(role === undefined ? {} : { role }), archived: false }); }
   public archive(id: string): StorageResult<TankRecord> { return this.mutate(id, (record) => { const now = this.options.clock(); return { ...record, archived: true, archivedAt: now, updatedAt: now, revision: record.revision + 1 }; }); }
   public restore(id: string): StorageResult<TankRecord> { return this.mutate(id, (record) => { const next = { ...record }; delete next.archivedAt; return { ...next, archived: false, updatedAt: this.options.clock(), revision: record.revision + 1 }; }); }
   public delete(id: string): StorageResult<boolean> { const loaded = this.load(); if (!loaded.ok) return loaded; const entries = loaded.value.filter((entry) => !(entry.valid && entry.record.id === id)); if (entries.length === loaded.value.length) return this.missing(id, loaded.diagnostics); return this.commit(entries, loaded.diagnostics, true); }
 }
 
-export function createTankBankStore(options: StorageOptions): TankBankStore { return new TankBankStore(options); }
+export function createTankBankStore(options: StorageOptions, source?: RecordSource<StoredEntry<TankRecord>>): TankBankStore { return new TankBankStore(options, source); }

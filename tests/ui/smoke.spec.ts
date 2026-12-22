@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { choose, openSettings } from "./choose";
+import { storedRecords, withoutDatabase } from "./records";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -714,6 +715,7 @@ test("blocks Plan after its Tank Bank cylinder is deleted until the diver choose
 });
 
 test("names an unreadable Tank Bank on a sourced Plan gas and leaves the stored data untouched", async ({ page }) => {
+  await withoutDatabase(page);
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
   await page.getByRole("button", { name: "Add cylinder" }).click();
@@ -745,6 +747,7 @@ test("names an unreadable Tank Bank on a sourced Plan gas and leaves the stored 
 });
 
 test("blocks Plan when its Tank Bank record is quarantined and names the stored cylinder", async ({ page }) => {
+  await withoutDatabase(page);
   await page.clock.install();
   const backGas = { ...storedCylinder("cylinder-back-gas", "Back gas 24 L", { id: "air", name: "Air", oxygen: 0.21, helium: 0, role: "bottom" }), waterVolumeL: 24 };
   const spare = { ...storedCylinder("cylinder-spare", "Spare 24 L", { id: "air-spare", name: "Air", oxygen: 0.21, helium: 0, role: "bottom" }), waterVolumeL: 24 };
@@ -798,9 +801,10 @@ type StoredInput = {
 };
 /** The stored Tank Bank records' ids and gas identifiers, by cylinder name. */
 async function storedTankGases(page: Page): Promise<Record<string, { readonly id: string; readonly gasId: string }>> {
-  const raw = await page.evaluate(() => localStorage.getItem("barefoot-dive:tank-bank") ?? "");
-  const records = (JSON.parse(raw) as { records: { id: string; name: string; gas: { id: string } }[] }).records;
-  return Object.fromEntries(records.map((record) => [record.name, { id: record.id, gasId: record.gas.id }]));
+  // Shown at once and stored right behind it, so wait until every card on screen is there.
+  const shown = await page.locator(".bf-tank-card").count();
+  await expect.poll(async () => (await storedRecords(page, "cylinder")).length).toBe(shown);
+  return Object.fromEntries((await storedRecords(page, "cylinder")).map(({ id, values }) => [values.name as string, { id, gasId: (values.gas as { gas: { id: string } }).gas.id }]));
 }
 /** Saves the calculated Plan and returns the stored snapshot's normalized input. */
 async function saveSnapshotInput(page: Page, title: string): Promise<StoredInput> {
@@ -808,9 +812,9 @@ async function saveSnapshotInput(page: Page, title: string): Promise<StoredInput
   await page.getByLabel("Plan name").fill(title);
   await page.getByRole("button", { name: "Save plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Snapshot saved locally" })).toBeVisible();
-  const raw = await page.evaluate(() => localStorage.getItem("barefoot-dive:saved-plans") ?? "");
-  const records = (JSON.parse(raw) as { records: { title: string; normalizedInputSnapshot: StoredInput }[] }).records;
-  return records.find((record) => record.title === title)!.normalizedInputSnapshot;
+  const find = async () => (await storedRecords(page, "savedPlan")).map(({ values }) => values.plan as { title: string; normalizedInputSnapshot: StoredInput }).find((plan) => plan.title === title);
+  await expect.poll(find).toBeDefined();
+  return (await find())!.normalizedInputSnapshot;
 }
 const ledgerCylinders = (page: Page, title: string) => page
   .locator("section.bf-panel", { has: page.getByRole("heading", { name: `${title} gas ledger`, exact: true }) })
@@ -827,7 +831,7 @@ test("plans a Tank Bank cylinder together with its duplicate, whose gas has the 
   // Duplicate copies the gas with its identifier, so both cylinders store their air as `air`.
   const bank = await storedTankGases(page);
   expect([bank["New cylinder"]?.gasId, bank["New cylinder copy"]?.gasId]).toEqual(["air", "air"]);
-  const storedBank = await page.evaluate(() => localStorage.getItem("barefoot-dive:tank-bank"));
+  const storedBank = await storedRecords(page, "cylinder");
 
   await cards.filter({ hasNotText: "New cylinder copy" }).getByRole("button", { name: "Use", exact: true }).click();
   await page.getByLabel("EAN50 cylinder source", { exact: true }).selectOption({ label: "New cylinder copy · Air" });
@@ -845,7 +849,7 @@ test("plans a Tank Bank cylinder together with its duplicate, whose gas has the 
   expect(input.decoGases![0]).toMatchObject({ id: "air~2", cylinderId: bank["New cylinder copy"]!.id });
   expect(input.cylinders.find((cylinder) => cylinder.id === bank["New cylinder copy"]!.id)?.gas.id).toBe("air~2");
   // The Tank Bank records keep their stored identifiers; only the plan's copies differ.
-  expect(await page.evaluate(() => localStorage.getItem("barefoot-dive:tank-bank"))).toBe(storedBank);
+  expect(await storedRecords(page, "cylinder")).toEqual(storedBank);
 });
 
 test("plans a CCR air diluent with an air bailout cylinder and charges the bailout to its own cylinder", async ({ page }) => {
@@ -892,6 +896,7 @@ async function interruptTankBank(page: Page, workspace: "Plan" | "Cave") {
 }
 
 test("keeps an earlier Plan result hidden after an unavailable source returns unchanged", async ({ page }) => {
+  await withoutDatabase(page);
   await page.clock.install();
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
@@ -1162,6 +1167,7 @@ test("blocks Cave while its Tank Bank cylinder is archived, like Plan, until the
 });
 
 test("keeps an earlier Cave result hidden after an unavailable source returns unchanged", async ({ page }) => {
+  await withoutDatabase(page);
   await page.clock.install();
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
@@ -1400,13 +1406,7 @@ test("keeps PSI cylinder fields whole-number while retaining canonical precision
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Cylinder saved locally" })).toBeVisible();
   await expect(page.getByText("3365 psi", { exact: true })).toBeVisible();
-  const storedCurrentPressure = await page.evaluate(() => {
-    const raw = localStorage.getItem("barefoot-dive:tank-bank");
-    if (!raw) return undefined;
-    const stored = JSON.parse(raw) as { records?: { currentPressureBar?: number }[] };
-    return stored.records?.[0]?.currentPressureBar;
-  });
-  expect(storedCurrentPressure).toBe(232);
+  await expect.poll(async () => (await storedRecords(page, "cylinder")).map(({ values }) => (values.gas as { currentPressureBar: number }).currentPressureBar)).toEqual([232]);
 
   await page.getByRole("button", { name: "Tools", exact: true }).first().click();
   await page.getByRole("button", { name: /^Gas Duration/ }).click();
@@ -1501,11 +1501,9 @@ test("quarantines one invalid Tank Bank record while the valid cylinders stay us
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Cylinder updated locally" })).toBeVisible();
   await expect(notice).toBeVisible();
-  const raw = await page.evaluate(() => localStorage.getItem("barefoot-dive:tank-bank") ?? "");
-  const stored = JSON.parse(raw) as { schemaVersion: number; records: { name: string }[] };
-  expect(stored.schemaVersion).toBe(1);
-  expect(stored.records.map((record) => record.name)).toEqual(["Back gas revised", "Broken deco"]);
-  expect(raw).toContain(`,${JSON.stringify(invalid)}]}`);
+  await expect.poll(async () => (await storedRecords(page, "cylinder")).map(({ values }) => values.name)).toEqual(["Back gas revised"]);
+  // What the version before stored is left as it was, the broken record included.
+  expect(await page.evaluate(() => localStorage.getItem("barefoot-dive:tank-bank"))).toBe(JSON.stringify({ schemaVersion: 1, records: [valid, invalid] }));
 });
 
 test("reports an unreadable Tank Bank instead of an empty one and leaves the stored data untouched", async ({ page }) => {

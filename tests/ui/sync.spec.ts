@@ -1,0 +1,199 @@
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { storedRecords } from "./records";
+
+/**
+ * Sync on screen, against a fake that keeps every version it is sent and gives it back, as the
+ * Worker does. What the Worker itself does is tested in worker/devices.test.ts.
+ */
+interface Server {
+  sync: boolean;
+  accountId: string;
+  signedIn: boolean;
+  readonly versions: { seq: number; kind: string; id: string; hlc: string; deviceId: string; deleted: boolean; body: string | null }[];
+  readonly calls: string[];
+  offline: boolean;
+}
+const server = (): Server => ({ sync: true, accountId: "a-1", signedIn: true, versions: [], calls: [], offline: false });
+
+async function connect(context: BrowserContext, state: Server): Promise<void> {
+  await context.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
+  await context.route("**/api/**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    state.calls.push(pathname);
+    if (state.offline) return route.abort("internetdisconnected");
+    const reply = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (pathname === "/api/health") return reply({ ok: true, accounts: true, sync: state.sync });
+    if (pathname === "/api/auth/session") return reply(state.signedIn ? { signedIn: true, sessionId: "s", accountId: state.accountId, providers: ["google"] } : { signedIn: false });
+    if (pathname === "/api/auth/signout") {
+      state.signedIn = false;
+      return reply({ signedIn: false });
+    }
+    if (pathname === "/api/account/sessions") return reply({ sessions: [{ id: "s", client: "web", createdAt: 1, lastSeenAt: 1, expiresAt: 2, current: true }] });
+    if (!state.signedIn) return reply({ error: "signed-out" }, 401);
+    const { deviceId, cursor, changes } = request.postDataJSON() as { deviceId: string; cursor: number; changes: Omit<Server["versions"][number], "seq" | "deviceId">[] };
+    for (const change of changes) state.versions.push({ ...change, seq: state.versions.length + 1, deviceId });
+    return reply({ accepted: changes.length, cursor: Math.max(cursor, state.versions.length), more: false, changes: state.versions.filter((version) => version.seq > cursor) });
+  });
+}
+
+const nav = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true }).first().click();
+const account = (page: Page): Locator => page.getByRole("dialog", { name: "Account", exact: true });
+const menu = (page: Page): Locator => page.getByRole("dialog", { name: "Menu" });
+async function openAccount(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: /^Menu/ }).click();
+  await menu(page).getByRole("button", { name: /^Account/ }).click();
+  return account(page);
+}
+async function addCylinder(page: Page, name: string): Promise<void> {
+  await nav(page, "Tank bank");
+  await page.getByRole("button", { name: "Add cylinder" }).click();
+  await page.getByRole("textbox", { name: "Cylinder name" }).fill(name);
+  await page.getByRole("button", { name: "Save cylinder" }).click();
+  await expect(page.locator(".bf-tank-card").filter({ hasText: name })).toBeVisible();
+}
+async function startSync(page: Page): Promise<void> {
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Start syncing this device" }).click();
+  await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Close" }).click();
+}
+async function syncNow(page: Page): Promise<void> {
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Sync now" }).click();
+  await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Close" }).click();
+}
+async function editPressure(page: Page, psi: string): Promise<void> {
+  await nav(page, "Tank bank");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("spinbutton", { name: "Current pressure (psi)" }).fill(psi);
+  await page.getByRole("button", { name: "Save cylinder" }).click();
+}
+
+test("signing in sends nothing, and the button starts the sync", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  const dialog = await openAccount(page);
+  await expect(dialog).toContainText("Sync is not a backup.");
+  await expect(dialog).not.toContainText("Signing in here does not copy");
+  expect(state.calls).not.toContain("/api/sync");
+  await dialog.getByRole("button", { name: "Start syncing this device" }).click();
+  await expect(dialog.getByText("Waiting to be sent")).toBeVisible();
+  await expect.poll(() => state.versions.map((version) => version.kind)).toEqual(["cylinder"]);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: /^Menu/ }).click();
+  await expect(menu(page).getByRole("button", { name: /^Account/ })).toContainText(/Synced /);
+});
+
+test("with sync off on the server, the dialog says as before that nothing is copied", async ({ page, context }) => {
+  await connect(context, { ...server(), sync: false });
+  await page.goto("/");
+  const dialog = await openAccount(page);
+  await expect(dialog).toContainText("Signing in here does not copy, back up, or sync anything from Planner.");
+  await expect(dialog.getByRole("heading", { name: "Sync" })).toHaveCount(0);
+});
+
+test("a cylinder reaches the other device, and a change to it does not change the plan there until the diver takes it", async ({ page, context, browser }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await startSync(page);
+  const other = await browser.newContext();
+  await connect(other, state);
+  const tablet = await other.newPage();
+  await tablet.goto(page.url());
+  await startSync(tablet);
+  await nav(tablet, "Tank bank");
+  await tablet.locator(".bf-tank-card").getByRole("button", { name: "Use", exact: true }).click();
+  await tablet.getByRole("button", { name: "Calculate plan" }).click();
+  const status = (text: RegExp) => tablet.getByRole("status").filter({ hasText: text });
+  await expect(status(/^Current$/)).toBeVisible();
+
+  await editPressure(page, "2000");
+  await syncNow(page);
+  await syncNow(tablet);
+  const notice = tablet.getByText("A cylinder in this plan changed on another device or in another tab");
+  await expect(notice).toBeVisible();
+  await expect(status(/^Current$/)).toBeVisible();
+  await tablet.getByRole("button", { name: "Use the values in Tank Bank now" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(status(/^Source changed$/)).toBeVisible();
+  await nav(tablet, "Tank bank");
+  await expect(tablet.locator(".bf-tank-card")).toContainText("2000 psi");
+  await tablet.locator(".bf-tank-card").getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(tablet.getByRole("dialog", { name: "Delete this cylinder?" })).toContainText("It is also deleted on your other devices that sync, and on the server.");
+  await tablet.getByRole("button", { name: "Delete cylinder" }).click();
+  await syncNow(tablet);
+  await syncNow(page);
+  await nav(page, "Tank bank");
+  await expect(page.locator(".bf-tank-card")).toHaveCount(0);
+  await other.close();
+});
+
+test("another tab shows a change at once and keeps its plan as it was", async ({ page, context }) => {
+  await connect(context, server());
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  const tab = await context.newPage();
+  await tab.goto("/");
+  await nav(tab, "Tank bank");
+  await tab.locator(".bf-tank-card").getByRole("button", { name: "Use", exact: true }).click();
+  await editPressure(page, "1500");
+  await expect(tab.getByText("A cylinder in this plan changed on another device or in another tab")).toBeVisible();
+  await nav(tab, "Tank bank");
+  await expect(tab.locator(".bf-tank-card")).toContainText("1500 psi");
+});
+
+test("signing out pauses sync, marks the menu button, and keeps the records", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await startSync(page);
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Sign out" }).click();
+  await expect(dialog).toContainText("Syncing is paused, because this browser is signed out.");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("button", { name: "Menu, sync needs your attention" })).toBeVisible();
+  await expect(page.locator(".bf-tank-card")).toHaveCount(1);
+});
+
+test("offline is no error: the plan and the records work, and what changed waits", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await startSync(page);
+  state.offline = true;
+  await addCylinder(page, "Right twin");
+  await expect.poll(async () => (await storedRecords(page, "cylinder")).length).toBe(2);
+  // It tries by itself a few seconds after the change.
+  const asked = state.calls.length;
+  await expect.poll(() => state.calls.length, { timeout: 15_000 }).toBeGreaterThan(asked);
+  await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeVisible();
+  await expect(page.locator(".bf-warnings, .bf-callout")).toHaveCount(0);
+  state.offline = false;
+  await syncNow(page);
+  await expect.poll(() => state.versions.length).toBe(2);
+});
+
+test("another account asks before it takes this device's records", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await startSync(page);
+  state.accountId = "a-2";
+  state.versions.length = 0;
+  await page.reload();
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Add this device's records to this account" }).click();
+  expect(state.versions).toEqual([]);
+  await page.getByRole("dialog", { name: "Add this device's records to this account?" }).getByRole("button", { name: "Add them" }).click();
+  await expect.poll(() => state.versions.length).toBe(1);
+  await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+});

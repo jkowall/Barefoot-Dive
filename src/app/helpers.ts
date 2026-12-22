@@ -1,7 +1,8 @@
 import type { BarGauge, Cylinder, DivePlanInput, Gas, Meters } from "../domain/types";
 import { barAbsolute, barGauge, fraction, liters, meters, roundBound } from "../domain/units";
 
-export type UnitPreferences = { depth: "imperial" | "metric"; pressure: "psi" | "bar"; cylinderCapacity: "imperial" | "metric" };
+import type { UnitPreferences } from "../storage/preferences";
+export type { UnitPreferences };
 export const DEFAULT_PREFERENCES: UnitPreferences = { depth: "imperial", pressure: "psi", cylinderCapacity: "imperial" };
 export const CUFT_LITERS = 28.316846592;
 export const capacityUnit = (units: UnitPreferences["cylinderCapacity"]): "ft³" | "L" => units === "imperial" ? "ft³" : "L";

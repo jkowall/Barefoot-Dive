@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { choose } from "./choose";
+import { storedRecords } from "./records";
 
 // DEFAULT_ENVIRONMENT: 1 bar at the surface, 10 m per bar, 0.0627 bar water vapor.
 const loopMaximumAt = (depthM: number) => 1 + depthM / 10 - 0.0627;
@@ -59,18 +60,30 @@ test("says a saved CCR plan from before held setpoints did not record the loop P
   await expect(readoutValue(page, primary, "Loop PPO₂")).toHaveText("0.70 bar");
 
   // A snapshot calculated before plans recorded the held setpoint has no heldSetpointBar.
-  await page.evaluate(() => {
-    const key = "barefoot-dive:saved-plans";
-    const stored = JSON.parse(localStorage.getItem(key)!) as { records: { calculatedPlan: unknown }[] };
+  await expect.poll(async () => (await storedRecords(page, "savedPlan")).length).toBe(1);
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
     type StoredPlan = { segments: Record<string, unknown>[]; bailoutPlan?: StoredPlan };
     const strip = (plan: StoredPlan | undefined): void => {
       if (!plan) return;
       for (const segment of plan.segments) delete segment.heldSetpointBar;
       strip(plan.bailoutPlan);
     };
-    for (const record of stored.records) strip(record.calculatedPlan as StoredPlan);
-    localStorage.setItem(key, JSON.stringify(stored));
-  });
+    const open = indexedDB.open("barefoot-planner");
+    open.onsuccess = () => {
+      const change = open.result.transaction("rows", "readwrite");
+      const rows = change.objectStore("rows");
+      const all = rows.getAll();
+      all.onsuccess = () => {
+        for (const row of all.result as { kind: string; fields: { plan: { x: { calculatedPlan: StoredPlan } } } }[]) {
+          if (row.kind !== "savedPlan") continue;
+          strip(row.fields.plan.x.calculatedPlan);
+          rows.put(row);
+        }
+      };
+      change.oncomplete = () => { open.result.close(); resolve(); };
+      change.onabort = () => reject(new Error("not stored"));
+    };
+  }));
   await page.reload();
   primary = await openSaved();
   await expect(readoutValue(page, primary, "Loop PPO₂")).toHaveText("Not recorded; recalculate to show");

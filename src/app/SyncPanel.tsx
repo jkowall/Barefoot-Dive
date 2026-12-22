@@ -1,0 +1,73 @@
+/**
+ * Sync, in the Account dialog. It starts only when the diver presses the button here, for the
+ * account shown, and asks again before this device's records go to another account.
+ */
+import { Button, Callout } from "barefoot-design";
+import type { Library } from "../storage/library";
+import { formatTime, type Sync } from "./sync";
+import { HELD_WORDS, SYNC, SYNC_OUTCOMES, heldGroup, refusedLine } from "./syncWords";
+
+export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
+  readonly sync: Sync;
+  readonly accountId: string;
+  readonly disabled: boolean;
+  readonly onAskReplace: () => void;
+}) {
+  const { status, overview } = sync;
+  const state = overview?.state;
+  const held = disabled || status.running;
+  return <div className="bf-account__part">
+    <h3 className="bf-account__heading">{SYNC.title}</h3>
+    {!sync.supported ? <p>{SYNC.unsupported}</p> : state === undefined ? <>
+      <p>{SYNC.offer}</p>
+      <p>{SYNC.offerDeletes}</p>
+      <OutcomeLine sync={sync} />
+      <div className="bf-account__buttons"><Button disabled={held} onClick={() => sync.begin(accountId, false)} variant="secondary">{SYNC.start}</Button></div>
+    </> : state.accountId !== accountId ? (
+      <Callout actions={<Button disabled={held} onClick={onAskReplace} variant="secondary">{SYNC.otherAdd}</Button>} title={SYNC.otherTitle} tone="caution">
+        <p>{SYNC.otherBody}</p>
+      </Callout>
+    ) : <>
+      <dl className="bf-account__times">
+        <div><dt>{SYNC.lastSynced}</dt><dd>{state.syncedAt === undefined ? SYNC.neverFinished : formatTime(state.syncedAt)}</dd></div>
+        <div><dt>{SYNC.waiting}</dt><dd>{overview?.waiting ?? 0}</dd></div>
+      </dl>
+      <OutcomeLine sync={sync} />
+      <p className="bf-field__hint">{SYNC.lastNote}</p>
+      <div className="bf-account__buttons"><Button disabled={held} onClick={sync.now} variant="secondary">{SYNC.now}</Button></div>
+      <p className="bf-field__hint">{SYNC.offerDeletes}</p>
+      <p className="bf-field__hint">{SYNC.signOutNote}</p>
+    </>}
+  </div>;
+}
+
+/** That a sync runs, or why the last one did not finish. Nothing after one that did: its time says so. */
+function OutcomeLine({ sync: { status } }: { readonly sync: Sync }) {
+  if (status.running) return <p className="bf-field__hint" role="status">{SYNC.running}</p>;
+  if (status.outcome === undefined || status.outcome === "done" || status.outcome === "stopped") return null;
+  // No connection is ordinary at a dive site, so only what waits for the diver is marked.
+  const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage";
+  return <Callout announce title={SYNC_OUTCOMES[status.outcome]} tone={waits ? "caution" : "info"} />;
+}
+
+/** What did not come here and what did not go out. Shown signed in or not: the records are on this device. */
+export function SyncIssues({ sync, library }: { readonly sync: Sync; readonly library?: Library }) {
+  const held = sync.overview?.held ?? [];
+  const refused = sync.overview?.refused ?? [];
+  const nameOf = (kind: string, id: string): string | undefined => {
+    const found = kind === "cylinder" ? library?.tankBank.get(id) : kind === "settings" ? undefined : library?.savedPlans.get(id);
+    if (found === undefined || !found.ok || found.value === undefined) return undefined;
+    return "title" in found.value ? found.value.title : found.value.name;
+  };
+  const groups = (["newer", "ahead", "invalid"] as const).map((group) => ({ group, count: held.filter((reason) => heldGroup(reason) === group).length })).filter(({ count }) => count > 0);
+  return <>
+    {held.length > 0 && <Callout title={SYNC.heldTitle} tone="caution">
+      <p>{SYNC.heldBody}</p>
+      <ul className="bf-account__issues">{groups.map(({ group, count }) => <li key={group}>{HELD_WORDS[group](count)}</li>)}</ul>
+    </Callout>}
+    {refused.length > 0 && <Callout title={SYNC.refusedTitle} tone="caution">
+      <p>{SYNC.refusedBody}</p>
+      <ul className="bf-account__issues">{refused.map(({ kind, id, reason }) => <li key={`${kind} ${id}`}>{refusedLine(kind, nameOf(kind, id), reason)}</li>)}</ul>
+    </Callout>}
+  </>;
+}

@@ -77,6 +77,7 @@
 /* The menu buttons, and what the package's Menu holds for Planner. */
 .bf-shell-tools { display: flex; align-items: center; gap: var(--bf-space-1); }
 .bf-shell-tools__button {
+  position: relative;
   display: grid;
   width: var(--bf-target-min);
   height: var(--bf-target-min);
@@ -88,6 +89,8 @@
   background: transparent;
 }
 .bf-shell-tools__button:hover { color: var(--bf-text); background: var(--bf-surface-2); }
+.bf-shell-tools__mark { position: absolute; top: 2px; right: 2px; display: grid; border-radius: 50%; color: var(--bf-caution); background: var(--bf-bg); }
+.bf-shell-tools__mark .bf-icon { width: 18px; height: 18px; }
 .bf-shell-tools__apps { display: none; }
 .bf-shell-avatar {
   display: grid;

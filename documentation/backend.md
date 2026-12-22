@@ -2,7 +2,7 @@
 
 The Worker in `worker/` answers `/api/*`. It holds Google sign-in and Sign in with Apple, sessions, account linking and deletion, and a sync transport that stores record versions. It is a port of Barefoot Choptima's Worker, changed where Planner differs.
 
-**Everything here is switched off.** `AUTH_ENABLED` and `SYNC_ENABLED` in `wrangler.jsonc` are `"false"`. While one is off, its endpoints answer 503, except that sign-in starts and callbacks send the browser back to the app (303). The app has no sync client yet. Calculations never use this Worker, and nothing here is a backup.
+**Everything here is switched off.** `AUTH_ENABLED` and `SYNC_ENABLED` in `wrangler.jsonc` are `"false"`. While one is off, its endpoints answer 503, except that sign-in starts and callbacks send the browser back to the app (303). The device's side of sync is in [sync.md](sync.md). Calculations never use this Worker, and nothing here is a backup.
 
 The website asks `GET /api/health` once as it opens. While accounts are off, or nothing answers, the profile menu has no account row. When they are on, the row opens the Account dialog (`src/app/AccountDialog.tsx`, `src/auth/`): sign-in, linking and unlinking, sessions, sign-out, and account deletion. The app remembers in `barefoot-dive:accounts-on` that accounts were on, so the row stays while offline. The native apps have no sign-in and never ask.
 
@@ -27,7 +27,7 @@ Planner, Choptima, and Blender each have their own Worker, session cookie, and s
 | `worker/sessions.ts` | Session creation and lookup |
 | `worker/sync.ts` | `POST /api/sync` |
 | `worker/env.ts` | Bindings and configuration, and the subset of the D1 API the Worker uses |
-| `src/sync/transport.ts` | The kinds, limits, and shapes the Worker and a sync client share |
+| `src/sync/transport.ts` | The kinds, limits, and shapes the Worker and the sync client share |
 | `migrations/` | Planner's D1 schema; a released migration is never edited |
 | `worker/testing/` | A D1 stand-in over Node's built-in SQLite and a test identity provider |
 
@@ -84,7 +84,7 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 - `body` is a string the device made. The server stores and returns it byte for byte and never parses it. A deletion (`deleted: true`) has no body.
 - `kind` is one of `settings`, `cylinder`, `savedPlan`, `savedPlanState`. A saved plan is two records with one ID: the calculated plan, which never changes, and its title and archived state, which can.
 - **The account a call is for.** Every call names it in the `X-Planner-Account` header. When the session's account is another, or the header is missing, the answer is 409 `account-changed`, before the body is read.
-- **Limits.** 200 changes and 1,500,000 bytes a call. A saved plan's body can hold 1,000,000 bytes, any other 65,536. D1 holds at most 2,000,000 bytes in a row or a bound value. Saved plans are meant to travel compressed: the largest plan measured, a cave plan of 1.85 MB, takes about 580,000 bytes that way. An entry that cannot be stored is named in a 422 `entry-refused` with the reason, and nothing of the push is stored.
+- **Limits.** 200 changes and 1,500,000 bytes a call. A saved plan's body can hold 1,000,000 bytes, any other 65,536. D1 holds at most 2,000,000 bytes in a row or a bound value. Saved plans travel compressed: the largest plan measured, a cave plan of 1.85 MB, takes about 580,000 bytes that way. An entry that cannot be stored is named in a 422 `entry-refused` with the reason, and nothing of the push is stored.
 - **Deletions reach the server.** Storing one removes that record's earlier versions, and for a saved plan its state. A live version sent afterwards is counted as accepted and not stored.
 - **Pushing twice** stores nothing twice. A version that reuses a stored key with other content is refused with 409 and the conflicting keys, and nothing of the push is stored.
 - **Pages.** Every answer is a page of other devices' versions after the cursor: at most 100, and at most 4,000,000 bytes of bodies unless one version alone is larger. `more` says that another page waits. A page leaves out only what the same request carried.

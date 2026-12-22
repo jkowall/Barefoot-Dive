@@ -31,6 +31,7 @@ All output is decision support. Passing tests does not establish decompression s
 - Vanilla mobile-first CSS: `src/index.css` imports the sectioned token, base, shell, controls, layout, results, profile, pages, and motion files in `src/styles/`
 - Versioned local persistence through `src/storage`
 - A Cloudflare Worker in `worker/` for `/api/*`, with optional sign-in and a sync transport, both switched off: read `documentation/backend.md` before changing it
+- Records in IndexedDB with fields that merge across devices, and a sync client, switched off: read `documentation/sync.md` before changing `src/storage` or `src/sync`
 
 Accounts and sync are switched off, and no calculation may ever depend on them. There are no bundled analytics, subscriptions, calculation services, provider credentials, or network calculation dependencies. The hosted web domain uses Cloudflare Web Analytics, injected at the edge; keep its CSP allowance limited to the two `cloudflareinsights.com` hosts in `public/_headers`.
 
@@ -47,7 +48,7 @@ src/
 ├── gas/            # Gas-use integration, reserves, and ledger calculations
 ├── platform/       # PWA/native platform boundaries
 ├── storage/        # Versioned local codecs, Tank Bank, and Saved Plan snapshots
-├── sync/           # What the Worker and a sync client agree on
+├── sync/           # The sync client, and what it and the Worker agree on
 ├── ui/             # Shared presentation components
 ├── App.tsx         # Application routing and cross-workspace state
 ├── main.tsx        # Entry point and PWA registration
@@ -148,7 +149,8 @@ Use the branded types and constructors in `src/domain/types.ts` and `src/domain/
 - Recalculation creates a new Saved Plan revision with lineage; it does not mutate the historical revision.
 - Tool inputs and results are session-local and reset on application reload.
 - Storage schema or codec changes require migration and regression coverage.
-- `localStorage` is not cloud sync or backup; do not imply otherwise.
+- Browser storage is not a backup, and neither is sync; do not imply otherwise.
+- Values that are only safe together merge as one field. A change from another device never alters the plan on screen by itself.
 - The app was named Barefoot Dive before the rename to Barefoot Planner. The `barefoot-dive:*` storage keys and the `barefoot-dive-engine-*` version string keep the old prefix on purpose: new keys would orphan saved data, and a new engine string would flag every saved plan as calculated by an older engine.
 
 ## React and UI conventions

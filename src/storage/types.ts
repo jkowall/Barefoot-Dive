@@ -43,4 +43,13 @@ export type SavedPlanDraft = {
   readonly caveInputSnapshot?: CavePlanInput;
   readonly caveResultSnapshot?: CavePlanResult;
 };
+/**
+ * Where a store keeps its records. By default that is one `localStorage` key. `shared` records are
+ * frozen and handed out as they are, since copying every saved plan for each read would be slow.
+ */
+export type RecordSource<Entry> = {
+  readonly shared?: boolean;
+  readonly read: () => StorageResult<readonly Entry[]>;
+  readonly write: (next: readonly Entry[]) => StorageResult<unknown>;
+};
 export type StorageOptions = { readonly storage: StorageLike; readonly clock?: Clock; readonly idGenerator?: IdGenerator };

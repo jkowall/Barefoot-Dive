@@ -20,7 +20,11 @@ import {
   type AccountSession,
   type Provider,
 } from "../auth";
+import type { Library } from "../storage/library";
 import { hasSeenAccounts, type AccountStatus } from "./accountStatus";
+import type { Sync } from "./sync";
+import { SyncIssues, SyncPanel } from "./SyncPanel";
+import { SYNC, SYNC_OUTCOMES } from "./syncWords";
 
 // A return from a provider lands on /?account=<outcome>. Read it as the app loads, before the first
 // render, so the address is clean and the app opens this dialog with the outcome waiting for it.
@@ -41,11 +45,14 @@ type View =
   | { readonly kind: "unreachable" }
   /** The sign-in changed between the two reads, so what they say cannot be put together. */
   | { readonly kind: "changed" }
-  | { readonly kind: "signed-out" }
+  | { readonly kind: "signed-out"; readonly sync: boolean }
   | {
     readonly kind: "signed-in";
     /** The session this view shows. Every write names it, so it cannot act on another account. */
     readonly sessionId: string;
+    readonly accountId: string;
+    /** Whether the server takes records. */
+    readonly sync: boolean;
     readonly providers: readonly Provider[];
     readonly sessions: readonly AccountSession[] | "failed";
   };
@@ -64,22 +71,22 @@ interface Notice {
  */
 async function readView(seenOn: { current: boolean }): Promise<View> {
   if (Capacitor.isNativePlatform()) return { kind: "unavailable" };
-  const { accounts } = await client.health();
+  const { accounts, sync } = await client.health();
   if (accounts === "off") return { kind: "unavailable" };
   if (accounts === "no-answer") return seenOn.current || hasSeenAccounts() ? { kind: "unreachable" } : { kind: "unavailable" };
   seenOn.current = true;
   const session = await client.session();
   if (!session.ok) return session.failure === "unavailable" ? { kind: "unavailable" } : { kind: "unreachable" };
-  if (!session.value.signedIn) return { kind: "signed-out" };
+  if (!session.value.signedIn) return { kind: "signed-out", sync };
   const sessions = await client.sessions();
   // The session can end between the two requests: then this browser is signed out, not signed in
   // with a list that failed.
-  if (!sessions.ok && sessions.failure === "signed-out") return { kind: "signed-out" };
+  if (!sessions.ok && sessions.failure === "signed-out") return { kind: "signed-out", sync };
   if (!sessions.ok && sessions.failure === "unavailable") return { kind: "unavailable" };
   // Another tab can replace the shared cookie between the two requests: the list is then another
   // session's, and is never shown beside this one's sign-in methods.
   if (sessions.ok && !listIsFor(sessions.value, session.value.sessionId)) return { kind: "changed" };
-  return { kind: "signed-in", sessionId: session.value.sessionId, providers: session.value.providers, sessions: sessions.ok ? sessions.value : "failed" };
+  return { kind: "signed-in", sessionId: session.value.sessionId, accountId: session.value.accountId, sync, providers: session.value.providers, sessions: sessions.ok ? sessions.value : "failed" };
 }
 
 /** What a view says to the profile menu. */
@@ -196,15 +203,20 @@ type Account = ReturnType<typeof useAccount>;
  * Close; when the server does not answer, or the sign-in changes while the account is read, it
  * offers to ask again.
  */
-export function AccountDialog({ open, onClose, onStatus }: {
+export function AccountDialog({ open, sync, library, onClose, onStatus }: {
   readonly open: boolean;
+  readonly sync: Sync;
+  readonly library?: Library;
   readonly onClose: () => void;
   readonly onStatus: (status: AccountStatus) => void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const account = useAccount(open, onStatus, headingRef);
   const { view, confirmingFor, setConfirmingFor, act } = account;
+  /** The account the question about another account's records was asked for. */
+  const [replacingFor, setReplacingFor] = useState<string>();
   const close = () => {
+    setReplacingFor(undefined);
     account.reset();
     onClose();
   };
@@ -215,7 +227,7 @@ export function AccountDialog({ open, onClose, onStatus }: {
           <h2 className="bf-dialog__title" id="account-title" ref={headingRef} tabIndex={-1}>{ACCOUNT.title}</h2>
           <IconButton icon={<CloseIcon />} label={ACCOUNT.close} onClick={close} variant="quiet" />
         </header>
-        <AccountPanel account={account} />
+        <AccountPanel account={account} library={library} onAskReplace={setReplacingFor} sync={sync} />
       </div>
     </DialogFrame>
     {/* Beside the dialog and not in it, so that Escape here closes only the question. */}
@@ -234,14 +246,31 @@ export function AccountDialog({ open, onClose, onStatus }: {
       open={open && view.kind === "signed-in" && confirmingFor === view.sessionId}
       title={ACCOUNT.confirmTitle}
     />
+    <ConfirmDialog
+      body={SYNC.otherConfirmBody}
+      confirmLabel={SYNC.otherConfirm}
+      onCancel={() => setReplacingFor(undefined)}
+      onConfirm={() => {
+        if (replacingFor !== undefined) sync.begin(replacingFor, true);
+        setReplacingFor(undefined);
+      }}
+      open={open && view.kind === "signed-in" && replacingFor === view.accountId}
+      title={SYNC.otherConfirmTitle}
+    />
   </>;
 }
 
-function AccountPanel({ account }: { readonly account: Account }) {
+function AccountPanel({ account, sync, library, onAskReplace }: {
+  readonly account: Account;
+  readonly sync: Sync;
+  readonly library?: Library;
+  readonly onAskReplace: (accountId: string) => void;
+}) {
   const { view, busy, notice, setConfirmingFor, act, signIn, tryAgain } = account;
   return (
     <>
       {notice !== undefined && <Callout announce key={notice.key} title={notice.text} tone={notice.tone} />}
+      <SyncIssues library={library} sync={sync} />
       {view.kind === "checking" && <p className="bf-field__hint" role="status">{view.again ? ACCOUNT.rereading : ACCOUNT.checking}</p>}
       {view.kind === "unavailable" && <p>{ACCOUNT.unavailable}</p>}
       {view.kind === "unreachable" && (
@@ -265,7 +294,7 @@ function AccountPanel({ account }: { readonly account: Account }) {
       {view.kind === "signed-out" && (
         <>
           <p>{ACCOUNT.intro}</p>
-          <p>{ACCOUNT.recordsStay}</p>
+          {sync.syncs ? <Callout title={SYNC_OUTCOMES["signed-out"]} tone="caution" /> : <p>{view.sync ? SYNC.signInNote : ACCOUNT.recordsStay}</p>}
           <div className="bf-account__buttons">
             {PROVIDERS.map((provider) => (
               <Button disabled={busy} key={provider} onClick={() => signIn(provider)} variant="secondary">{ACCOUNT.signIn(PROVIDER_NAMES[provider])}</Button>
@@ -278,7 +307,9 @@ function AccountPanel({ account }: { readonly account: Account }) {
       {view.kind === "signed-in" && (
         <>
           <p>{ACCOUNT.signedIn}</p>
-          <p>{ACCOUNT.recordsStay}</p>
+          {view.sync || sync.syncs
+            ? <SyncPanel accountId={view.accountId} disabled={busy} onAskReplace={() => onAskReplace(view.accountId)} sync={sync} />
+            : <p>{ACCOUNT.recordsStay}</p>}
 
           <div className="bf-account__part">
             <h3 className="bf-account__heading">{ACCOUNT.methodsTitle}</h3>

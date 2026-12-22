@@ -66,6 +66,7 @@ import {
   type TankBankSnapshot,
   type UnavailableTankSource,
 } from "./planning";
+import { NO_PINS, withPins, type PinnedTanks } from "./pinnedTanks";
 import { PlanResultView, type ReviewGasSwitch } from "./PlanResultView";
 import type { PlanWorkspaceSession, PlanWorkspaceView } from "./planWorkspace";
 import { invalidateForUnavailableSource, workspaceStatus, type WorkspaceStatus } from "./workspaceStatus";
@@ -80,8 +81,9 @@ const diagnosticItems = (diagnostics: readonly Diagnostic[], units: UnitPreferen
 });
 
 /** Every stored Tank Bank record, archived included, so an unavailable Plan or Cave source can say why. */
-export function readTankBank(store?: TankBankStore): TankBankSnapshot {
-  return tankBankSnapshot(store?.list());
+export function readTankBank(store?: TankBankStore, pins: PinnedTanks = NO_PINS): TankBankSnapshot {
+  const listed = store?.list();
+  return tankBankSnapshot(listed?.ok ? { ...listed, value: withPins(listed.value, pins) } : listed);
 }
 
 /**
@@ -682,6 +684,7 @@ export default function PlanPage({
   tanks,
   plans,
   session,
+  pins,
   tankRevision,
   onSessionChange,
   onStorageChange,
@@ -693,6 +696,8 @@ export default function PlanPage({
   readonly plans?: SavedPlansStore;
   readonly session: PlanWorkspaceSession;
   readonly tankRevision: number;
+  /** Cylinders in use that another device or tab changed, as they were. */
+  readonly pins?: PinnedTanks;
   readonly onSessionChange: Dispatch<SetStateAction<PlanWorkspaceSession>>;
   readonly onStorageChange?: () => void;
 }) {
@@ -701,8 +706,8 @@ export default function PlanPage({
   const completionRef = useRef<HTMLDivElement>(null);
   const tankBank = useMemo(() => {
     void tankRevision;
-    return readTankBank(tanks);
-  }, [tanks, tankRevision]);
+    return readTankBank(tanks, pins);
+  }, [pins, tanks, tankRevision]);
   const resolved = useMemo(() => resolvePlanInput(draft, tankBank), [draft, tankBank]);
   const sharedSources = useMemo(() => sharedTankSourceDiagnostics(draft, tankBank), [draft, tankBank]);
   // No input exists while a selected Tank Bank source is unavailable, or while one record is selected for

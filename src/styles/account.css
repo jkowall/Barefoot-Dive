@@ -14,3 +14,6 @@
 @media (max-width: 519px) {
   .bf-account__buttons .bf-button { flex: 1 1 100%; }
 }
+.bf-account__issues { margin: 0; padding-left: 1.25rem; }
+/* Over Plan and Cave: a cylinder in use changed elsewhere. */
+.bf-pinned-notice { margin-bottom: var(--bf-space-5); }

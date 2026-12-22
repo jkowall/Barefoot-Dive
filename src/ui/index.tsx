@@ -70,10 +70,10 @@ export function AppShell({ accountRow, children, activeRoute, appVersion, engine
     <aside className="bf-rail">
       <div className="bf-brand"><img alt="" aria-hidden="true" className="bf-brand__mark" src="/logo-64.png" /><strong>{title}</strong></div>
       {navigationButtons("rail")}
-      <div className="bf-rail__footer"><MenuButtons menu={menu} name={diverName} /></div>
+      <div className="bf-rail__footer"><MenuButtons attention={accountRow?.attention} menu={menu} name={diverName} /></div>
     </aside>
     <div className="bf-workspace">
-      <header className="bf-topbar"><div className="bf-topbar__title">{title}</div><MenuButtons menu={menu} name={diverName} /></header>
+      <header className="bf-topbar"><div className="bf-topbar__title">{title}</div><MenuButtons attention={accountRow?.attention} menu={menu} name={diverName} /></header>
       <main className="bf-content">{children}</main>
       <footer className="bf-app-footer">
         <dl aria-label="Software versions" className="bf-app-footer__versions">

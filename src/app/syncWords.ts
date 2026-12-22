@@ -1,0 +1,71 @@
+/**
+ * What the app says of sync. Sync is never called a backup, being offline is not an error, and
+ * nothing here says that a plan was checked. `syncWords.test.ts` holds that.
+ */
+import type { SyncOutcome } from "../sync/service";
+import type { HeldReason, RefusedReason } from "../storage/database";
+import type { RecordKind } from "../storage/fields";
+
+const changes = (count: number): string => (count === 1 ? "1 change" : `${count} changes`);
+
+export const SYNC = {
+  title: "Sync",
+  /** Beside the sign-in buttons, once the server takes records. */
+  signInNote: "Signing in by itself copies nothing. Once signed in, you choose whether to sync this device.",
+  offer: "Syncing copies this device's cylinders, saved plans, and unit settings to your account on the server, and brings the account's to this device. Your name, the display theme, and the plan you are working on stay on this device.",
+  offerDeletes: "Sync is not a backup. A cylinder or saved plan deleted on one device is deleted on every device that syncs, and on the server.",
+  start: "Start syncing this device",
+  unsupported: "This browser is too old to sync. Everything on this device works as before.",
+  otherTitle: "This device last synced with another account",
+  otherBody: "Nothing syncs until you choose. Sign out and sign in to the other account to go on with it, or add this device's records to this account.",
+  otherAdd: "Add this device's records to this account",
+  otherConfirmTitle: "Add this device's records to this account?",
+  otherConfirmBody: "Every cylinder and saved plan on this device, those that came from the other account included, is copied to the account you are signed in to now, and its records come to this device. This device then syncs with this account only. The other account keeps what it has.",
+  otherConfirm: "Add them",
+  running: "Syncing now.",
+  lastSynced: "Last synced",
+  neverFinished: "The first sync has not finished",
+  waiting: "Waiting to be sent",
+  now: "Sync now",
+  lastNote: "This device has everything the server had then. A device that has not synced since you last used it may have newer pressures or gases.",
+  signOutNote: "Signing out stops syncing on this device. Its records stay here, and what you change waits until you sign in again.",
+  heldTitle: "Some changes from your other devices are missing here",
+  heldBody: "The app could not use them, so what you see here may be out of date.",
+  refusedTitle: "Some records were not sent",
+  refusedBody: "They stay on this device and are missing on your other devices.",
+  /** The profile menu's row, and what is added to the menu button's name. */
+  rowSynced: (when: string) => `Synced ${when}`,
+  rowRunning: "Syncing",
+  rowNotFinished: "Signed in, first sync not finished",
+  rowSignedOut: "Not signed in, sync is paused",
+  rowAttention: "Sync needs your attention",
+  attention: "sync needs your attention",
+  deleteEverywhere: "It is also deleted on your other devices that sync, and on the server.",
+  /** On Plan and Cave, when a cylinder in use changed elsewhere. */
+  pinnedTitle: "A cylinder in this plan changed on another device or in another tab",
+  pinnedBody: (names: string) => `This plan still uses the values from before for ${names}. Check the cylinder before you take the new ones.`,
+  pinnedUse: "Use the values in Tank Bank now",
+} as const;
+
+/** How the last sync ended, when it did not finish. */
+export const SYNC_OUTCOMES: Readonly<Record<Exclude<SyncOutcome, "done" | "stopped">, string>> = {
+  offline: "The server did not answer. Your records stay on this device, and the app tries again by itself.",
+  server: "Syncing failed because of a problem on the server. Your records here are unchanged, and the app tries again by itself.",
+  "rate-limited": "The server asked for a pause. The app tries again by itself.",
+  storage: "This browser could not save what the server sent. The app tries again by itself. If it keeps happening, free some space on this device.",
+  "account-changed": "Another tab signed in to a different account, so syncing stopped. Nothing was sent to that account.",
+  off: "Syncing is switched off on the server for now. Your records stay on this device.",
+  "signed-out": "Syncing is paused, because this browser is signed out. What you change waits on this device until you sign in again.",
+  "other-account": "Syncing is paused, because this browser is signed in to another account than the one this device last synced with.",
+};
+
+export const HELD_WORDS: Readonly<Record<"newer" | "ahead" | "invalid", (count: number) => string>> = {
+  newer: (count) => `${changes(count)} from a newer version of the app. Update the app on this device.`,
+  ahead: (count) => `${changes(count)} dated more than a day in the future. Check the date and time on this device and on the others.`,
+  invalid: (count) => `${changes(count)} that the app cannot read.`,
+};
+export const heldGroup = (reason: HeldReason): keyof typeof HELD_WORDS => (reason === "unknown-kind" ? "newer" : reason);
+
+const KINDS: Readonly<Record<RecordKind, string>> = { settings: "Unit settings", cylinder: "Cylinder", savedPlan: "Saved plan", savedPlanState: "Saved plan title" };
+const REASONS: Readonly<Record<RefusedReason, string>> = { "too-large": "too large to send", invalid: "refused by the server" };
+export const refusedLine = (kind: RecordKind, name: string | undefined, reason: RefusedReason): string => `${KINDS[kind]}${name === undefined ? "" : ` “${name}”`}: ${REASONS[reason]}`;
