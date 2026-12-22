@@ -75,7 +75,7 @@ function readPreferences(): UnitPreferences {
 
 function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?: string) => void }) {
   return <DialogFrame focusSelector="[data-safety-accept]" mustAnswer open presentation="modal" titleId="safety-title">
-    <div aria-describedby="safety-description" aria-labelledby="safety-title" className="bf-dialog__panel bf-safety-notice" role="group">
+    <div aria-describedby="safety-description" aria-labelledby="safety-title" className="bf-dialog__panel" role="group">
       <div>
         <p className="bf-eyebrow bf-eyebrow--warning">Before you plan</p>
         <h1 className="bf-dialog__title" id="safety-title">Decision support, not life-support equipment</h1>
