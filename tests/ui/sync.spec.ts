@@ -52,6 +52,8 @@ async function addCylinder(page: Page, name: string): Promise<void> {
   await page.getByRole("textbox", { name: "Cylinder name" }).fill(name);
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await expect(page.locator(".bf-record").filter({ hasText: name })).toBeVisible();
+  // The list shows it at once. The notice comes when it is stored, and only then may a test reload.
+  await expect(page.getByText(`${name} is now available in Tank Bank.`)).toBeVisible();
 }
 async function startSync(page: Page): Promise<void> {
   const dialog = await openAccount(page);

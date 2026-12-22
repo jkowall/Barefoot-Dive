@@ -43,6 +43,8 @@ type View =
   | { readonly kind: "checking"; readonly again: boolean }
   | { readonly kind: "unavailable" }
   | { readonly kind: "unreachable" }
+  /** The server answered that this connection asks too often. */
+  | { readonly kind: "rate-limited" }
   /** The sign-in changed between the two reads, so what they say cannot be put together. */
   | { readonly kind: "changed" }
   | { readonly kind: "signed-out"; readonly sync: boolean; readonly available: readonly Provider[] }
@@ -73,8 +75,8 @@ interface SignIn {
  * What the account server says now. Accounts off reads as not available, as does the native app
  * (sign-in is on the website only). No answer to the health check reads as not available too,
  * unless this page or this device has heard that accounts are on: then it is a server that did not
- * answer, which can be asked again. `seenOn` remembers it for the page. The outcome in the address
- * is not hearing it: anyone can write a link with one.
+ * answer, which can be asked again. `seenOn` remembers it for the page. Coming back from a
+ * provider counts, although anyone can write a link that looks like it: all it does is offer to ask again.
  */
 async function readView(seenOn: { current: boolean }): Promise<View> {
   if (Capacitor.isNativePlatform()) return { kind: "unavailable" };
@@ -83,13 +85,13 @@ async function readView(seenOn: { current: boolean }): Promise<View> {
   if (accounts === "no-answer") return seenOn.current || hasSeenAccounts() ? { kind: "unreachable" } : { kind: "unavailable" };
   seenOn.current = true;
   const session = await client.session();
-  if (!session.ok) return session.failure === "unavailable" ? { kind: "unavailable" } : { kind: "unreachable" };
+  if (!session.ok) return { kind: session.failure === "unavailable" || session.failure === "rate-limited" ? session.failure : "unreachable" };
   if (!session.value.signedIn) return { kind: "signed-out", sync, available };
   const sessions = await client.sessions();
   // The session can end between the two requests: then this browser is signed out, not signed in
   // with a list that failed.
   if (!sessions.ok && sessions.failure === "signed-out") return { kind: "signed-out", sync, available };
-  if (!sessions.ok && sessions.failure === "unavailable") return { kind: "unavailable" };
+  if (!sessions.ok && (sessions.failure === "unavailable" || sessions.failure === "rate-limited")) return { kind: sessions.failure };
   // Another tab can replace the shared cookie between the two requests: the list is then another
   // session's, and is never shown beside this one's sign-in methods.
   if (sessions.ok && !listIsFor(sessions.value, session.value.sessionId)) return { kind: "changed" };
@@ -124,9 +126,10 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
     const outcome = peekAccountOutcome();
     return outcome === undefined ? undefined : { ...OUTCOME_MESSAGES[outcome], key: 0 };
   });
-  /** The outcome the page opened with came in its address, so it counts only once the server's answer bears it out. */
+  /** The outcome the page opened with came in its address, so it is not believed against the server's answer. */
   const [arrivedWith] = useState(peekAccountOutcome);
-  const seenOn = useRef(false);
+  // Only a server with accounts on sends anyone back, so then no answer can be asked again. Nothing else is taken from it.
+  const seenOn = useRef(arrivedWith !== undefined && arrivedWith !== "unavailable");
   /** The latest read: an older one that answers late is dropped. */
   const readCount = useRef(0);
   /** Whether the dialog is open: what answers after it closed is not shown. */
@@ -216,7 +219,7 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
   };
 
   const isBorneOut = notice?.key !== 0 || arrivedWith === "unavailable"
-    || (view.kind !== "checking" && view.kind !== "unavailable" && (view.kind !== "signed-out" || (arrivedWith !== "signed-in" && arrivedWith !== "linked")));
+    || (view.kind !== "unavailable" && (arrivedWith !== "signed-in" || view.kind === "signed-in"));
   return { view, busy, notice: isBorneOut ? notice : undefined, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act, signIn, leave, tryAgain, reset };
 }
 type Account = ReturnType<typeof useAccount>;
@@ -315,6 +318,9 @@ function AccountPanel({ account, sync, library, onAskReplace }: {
         >
           <p>{ACCOUNT.unreachableBody}</p>
         </Callout>
+      )}
+      {view.kind === "rate-limited" && (
+        <Callout actions={<Button disabled={busy} onClick={tryAgain} variant="secondary">{ACCOUNT.tryAgain}</Button>} title={FAILURE_MESSAGES["rate-limited"]} tone="caution" />
       )}
       {view.kind === "changed" && (
         <Callout
