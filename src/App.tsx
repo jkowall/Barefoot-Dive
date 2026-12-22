@@ -383,7 +383,7 @@ export default function App() {
   } else if (route === "tanks") {
     content = stores.tankBank
       ? <TankBankPage onError={reportError} onRecordsChange={refreshData} onSelectCylinder={useCylinder} store={stores.tankBank} units={preferences} />
-      : <EmptyState title="Tank Bank unavailable">Local storage is unavailable, so equipment records cannot be changed.</EmptyState>;
+      : <><PageHeader title="Tank Bank" /><EmptyState title="Tank Bank unavailable">Local storage is unavailable, so equipment records cannot be changed.</EmptyState></>;
   } else {
     content = stores.savedPlans
       ? <SavedPlansPage
@@ -395,7 +395,7 @@ export default function App() {
           onRecordsChange={refreshData}
           store={stores.savedPlans}
         />
-      : <EmptyState title="Saved plans unavailable">Local storage is unavailable, so saved plan snapshots cannot be opened.</EmptyState>;
+      : <><PageHeader title="Saved plans" /><EmptyState title="Saved plans unavailable">Local storage is unavailable, so saved plan snapshots cannot be opened.</EmptyState></>;
   }
 
   return <AppShell

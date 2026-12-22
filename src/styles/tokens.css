@@ -12,8 +12,7 @@
   --bf-phase-bailout: #b5765a;
 
   /* Shell geometry. */
-  --bf-topbar-h: 3.5rem;
-  --bf-rail-w: 220px;
+  --bf-page-max: 80rem;
   --bf-context-h: 7.75rem;
 }
 
@@ -30,9 +29,4 @@
 
 @media (min-width: 720px) {
   :root { --bf-context-h: 4rem; }
-}
-
-@media (min-width: 900px) {
-  /* Planner has no navigation row at the top; its sticky bars are cleared by scroll-margin instead. */
-  :root { --bf-topnav-h: 0px; }
 }

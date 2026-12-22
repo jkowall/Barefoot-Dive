@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { choose, openSettings } from "./choose";
+import { choose, editInputs, moreAction, openRows, openSettings } from "./choose";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -204,13 +204,13 @@ test("scrolls a newly added deco gas editor into view", async ({ page }) => {
   });
   await expect(addedEditor).toBeInViewport();
 
-  const [topbarBox, editorBox] = await Promise.all([
-    page.locator(".bf-topbar").boundingBox(),
+  const [planBarBox, editorBox] = await Promise.all([
+    page.locator(".bf-plan-context").boundingBox(),
     addedEditor.boundingBox(),
   ]);
-  expect(topbarBox).not.toBeNull();
+  expect(planBarBox).not.toBeNull();
   expect(editorBox).not.toBeNull();
-  expect(editorBox!.y).toBeGreaterThanOrEqual(topbarBox!.y + topbarBox!.height - 1);
+  expect(editorBox!.y).toBeGreaterThanOrEqual(planBarBox!.y + planBarBox!.height - 1);
 });
 
 test("scrolls a newly added Cave route leg into view", async ({ page }) => {
@@ -218,6 +218,7 @@ test("scrolls a newly added Cave route leg into view", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.evaluate(() => {
     const originalScrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function scrollIntoView(options) {
@@ -429,6 +430,7 @@ test("requires the pre-bailout diluent use and bails out onto the diluent when d
   await expect(page.getByRole("spinbutton", { name: "High setpoint (bar)" })).toHaveValue("1.3");
   await expect(page.getByRole("spinbutton", { name: "Switch-down depth (ft)" })).toBeVisible();
   const bailoutPanel = page.locator("section.bf-panel", { has: page.getByRole("heading", { name: "Bailout gases", exact: true }) });
+  await openRows(page);
   await bailoutPanel.getByRole("button", { name: "Remove" }).first().click();
   await bailoutPanel.getByRole("button", { name: "Remove" }).first().click();
   await page.getByText("Use diluent as bailout (dil-out)", { exact: true }).click();
@@ -469,6 +471,7 @@ test("exposes CCR bailout SAC/RMV modes and problem-solving time on open-water P
   await expect(bailoutNotes.getByText(/2 min of problem-solving at the trigger depth/)).toBeVisible();
 
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   await expect(page.getByRole("group", { name: "Bailout SAC/RMV mode" })).toHaveCount(0);
   await expect(page.getByRole("spinbutton", { name: "Problem-solving time (min)" })).toHaveCount(0);
@@ -488,6 +491,7 @@ test("plans gas volumes only and asks for a volume-based reserve", async ({ page
   await expect(results.getByText("Not checked (gas only)", { exact: true }).first()).toBeVisible();
   await expect(results.getByRole("columnheader", { name: "Remaining" })).toHaveCount(0);
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await expect(page.getByRole("heading", { name: "Cave", exact: true })).toBeVisible();
   await expect(page.getByRole("group", { name: "Gas planning" })).toHaveCount(0);
 });
@@ -503,7 +507,7 @@ test("charges the bottom RMV until the first stop for new OC plans and can switc
   await expect(results.getByText(/the rule before 0\.5\.0/)).toHaveCount(0);
   const firstStopUse = await bottomGasRow.innerText();
 
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await page.getByText("Bottom RMV until first stop", { exact: true }).click();
   await expect(firstStopRule).not.toBeChecked();
   await expect(page.getByRole("status").filter({ hasText: /^Updating$/ })).toBeVisible();
@@ -514,10 +518,11 @@ test("charges the bottom RMV until the first stop for new OC plans and can switc
   await expect(results.getByText(/charged at the bottom RMV until the first stop/)).toHaveCount(0);
   expect(await bottomGasRow.innerText()).not.toBe(firstStopUse);
 
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   await expect(firstStopRule).toHaveCount(0);
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await expect(page.getByRole("heading", { name: "Cave", exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /^Bottom RMV until first stop/ })).toHaveCount(0);
 });
@@ -534,7 +539,7 @@ test("calculates and saves an OC plan, then keeps the snapshot immutable in the 
   await expect(page.getByRole("status").filter({ hasText: "Snapshot saved locally" })).toBeVisible();
   await page.getByRole("button", { name: /^Saved plans/ }).first().click();
   await expect(page.getByRole("heading", { name: "OC regression plan" })).toBeVisible();
-  await page.getByRole("button", { name: "Duplicate" }).click();
+  await moreAction(page, "Duplicate");
   await expect(page.getByRole("heading", { name: "OC regression plan copy" })).toBeVisible();
 });
 
@@ -553,7 +558,7 @@ test("keeps the active Plan result current through edits and workspace navigatio
   const runtimeMetric = calculatedPlan.locator(".bf-metric").filter({ hasText: "Runtime" }).first().locator("strong");
   const initialRuntime = await runtimeMetric.innerText();
 
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await expect(planWorkspace.getByRole("radio", { name: "Setup" })).toBeChecked();
   await page.getByRole("spinbutton", { name: "Time at target depth (min)" }).fill("26");
   await expect(page.getByRole("status").filter({ hasText: /^Updating$/ })).toBeVisible();
@@ -562,11 +567,11 @@ test("keeps the active Plan result current through edits and workspace navigatio
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
   await choose(planWorkspace, "Review");
   await expect(calculatedPlan).toBeVisible();
-  await expect(calculatedPlan.getByRole("button", { name: "Save snapshot" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save snapshot" })).toBeEnabled();
   const updatedRuntime = await runtimeMetric.innerText();
   expect(updatedRuntime).not.toBe(initialRuntime);
 
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await page.getByRole("spinbutton", { name: "GF Low (%)" }).fill("80");
   await expect(page.getByRole("status").filter({ hasText: /^Updating$/ })).toBeVisible();
   await expect(calculatedPlan).toBeHidden();
@@ -588,7 +593,7 @@ test("keeps the active Plan result current through edits and workspace navigatio
   await expect(planWorkspace.getByRole("radio", { name: "Review" })).toBeChecked();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
   await expect(runtimeMetric).toHaveText(updatedRuntime);
-  await expect(calculatedPlan.getByRole("button", { name: "Save snapshot" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save snapshot" })).toBeEnabled();
 });
 
 test("requires an explicit Plan update after a selected Tank Bank record changes", async ({ page }) => {
@@ -632,7 +637,7 @@ test("requires an explicit Plan update after a selected Tank Bank record changes
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
   await expect(review).toBeChecked();
   await expect(calculatedPlan).toContainText("Air revised");
-  await expect(calculatedPlan.getByRole("button", { name: "Save snapshot" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save snapshot" })).toBeEnabled();
 });
 
 const unavailableSourceNotice = (page: Page) => page.getByRole("alert").filter({ hasText: "Tank Bank source unavailable." });
@@ -648,7 +653,7 @@ test("blocks Plan while its Tank Bank cylinder is archived and detaches only to 
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
-  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await moreAction(page, "Archive");
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
 
   const unavailable = page.getByRole("status").filter({ hasText: /^Source unavailable$/ });
@@ -697,7 +702,7 @@ test("blocks Plan while its Tank Bank cylinder is archived and detaches only to 
   await page.getByRole("button", { name: "Update plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
   await expect(review).toBeChecked();
-  await expect(calculatedPlan.getByRole("button", { name: "Save snapshot" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save snapshot" })).toBeEnabled();
 });
 
 test("blocks Plan after its Tank Bank cylinder is deleted until the diver chooses another cylinder", async ({ page }) => {
@@ -705,14 +710,14 @@ test("blocks Plan after its Tank Bank cylinder is deleted until the diver choose
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("button", { name: "Save cylinder" }).click();
-  await page.getByRole("button", { name: "Duplicate" }).click();
-  const cards = page.locator(".bf-tank-card");
+  await moreAction(page, "Duplicate");
+  const cards = page.locator(".bf-record");
   await expect(cards).toHaveCount(2);
   await cards.filter({ hasNotText: "New cylinder copy" }).getByRole("button", { name: "Use", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Draft$/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
-  await cards.filter({ hasNotText: "New cylinder copy" }).getByRole("button", { name: "Delete", exact: true }).click();
+  await moreAction(cards.filter({ hasNotText: "New cylinder copy" }), "Delete");
   await page.getByRole("button", { name: "Delete cylinder" }).click();
   await expect(cards).toHaveCount(1);
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
@@ -770,7 +775,7 @@ test("blocks Plan when its Tank Bank record is quarantined and names the stored 
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.evaluate((records) => localStorage.setItem("barefoot-dive:tank-bank", JSON.stringify({ schemaVersion: 1, records })), [backGas, spare]);
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
-  await page.locator(".bf-tank-card").filter({ hasText: "Back gas 24 L" }).getByRole("button", { name: "Use", exact: true }).click();
+  await page.locator(".bf-record").filter({ hasText: "Back gas 24 L" }).getByRole("button", { name: "Use", exact: true }).click();
   await page.getByRole("button", { name: "Calculate plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
 
@@ -840,8 +845,8 @@ test("plans a Tank Bank cylinder together with its duplicate, whose gas has the 
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("button", { name: "Save cylinder" }).click();
-  await page.getByRole("button", { name: "Duplicate" }).click();
-  const cards = page.locator(".bf-tank-card");
+  await moreAction(page, "Duplicate");
+  const cards = page.locator(".bf-record");
   await expect(cards).toHaveCount(2);
   // Duplicate copies the gas with its identifier, so both cylinders store their air as `air`.
   const bank = await storedTankGases(page);
@@ -849,6 +854,7 @@ test("plans a Tank Bank cylinder together with its duplicate, whose gas has the 
   const storedBank = await page.evaluate(() => localStorage.getItem("barefoot-dive:tank-bank"));
 
   await cards.filter({ hasNotText: "New cylinder copy" }).getByRole("button", { name: "Use", exact: true }).click();
+  await openRows(page);
   await page.getByLabel("EAN50 cylinder source", { exact: true }).selectOption({ label: "New cylinder copy · Air" });
   await page.getByRole("button", { name: "Calculate plan" }).click();
   // Before, the planner rejected this with "Gas identifier air is duplicated."
@@ -875,7 +881,7 @@ test("plans a CCR air diluent with an air bailout cylinder and charges the bailo
     await page.getByRole("textbox", { name: "Cylinder name" }).fill(name);
     await page.getByRole("button", { name: "Save cylinder" }).click();
   }
-  await expect(page.locator(".bf-tank-card")).toHaveCount(2);
+  await expect(page.locator(".bf-record")).toHaveCount(2);
   // Two cylinders created separately with the default "Air" gas both get the identifier `air`.
   const bank = await storedTankGases(page);
   expect([bank["Diluent cylinder"]?.gasId, bank["Bailout cylinder"]?.gasId]).toEqual(["air", "air"]);
@@ -883,6 +889,7 @@ test("plans a CCR air diluent with an air bailout cylinder and charges the bailo
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
   await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   await page.getByLabel("Tx18/45 diluent cylinder source", { exact: true }).selectOption({ label: "Diluent cylinder · Air" });
+  await openRows(page);
   await page.getByLabel("Tx18/45 bailout cylinder source", { exact: true }).selectOption({ label: "Bailout cylinder · Air" });
   await page.getByRole("button", { name: "Calculate plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
@@ -946,6 +953,7 @@ test("blocks Plan while one Tank Bank cylinder is selected for two gases and nam
   // Once the oxygen gas takes the cylinder, the bottom gas's source control names that gas and does not offer it.
   const bottomSource = page.getByLabel("Tx18/45 cylinder source", { exact: true });
   const oxygenSource = page.getByLabel("Oxygen cylinder source", { exact: true });
+  await openRows(page);
   await oxygenSource.selectOption({ label: "New cylinder · Air" });
   const bottomOption = bottomSource.locator("option", { hasText: "New cylinder" });
   await expect(bottomOption).toHaveText("New cylinder · Air · used by deco gas Oxygen");
@@ -959,7 +967,7 @@ test("blocks Plan while one Tank Bank cylinder is selected for two gases and nam
   await page.getByRole("button", { name: "Calculate plan" }).click();
   const current = page.getByRole("status").filter({ hasText: /^Current$/ });
   await expect(current).toBeVisible();
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
 
   // Switching the oxygen gas back on puts both gases on one record.
   await includeOxygen.check();
@@ -995,6 +1003,7 @@ test("blocks Plan while one Tank Bank cylinder is selected for two gases and nam
 
   // Cave uses the same source controls.
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByLabel("Tx18/45 cylinder source", { exact: true }).selectOption({ label: "New cylinder · Air" });
   const caveOption = page.getByLabel("Oxygen cylinder source", { exact: true }).locator("option", { hasText: "New cylinder" });
   await expect(caveOption).toHaveText("New cylinder · Air · used by bottom gas Tx18/45");
@@ -1008,6 +1017,7 @@ test("calculates CCR, cave, and the Tools library without a remote dependency", 
   await expect(page.getByRole("heading", { name: "Calculated plan" })).toBeVisible();
 
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByRole("button", { name: "Calculate cave plan" }).click();
   await expect(page.getByRole("heading", { name: "Cave summary" })).toBeVisible();
   const caveCompletion = page.getByRole("status").filter({ hasText: "Cave calculation complete" });
@@ -1029,6 +1039,7 @@ test("calculates CCR, cave, and the Tools library without a remote dependency", 
 test("keeps the active Cave result current through edits and workspace navigation", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
 
   const caveWorkspace = page.getByRole("group", { name: "Cave workspace" });
   const calculatedCave = page.getByRole("region", { name: "Calculated cave plan" });
@@ -1045,7 +1056,7 @@ test("keeps the active Cave result current through edits and workspace navigatio
   const penetrationTime = calculatedCave.locator(".bf-metric").filter({ hasText: "Penetration time" }).locator("strong");
   const initialTime = await penetrationTime.innerText();
 
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await expect(caveWorkspace.getByRole("radio", { name: "Setup" })).toBeChecked();
   await page.locator(".bf-route-editor").first().getByRole("spinbutton", { name: "Duration (min)" }).fill("6");
   await expect(page.getByRole("status").filter({ hasText: /^Updating$/ })).toBeVisible();
@@ -1055,7 +1066,7 @@ test("keeps the active Cave result current through edits and workspace navigatio
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
   await choose(caveWorkspace, "Review");
   await expect(caveSummary).toBeVisible();
-  await expect(calculatedCave.getByRole("button", { name: "Save cave snapshot" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save cave snapshot" })).toBeEnabled();
   const updatedTime = await penetrationTime.innerText();
   expect(updatedTime).not.toBe(initialTime);
 
@@ -1078,12 +1089,13 @@ test("keeps the active Cave result current through edits and workspace navigatio
 
   await page.getByRole("button", { name: "Tools", exact: true }).first().click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await expect(caveWorkspace.getByRole("radio", { name: "Review" })).toBeChecked();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
   await expect(penetrationTime).toHaveText(updatedTime);
   await expect(scenarioResults.getByRole("radio", { name: "Lost buddy" })).toBeChecked();
 
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await page.locator(".bf-route-editor").first().getByRole("spinbutton", { name: "Duration (min)" }).fill("0");
   await expect(page.getByRole("status").filter({ hasText: /^Updating$/ })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: /^Needs attention$/ })).toBeVisible();
@@ -1105,6 +1117,7 @@ test("requires an explicit Cave update after a selected Tank Bank record changes
   await page.getByRole("button", { name: "Save cylinder" }).click();
 
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByLabel("Tx18/45 cylinder source").selectOption({ index: 1 });
   await page.getByRole("button", { name: "Calculate cave plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
@@ -1115,6 +1128,7 @@ test("requires an explicit Cave update after a selected Tank Bank record changes
   await page.getByRole("textbox", { name: "Gas name" }).fill("Air revised");
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
 
   const sourceChanged = page.getByRole("status").filter({ hasText: /^Source changed$/ });
   const calculatedCave = page.getByRole("region", { name: "Calculated cave plan" });
@@ -1134,7 +1148,7 @@ test("requires an explicit Cave update after a selected Tank Bank record changes
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
   await expect(review).toBeChecked();
   await expect(calculatedCave).toContainText("Air revised");
-  await expect(calculatedCave.getByRole("button", { name: "Save cave snapshot" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save cave snapshot" })).toBeEnabled();
 });
 
 test("blocks Cave while its Tank Bank cylinder is archived, like Plan, until the diver detaches it", async ({ page }) => {
@@ -1145,13 +1159,15 @@ test("blocks Cave while its Tank Bank cylinder is archived, like Plan, until the
   await page.getByRole("button", { name: "Save cylinder" }).click();
 
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByLabel("Tx18/45 cylinder source").selectOption({ index: 1 });
   await page.getByRole("button", { name: "Calculate cave plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
-  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await moreAction(page, "Archive");
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
 
   const unavailable = page.getByRole("status").filter({ hasText: /^Source unavailable$/ });
   const calculatedCave = page.getByRole("region", { name: "Calculated cave plan" });
@@ -1187,6 +1203,7 @@ test("keeps an earlier Cave result hidden after an unavailable source returns un
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByLabel("Tx18/45 cylinder source").selectOption({ index: 1 });
   await page.getByRole("button", { name: "Calculate cave plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
@@ -1211,6 +1228,7 @@ test("keeps Cave leg access and the stage with each gas when its cylinder source
   await page.getByRole("button", { name: "Save cylinder" }).click();
 
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   const bottomSource = page.getByLabel("Tx18/45 cylinder source");
   await bottomSource.selectOption({ label: "New cylinder · Air" });
   const leg = page.locator(".bf-route-editor").first();
@@ -1230,7 +1248,7 @@ test("keeps Cave leg access and the stage with each gas when its cylinder source
   await expect(calculatedCave).toContainText("Tx18/45");
 
   // A stage dropped on the leg stays with its gas when that gas is sourced from Tank Bank and detached again.
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await leg.getByRole("combobox", { name: "Stage action" }).selectOption("drop");
   const stageCylinder = leg.getByRole("combobox", { name: "Stage cylinder" });
   await stageCylinder.selectOption({ label: "EAN50 cylinder" });
@@ -1253,6 +1271,7 @@ test("blocks Cave while one Tank Bank cylinder is selected for two gases and kee
   await page.getByRole("button", { name: "Save cylinder" }).click();
 
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   const oxygenSource = page.getByLabel("Oxygen cylinder source");
   const includeOxygen = page.getByRole("checkbox", { name: "Include Air in plan" });
   const leg = page.locator(".bf-route-editor").first();
@@ -1266,7 +1285,7 @@ test("blocks Cave while one Tank Bank cylinder is selected for two gases and kee
   await page.getByRole("button", { name: "Calculate cave plan" }).click();
   const current = page.getByRole("status").filter({ hasText: /^Current$/ });
   await expect(current).toBeVisible();
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
 
   // Switched back on, the oxygen gas shares the record the bottom gas uses.
   await includeOxygen.check();
@@ -1303,6 +1322,7 @@ test("blocks Cave while one Tank Bank cylinder is selected for two gases and kee
 test("retains cave-layer safety errors in an immutable saved snapshot", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByRole("spinbutton", { name: /Entered turn pressure/ }).fill("1");
   await page.getByRole("button", { name: "Calculate cave plan" }).click();
   await expect(page.getByText(/Entered turn pressure is below the calculated operational turn threshold/)).toBeVisible();
@@ -1322,6 +1342,7 @@ test("retains cave-layer safety errors in an immutable saved snapshot", async ({
 test("marks a saved cave snapshot unsafe when a nested failure scenario is invalid", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByRole("checkbox", { name: "Include EAN50 in plan" }).uncheck();
   await page.getByRole("checkbox", { name: "Include Oxygen in plan" }).uncheck();
   await page.getByRole("button", { name: "Calculate cave plan" }).click();
@@ -1346,6 +1367,7 @@ test("marks a saved cave snapshot unsafe when a nested failure scenario is inval
 test("flags a gas added after a Cave leg was edited until the diver sets it", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   const leg = page.locator(".bf-route-editor").first();
   const access = (name: string) => leg.getByRole("checkbox", { name, exact: true });
   await access("Oxygen cylinder").uncheck();
@@ -1370,7 +1392,7 @@ test("flags a gas added after a Cave leg was edited until the diver sets it", as
   await expect(page.getByRole("status").filter({ hasText: "Cave snapshot saved locally" })).toBeVisible();
 
   // Keeping it not carried clears the warning and leaves the calculated input, and so the result, current.
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await leg.getByRole("button", { name: "Keep not carried" }).click();
   // The button leaves with the notice; focus moves to the gas it was about.
   await expect(access("New deco gas cylinder")).toBeFocused();
@@ -1453,13 +1475,14 @@ test("keeps every Tank Bank delete action inside its card and clickable", async 
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("button", { name: "Save cylinder" }).click();
-  await page.getByRole("button", { name: "Duplicate" }).click();
+  await moreAction(page, "Duplicate");
 
-  const cards = page.locator(".bf-tank-card");
+  const cards = page.locator(".bf-record");
   await expect(cards).toHaveCount(2);
   for (let index = 0; index < 2; index += 1) {
     const card = cards.nth(index);
     const deleteButton = card.getByRole("button", { name: "Delete", exact: true });
+    await card.getByRole("button", { name: /^More actions for/ }).click();
     const cardBox = await card.boundingBox();
     const buttonBox = await deleteButton.boundingBox();
 
@@ -1503,13 +1526,13 @@ test("quarantines one invalid Tank Bank record while the valid cylinders stay us
   const notice = page.getByRole("region", { name: "Quarantined cylinder records" });
   await expect(notice).toContainText("Stored record 2 (“Broken deco”) has missing or invalid fields: gas.oxygen.");
   await expect(notice).toContainText("Quarantined records stay unchanged in local storage and are not listed here or offered to Plan, Cave, or Tools.");
-  await expect(page.locator(".bf-tank-card")).toHaveCount(1);
-  await expect(page.locator(".bf-tank-card")).toContainText("Back gas 12 L");
+  await expect(page.locator(".bf-record")).toHaveCount(1);
+  await expect(page.locator(".bf-record")).toContainText("Back gas 12 L");
   await page.getByRole("textbox", { name: "Search tanks" }).fill("no such cylinder");
   await expect(page.getByRole("heading", { name: "No matching cylinders" })).toBeVisible();
   await expect(page.getByText("Tank Bank is empty")).toHaveCount(0);
   await page.getByRole("textbox", { name: "Search tanks" }).fill("");
-  await expect(page.locator(".bf-tank-card")).toHaveCount(1);
+  await expect(page.locator(".bf-record")).toHaveCount(1);
 
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
   await expect(page.getByLabel("Tx18/45 cylinder source").locator("option")).toHaveText(["Ad hoc plan cylinder", "Back gas 12 L · Air"]);
@@ -1792,6 +1815,7 @@ test("accepts O2 at 20 ft and EAN50 at 70 ft and folds travel between stops into
   await page.getByRole("spinbutton", { name: "Maximum depth (ft)" }).fill("120");
   const switchDepths = page.getByRole("spinbutton", { name: "Switch depth (ft)" });
   // The default EAN50 and oxygen switches (21 m and 6 m) read in whole feet.
+  await openRows(page);
   await expect(switchDepths.nth(0)).toHaveValue("69");
   await expect(switchDepths.nth(1)).toHaveValue("20");
   await switchDepths.nth(0).fill("70");
@@ -1813,6 +1837,7 @@ test("exposes the 10 ft stop grid in Setup and calculates oxygen at the true 20 
   await choose(stopGrid, "10 ft");
   await expect(stopGrid.getByRole("radio", { name: "10 ft" })).toBeChecked();
   const switchDepths = page.getByRole("spinbutton", { name: "Switch depth (ft)" });
+  await openRows(page);
   await expect(switchDepths.nth(1)).toHaveValue("20");
   await page.getByRole("button", { name: "Calculate plan" }).click();
   const results = page.getByRole("region", { name: "Calculated plan" });
@@ -1820,11 +1845,12 @@ test("exposes the 10 ft stop grid in Setup and calculates oxygen at the true 20 
   await expect(results.getByText(/oxygen-at-20ft-stop-v1/i)).toBeVisible();
   await expect(results.getByRole("table", { name: "Runtime schedule" }).getByRole("row").filter({ hasText: "Oxygen" }).filter({ hasText: "20 ft" }).first()).toBeVisible();
 
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await choose(stopGrid, "3 m");
   await expect(stopGrid.getByRole("radio", { name: "3 m" })).toBeChecked();
   await expect(switchDepths.nth(1)).toHaveValue("20");
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await expect(page.getByRole("heading", { name: "Cave", exact: true })).toBeVisible();
   await expect(page.getByRole("group", { name: "Stop grid" }).getByRole("radio", { name: "3 m" })).toBeChecked();
 });
@@ -1833,8 +1859,9 @@ test("keeps a plan current when a displayed switch depth is retyped", async ({ p
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Calculate plan" }).click();
   await expect(page.getByRole("region", { name: "Calculated plan" })).toBeVisible();
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   const switchDepths = page.getByRole("spinbutton", { name: "Switch depth (ft)" });
+  await openRows(page);
   await switchDepths.nth(0).fill("69");
   await switchDepths.nth(1).fill("20");
   await expect(page.locator(".bf-plan-status")).toHaveAttribute("data-state", "current");

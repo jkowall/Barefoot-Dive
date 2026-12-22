@@ -11,3 +11,20 @@ export async function openSettings(page: Page): Promise<void> {
   await page.getByRole("button", { name: /^Menu/ }).click();
   await page.getByRole("dialog", { name: "Menu" }).getByRole("button", { name: "Settings", exact: true }).click();
 }
+
+/** Opens every folded row on the page, those inside an opened section included. */
+export async function openRows(page: Page): Promise<void> {
+  const closed = page.locator("[data-fold=closed] .bf-fold");
+  while (await closed.count() > 0) await closed.first().click();
+}
+
+/** Back from Review to Setup, which every plan can do from the switch in the plan bar. */
+export function editInputs(page: Page): Promise<void> {
+  return choose(page.getByRole("group", { name: / workspace$/ }), "Setup");
+}
+
+/** Presses one of a record's less common actions, behind its "More actions" button. */
+export async function moreAction(scope: Page | Locator, name: string): Promise<void> {
+  await scope.getByRole("button", { name: /^More actions for/ }).click();
+  await scope.getByRole("button", { name, exact: true }).click();
+}
