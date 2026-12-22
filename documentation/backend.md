@@ -98,7 +98,7 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 | `AUTH_LIMITER`, `SYNC_LIMITER` | Rate-limit bindings | Namespaces 1005 and 1006, which must be unused elsewhere in the account |
 | `APP_ORIGIN` | Variable | `https://planner.barefootdive.app`; redirect URIs derive from it |
 | `AUTH_ENABLED`, `SYNC_ENABLED` | Variables | `"true"`. Any other value turns each off, and sync also needs sign-in on |
-| `GOOGLE_CLIENT_ID` | Variable | Not set: the owner has yet to create the web client |
+| `GOOGLE_CLIENT_ID` | Variable | The "Choptima web" client in the `barefoot-choptima` Google Cloud project, which Planner shares with Choptima. A new secret there must be set on both Workers |
 | `APPLE_SERVICES_ID` | Variable | `com.trimixblender.barefootplanner.web`, a proposed name the owner has yet to create |
 | `GOOGLE_CLIENT_SECRET` | Secret | Set by the owner: `npx wrangler secret put GOOGLE_CLIENT_SECRET` |
 

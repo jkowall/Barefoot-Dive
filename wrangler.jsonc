@@ -34,11 +34,12 @@
     { "name": "SYNC_LIMITER", "namespace_id": "1006", "simple": { "limit": 60, "period": 60 } }
   ],
   // Public configuration only. The Google client secret is set with `wrangler secret put`.
-  // GOOGLE_CLIENT_ID joins these once the owner has created the web client for this app.
+  // The Google client is Choptima's, "Choptima web": both apps share it and its secret.
   "vars": {
     "APP_ORIGIN": "https://planner.barefootdive.app",
     "AUTH_ENABLED": "true",
     "SYNC_ENABLED": "true",
+    "GOOGLE_CLIENT_ID": "358454280641-qm9tmkh81m3su7tg303vedh695iivucs.apps.googleusercontent.com",
     "APPLE_SERVICES_ID": "com.trimixblender.barefootplanner.web"
   },
   // Invocation logs are off: they would record request URLs, and a Google callback URL carries
