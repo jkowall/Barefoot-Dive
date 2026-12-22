@@ -1,15 +1,9 @@
 import { useId, useState } from "react";
-import { AppsIcon, AppSwitcher, ExternalIcon, Menu, PersonIcon, SettingsIcon } from "barefoot-design";
-import { initialsOf } from "./initials";
+import { AppsIcon, AppSwitcher, Avatar, AvatarButton, ExternalIcon, Menu, SettingsIcon } from "barefoot-design";
 import { BAREFOOT_APPS } from "./siblings";
 
 export type ProjectLink = { readonly label: string; readonly href: string };
 type MenuKind = "profile" | "apps";
-
-function Avatar({ name }: { readonly name: string }) {
-  const initials = initialsOf(name);
-  return <span aria-hidden="true" className="bf-shell-avatar">{initials || <PersonIcon />}</span>;
-}
 
 function Apps() {
   return <>
@@ -33,7 +27,7 @@ export function MenuButtons({ menu, name }: { readonly menu: AppMenuState; reado
     menu.show(kind);
   };
   return <div className="bf-shell-tools">
-    <button aria-haspopup="dialog" aria-label={name.trim() ? `Menu, ${name.trim()}` : "Menu"} className="bf-shell-tools__button" onClick={show("profile")} type="button"><Avatar name={name} /></button>
+    <AvatarButton label={name.trim() ? `Menu, ${name.trim()}` : "Menu"} name={name} onClick={show("profile")} />
     <button aria-haspopup="dialog" aria-label="Barefoot apps" className="bf-shell-tools__button bf-shell-tools__apps" onClick={show("apps")} title="Barefoot apps" type="button"><AppsIcon /></button>
   </div>;
 }
@@ -79,7 +73,6 @@ export function AppMenus({ menu, name, links, onAddName, onOpenSettings }: {
     </Menu>
     <Menu
       head={<h2 className="bf-shell-menu__heading">Barefoot apps</h2>}
-      items={[]}
       label="Barefoot apps"
       onClose={menu.close}
       open={menu.open === "apps"}
