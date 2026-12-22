@@ -6,13 +6,13 @@
  *
  * Apple: `response_mode=form_post`. Apple's page posts the ID token to the callback, and the Worker
  * verifies it. No client secret is needed to sign in; revoking Apple tokens on account deletion
- * will need one (see documentation/auth.md).
+ * will need one (documentation/backend.md).
  *
  * Neither flow asks for a name or an email address: the only scope is `openid`, and Apple gets no
  * scope at all. The account is the provider's subject ID and nothing else.
  */
 import type { Env } from "./env";
-import { verifyIdToken, type VerifyResult } from "./idToken";
+import { PROVIDER_TIMEOUT_MS, verifyIdToken, type VerifyResult } from "./idToken";
 
 export type ProviderName = "google" | "apple";
 
@@ -96,6 +96,7 @@ export async function googleIdentity(
         redirect_uri: callbackUrl(env, "google"),
         code_verifier: codeVerifier,
       }),
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
     if (!response.ok) return { ok: false, reason: "code-exchange" };
     const body = (await response.json()) as { id_token?: unknown };

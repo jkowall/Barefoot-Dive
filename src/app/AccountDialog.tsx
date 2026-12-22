@@ -66,8 +66,8 @@ interface SignIn {
  * What the account server says now. Accounts off reads as not available, as does the native app
  * (sign-in is on the website only). No answer to the health check reads as not available too,
  * unless this page or this device has heard that accounts are on: then it is a server that did not
- * answer, which can be asked again. `seenOn` remembers it for the page. Coming back from a provider is hearing it too: only a
- * server with accounts on sends anyone there, and says how it went.
+ * answer, which can be asked again. `seenOn` remembers it for the page. The outcome in the address
+ * is not hearing it: anyone can write a link with one.
  */
 async function readView(seenOn: { current: boolean }): Promise<View> {
   if (Capacitor.isNativePlatform()) return { kind: "unavailable" };
@@ -117,8 +117,9 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
     const outcome = peekAccountOutcome();
     return outcome === undefined ? undefined : { ...OUTCOME_MESSAGES[outcome], key: 0 };
   });
-  const [cameBack] = useState(() => { const outcome = peekAccountOutcome(); return outcome !== undefined && outcome !== "unavailable"; });
-  const seenOn = useRef(cameBack);
+  /** The outcome the page opened with came in its address, so it counts only once the server's answer bears it out. */
+  const [arrivedWith] = useState(peekAccountOutcome);
+  const seenOn = useRef(false);
   /** The latest read: an older one that answers late is dropped. */
   const readCount = useRef(0);
   /** Whether the dialog is open: what answers after it closed is not shown. */
@@ -205,7 +206,9 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
     setView({ kind: "checking", again: false });
   };
 
-  return { view, busy, notice, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act, signIn, leave, tryAgain, reset };
+  const isBorneOut = notice?.key !== 0 || arrivedWith === "unavailable"
+    || (view.kind !== "checking" && view.kind !== "unavailable" && (view.kind !== "signed-out" || (arrivedWith !== "signed-in" && arrivedWith !== "linked")));
+  return { view, busy, notice: isBorneOut ? notice : undefined, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act, signIn, leave, tryAgain, reset };
 }
 type Account = ReturnType<typeof useAccount>;
 

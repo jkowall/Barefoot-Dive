@@ -40,9 +40,9 @@ describe("verifyIdToken", () => {
     expect(result).toMatchObject({ ok: true, subject: "subject-1" });
   });
 
-  it("accepts an audience list that contains the client", async () => {
-    const result = await verifyIdToken(await provider.sign(claims({ aud: ["other", "client-1"] })), options());
-    expect(result.ok).toBe(true);
+  it("accepts an audience list only when the client is all there is in it", async () => {
+    expect((await verifyIdToken(await provider.sign(claims({ aud: ["client-1"] })), options())).ok).toBe(true);
+    expect(await verifyIdToken(await provider.sign(claims({ aud: ["other", "client-1"] })), options())).toEqual({ ok: false, reason: "audience" });
   });
 
   it.each([
@@ -93,9 +93,27 @@ describe("verifyIdToken", () => {
     expect(result).toEqual({ ok: false, reason: "keys-unavailable" });
   });
 
-  it("shares one key set fetch between concurrent verifications", async () => {
+  it("never lets one verification wait for another one's fetch, which a Worker cannot do", async () => {
     const token = await provider.sign(claims());
-    await Promise.all([verifyIdToken(token, options()), verifyIdToken(token, options()), verifyIdToken(token, options())]);
+    const stuck = verifyIdToken(token, options({ fetcher: () => new Promise(() => undefined) }));
+    expect((await verifyIdToken(token, options())).ok).toBe(true);
+    void stuck;
+  });
+
+  it("does not put an empty key set in place of one that worked", async () => {
+    const token = await provider.sign(claims());
+    await verifyIdToken(token, options());
+    const unknown = await provider.sign(claims(), { kid: "new" });
+    expect(await verifyIdToken(unknown, options({ now: NOW + 61_000, fetcher: async () => Response.json({}) }))).toEqual({ ok: false, reason: "keys-unavailable" });
+    expect((await verifyIdToken(token, options({ now: NOW + 62_000 }))).ok).toBe(true);
+    expect(fetches).toBe(1);
+  });
+
+  it("reads max-age and not s-maxage", async () => {
+    const token = await provider.sign(claims());
+    const fetcher = async () => { fetches += 1; return Response.json(provider.jwks, { headers: { "cache-control": "public, s-maxage=0, Max-Age=600" } }); };
+    await verifyIdToken(token, options({ fetcher }));
+    await verifyIdToken(token, options({ fetcher, now: NOW + 500_000 }));
     expect(fetches).toBe(1);
   });
 

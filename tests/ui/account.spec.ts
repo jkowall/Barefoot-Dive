@@ -232,8 +232,8 @@ test("an address that starts with two slashes still opens the app and shows the 
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const origin = new URL(page.url()).origin;
-  await page.goto(`${origin}//example.org?account=signed-in`);
-  await expect(accountDialog(page).getByRole("alert")).toHaveText(/Signed in\./);
+  await page.goto(`${origin}//example.org?account=cancelled`);
+  await expect(accountDialog(page).getByRole("alert")).toHaveText(/Sign-in cancelled\./);
   expect(new URL(page.url()).origin).toBe(origin);
   expect(new URL(page.url()).pathname).toBe("/example.org");
   expect(new URL(page.url()).search).toBe("");
@@ -401,6 +401,8 @@ test("coming back from a provider while the server does not answer offers to ask
   const fake = signedInAccount();
   await fakeApi(page, fake);
   await openApp(page);
+  // The app hears that accounts are on before it can offer the sign-in.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("barefoot-dive:accounts-on"))).toBe("true");
   fake.once.set("GET /api/health", (route) => route.abort("connectionreset"));
   await page.goto("/?account=uncertain");
   const account = accountDialog(page);
@@ -568,9 +570,25 @@ test("only the providers the server is set up for are offered, and a linked one 
   await expect(account.getByRole("button", { name: "Link Google" })).toBeVisible();
 });
 
+test("a link that says it signed in is not believed: accounts off stay off, and signed out stays signed out", async ({ page }) => {
+  const fake = { ...signedInAccount(), accounts: false, signedIn: false, providers: [], sessions: [] };
+  await fakeApi(page, fake);
+  await openApp(page);
+  await page.goto("/?account=signed-in");
+  await expect(accountDialog(page)).toContainText("Accounts are not available yet.");
+  await expect(accountDialog(page).getByRole("alert")).toHaveCount(0);
+  fake.accounts = true;
+  await page.goto("/?account=signed-in");
+  await expect(accountDialog(page)).toContainText("An account is optional.");
+  await expect(accountDialog(page).getByRole("alert")).toHaveCount(0);
+});
+
 test("a first sign-in that comes back to no answer leaves the menu's row, to ask again later", async ({ page }) => {
   await fakeApi(page, signedInAccount());
   await page.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
+  // The app hears that accounts are on before it can offer the sign-in.
+  await page.goto("/");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("barefoot-dive:accounts-on"))).toBe("true");
   await page.route("**/api/health", (route) => route.abort("connectionreset"));
   await page.goto("/?account=signed-in");
   await expect(accountDialog(page)).toContainText("No answer from the account server");
