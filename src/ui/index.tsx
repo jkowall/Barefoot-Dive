@@ -1,7 +1,10 @@
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef } from "react";
-import { BinIcon, CaveIcon, PlanIcon, PlansIcon, SettingsIcon, TankIcon, ToolsIcon } from "./icons";
+import { type ReactNode, type RefObject, useId, useState } from "react";
+import { AlertIcon, Button, CautionIcon, ConfirmDialog as SharedConfirmDialog, DeleteIcon, DialogFrame, IconButton, NavBar, SettingsIcon, StatusBadge, TankIcon, TextField, toneIcon, type MessageTone, type StatusTone } from "barefoot-design";
+import { CaveIcon, PlanIcon, PlansIcon, ToolsIcon } from "./icons";
 
-export { BinIcon } from "./icons";
+export { EmptyState } from "barefoot-design";
+export { FieldGroup, NumberInput, SegmentedControl } from "./fields";
+
 export { ProfileChart, type ProfileChartProps } from "./ProfileChart";
 export type { ChartSegmentInput, ReserveCrossingInput } from "./profileChartModel";
 
@@ -10,7 +13,8 @@ export type RouteKey = "plan" | "cave" | "tools" | "tanks" | "plans";
 export type NavigationItem = {
   readonly key: RouteKey;
   readonly label: string;
-  readonly badge?: string | number;
+  /** How many things wait there, shown when above zero. */
+  readonly count?: number;
 };
 
 const routeIcons: Record<RouteKey, () => ReactNode> = {
@@ -48,21 +52,18 @@ export function AppShell({ children, activeRoute, appVersion, engineVersion, nav
   readonly onOpenSettings?: () => void;
   readonly title?: string;
 }) {
-  const navigationButtons = (location: "rail" | "bottom") => (
-    <nav className={`bf-nav bf-nav--${location}`} aria-label="Primary navigation">
-      {navigation.map((item) => <button aria-current={item.key === activeRoute ? "page" : undefined} className="bf-nav__item" data-active={item.key === activeRoute || undefined} key={item.key} onClick={() => onNavigate?.(item.key)} type="button">
-        {routeIcons[item.key]()}<span>{item.label}</span>{item.badge !== undefined && <span className="bf-nav__badge">{item.badge}</span>}
-      </button>)}
-    </nav>
-  );
   return <div className="bf-app-shell">
     <aside className="bf-rail">
       <div className="bf-brand"><img alt="" aria-hidden="true" className="bf-brand__mark" src="/logo-64.png" /><strong>{title}</strong></div>
-      {navigationButtons("rail")}
-      <div className="bf-rail__footer"><button aria-label="Open settings" className="bf-nav__item bf-nav__item--settings" onClick={onOpenSettings} type="button"><SettingsIcon /><span>Settings</span></button></div>
+      <nav aria-label="Primary navigation" className="bf-rail-nav">
+        {navigation.map((item) => <button aria-current={item.key === activeRoute ? "page" : undefined} className="bf-rail-nav__item" data-active={item.key === activeRoute ? "" : undefined} key={item.key} onClick={() => onNavigate?.(item.key)} type="button">
+          {routeIcons[item.key]()}<span>{item.label}</span>{item.count !== undefined && item.count > 0 && <span className="bf-rail-nav__count">{item.count}</span>}
+        </button>)}
+      </nav>
+      <div className="bf-rail__footer"><button aria-label="Open settings" className="bf-rail-nav__item" onClick={onOpenSettings} type="button"><SettingsIcon /><span>Settings</span></button></div>
     </aside>
     <div className="bf-workspace">
-      <header className="bf-topbar"><div className="bf-topbar__title">{title}</div><button aria-label="Open settings" className="bf-icon-button bf-topbar__settings" onClick={onOpenSettings} type="button"><SettingsIcon /></button></header>
+      <header className="bf-topbar"><div className="bf-topbar__title">{title}</div><IconButton className="bf-topbar__settings" icon={<SettingsIcon />} label="Open settings" onClick={onOpenSettings} variant="quiet" /></header>
       <main className="bf-content">{children}</main>
       <footer className="bf-app-footer">
         <dl aria-label="Software versions" className="bf-app-footer__versions">
@@ -76,7 +77,12 @@ export function AppShell({ children, activeRoute, appVersion, engineVersion, nav
         </nav>
       </footer>
     </div>
-    {navigationButtons("bottom")}
+    <NavBar
+      active={activeRoute}
+      items={navigation.map(({ key, label, count }) => ({ key, label, count, icon: routeIcons[key]() }))}
+      label="Primary navigation"
+      onNavigate={(key) => onNavigate?.(key as RouteKey)}
+    />
   </div>;
 }
 
@@ -84,32 +90,36 @@ export function PageHeader({ eyebrow, tone, title, description, actions }: { rea
   return <header className="bf-page-header"><div>{eyebrow && <p className={`bf-eyebrow${tone ? ` bf-eyebrow--${tone}` : ""}`}>{eyebrow}</p>}<h1>{title}</h1>{description && <p className="bf-page-header__description">{description}</p>}</div>{actions && <div className="bf-page-header__actions">{actions}</div>}</header>;
 }
 
-export function SegmentedControl<T extends string>({ label, value, options, onChange, hint }: { readonly label: string; readonly value: T; readonly options: readonly { readonly value: T; readonly label: string; readonly disabled?: boolean }[]; readonly onChange?: (value: T) => void; readonly hint?: string }) {
-  const id = useId();
-  const hintId = hint ? `${id}-hint` : undefined;
-  return <fieldset className="bf-segmented"><legend>{label}</legend><div aria-describedby={hintId} aria-label={label} role="radiogroup">{options.map((option) => <label data-selected={option.value === value || undefined} key={option.value}><input checked={option.value === value} disabled={option.disabled} name={id} onChange={() => onChange?.(option.value)} type="radio" value={option.value} /><span>{option.label}</span></label>)}</div>{hint && <p className="bf-field-group__hint" id={hintId}>{hint}</p>}</fieldset>;
-}
-
-/** `errorId` identifies the error text so the control inside can reference it with `aria-describedby`. */
-export function FieldGroup({ label, hint, error, errorId, children }: { readonly label: string; readonly hint?: string; readonly error?: string; readonly errorId?: string; readonly children: ReactNode }) {
-  const id = useId();
-  return <div aria-labelledby={id} className="bf-field-group" role="group"><span id={id}>{label}</span><div className="bf-field-group__control">{children}</div>{error ? <p className="bf-field-group__error" id={errorId}>{error}</p> : hint && <p className="bf-field-group__hint">{hint}</p>}</div>;
-}
-
 export function Panel({ title, eyebrow, actions, children, className = "" }: { readonly title?: string; readonly eyebrow?: string; readonly actions?: ReactNode; readonly children: ReactNode; readonly className?: string }) {
   return <section className={`bf-panel ${className}`.trim()}>{(title || eyebrow || actions) && <header className="bf-panel__header"><div>{eyebrow && <p className="bf-eyebrow">{eyebrow}</p>}{title && <h2>{title}</h2>}</div>{actions}</header>}<div className="bf-panel__body">{children}</div></section>;
 }
 
 export function ResultMetric({ label, value, detail, tone = "default", kind = "number" }: { readonly label: string; readonly value: string; readonly detail?: string; readonly tone?: "default" | "warning" | "danger"; readonly kind?: "number" | "text" }) {
-  return <div className={`bf-metric bf-metric--${kind}`} data-tone={tone}><span>{label}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</div>;
+  return <div className={`bf-metric bf-metric--${kind}`} data-tone={tone}><span>{tone === "danger" ? <AlertIcon /> : tone === "warning" && <CautionIcon />}{label}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</div>;
 }
 
 export type WarningItem = { readonly id: string; readonly message: string; readonly severity?: "info" | "warning" | "error" };
+const severityTone: Record<NonNullable<WarningItem["severity"]>, MessageTone> = { info: "info", warning: "caution", error: "alert" };
+
+/** The package's callout as a named region with a heading. A list of mixed severities marks each line with its own icon. */
 export function WarningList({ items, title = "Planning notes" }: { readonly items: readonly WarningItem[]; readonly title?: string }) {
   const titleId = useId();
   if (!items.length) return null;
-  const tone = items.some((item) => item.severity === "error") ? "danger" : items.every((item) => item.severity === "info") ? "info" : "warning";
-  return <section className="bf-warnings" aria-labelledby={titleId} data-tone={tone}><h2 id={titleId}>{title}</h2><ul>{items.map((item) => <li data-severity={item.severity ?? "warning"} key={item.id}>{item.message}</li>)}</ul></section>;
+  const tones = items.map((item) => severityTone[item.severity ?? "warning"]);
+  const tone: MessageTone = tones.includes("alert") ? "alert" : tones.includes("caution") ? "caution" : "info";
+  const mixed = tones.some((itemTone) => itemTone !== tone);
+  return <section className="bf-warnings bf-callout" aria-labelledby={titleId} data-tone={tone}>
+    <span className="bf-callout__icon">{toneIcon(tone)}</span>
+    <div className="bf-callout__body">
+      <h2 className="bf-callout__title" id={titleId}>{title}</h2>
+      <ul className="bf-callout__text">{items.map((item, index) => <li data-severity={item.severity ?? "warning"} data-tone={tones[index]} key={item.id}>{mixed && toneIcon(tones[index])}<span>{item.message}</span></li>)}</ul>
+    </div>
+  </section>;
+}
+
+/** The state of a workspace or tool result, announced when it changes. Being current is not a verdict, so it stays neutral. */
+export function WorkspaceStatusBadge({ state, tone, className, children }: { readonly state: string; readonly tone: StatusTone; readonly className: string; readonly children: string }) {
+  return <span aria-atomic="true" aria-live="polite" className={className} data-state={state} role="status"><StatusBadge tone={tone}>{children}</StatusBadge></span>;
 }
 
 export function GasChip({ name, oxygen, helium, role }: { readonly name: string; readonly oxygen: number; readonly helium?: number; readonly role?: string }) {
@@ -118,10 +128,6 @@ export function GasChip({ name, oxygen, helium, role }: { readonly name: string;
 
 export function CylinderSummary({ name, gas, pressure, workingPressure, reservePressure, status }: { readonly name: string; readonly gas: ReactNode; readonly pressure: string; readonly workingPressure?: string; readonly reservePressure?: string; readonly status?: "ready" | "reserve" | "low" }) {
   return <article className="bf-cylinder" data-status={status ?? "ready"}><div><h3>{name}</h3>{gas}</div><dl><div><dt>Pressure</dt><dd>{pressure}</dd></div>{workingPressure && <div><dt>Rated</dt><dd>{workingPressure}</dd></div>}{reservePressure && <div><dt>Reserve</dt><dd>{reservePressure}</dd></div>}</dl></article>;
-}
-
-export function EmptyState({ title, description, action }: { readonly title: string; readonly description: string; readonly action?: ReactNode }) {
-  return <section className="bf-empty-state"><h2>{title}</h2><p>{description}</p>{action}</section>;
 }
 
 export function CompletionNotice({ label, description, actions, containerRef }: {
@@ -145,57 +151,35 @@ export function CompletionNotice({ label, description, actions, containerRef }: 
   </div>;
 }
 
-function useModalKeyboard<T extends HTMLElement>(open: boolean, onCancel: (() => void) | undefined, ref: RefObject<T | null>) {
-  useEffect(() => {
-    if (!open) return;
-    const previousFocus = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : undefined;
-    const initial = ref.current?.querySelector<HTMLElement>("[data-initial-focus], input, button");
-    initial?.focus();
-    return () => previousFocus?.focus();
-  }, [open, ref]);
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      onCancel?.();
-      return;
-    }
-    if (event.key !== "Tab" || !ref.current) return;
-    const focusable = [...ref.current.querySelectorAll<HTMLElement>(
-      "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
-    )];
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable.at(-1)!;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
-  return onKeyDown;
+export function ConfirmDialog({ open, title, description, confirmLabel, cancelLabel, destructive, onConfirm, onCancel }: { readonly open: boolean; readonly title: string; readonly description: string; readonly confirmLabel: string; readonly cancelLabel?: string; readonly destructive?: boolean; readonly onConfirm: () => void; readonly onCancel: () => void }) {
+  return <SharedConfirmDialog
+    body={description}
+    cancelLabel={cancelLabel}
+    confirmIcon={destructive ? <DeleteIcon /> : undefined}
+    confirmLabel={confirmLabel}
+    confirmTone={destructive ? "irreversible" : "forward"}
+    onCancel={onCancel}
+    onConfirm={onConfirm}
+    open={open}
+    title={title}
+  />;
 }
 
-export function ConfirmDialog({ open, title, description, confirmLabel = "Confirm", cancelLabel = "Cancel", destructive = false, onConfirm, onCancel }: { readonly open: boolean; readonly title: string; readonly description: string; readonly confirmLabel?: string; readonly cancelLabel?: string; readonly destructive?: boolean; readonly onConfirm?: () => void; readonly onCancel?: () => void }) {
-  const titleId = useId();
-  const descriptionId = useId();
-  const dialogRef = useRef<HTMLElement>(null);
-  const onKeyDown = useModalKeyboard(open, onCancel, dialogRef);
-  if (!open) return null;
-  return <div className="bf-dialog-backdrop" role="presentation"><section aria-describedby={descriptionId} aria-labelledby={titleId} aria-modal="true" className="bf-dialog" onKeyDown={onKeyDown} ref={dialogRef} role="dialog"><h2 id={titleId}>{title}</h2><p id={descriptionId}>{description}</p><div className="bf-dialog__actions"><button className="bf-button bf-button--quiet" data-initial-focus onClick={onCancel} type="button">{cancelLabel}</button><button className={`bf-button${destructive ? " bf-button--quiet" : ""}`} onClick={onConfirm} type="button">{destructive && <BinIcon />}{confirmLabel}</button></div></section></div>;
+function SavePlanForm({ titleId, defaultName, onSave, onCancel }: { readonly titleId: string; readonly defaultName: string; readonly onSave: (name: string) => void; readonly onCancel: () => void }) {
+  const [name, setName] = useState(defaultName);
+  return <form className="bf-dialog__panel" onSubmit={(event) => { event.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
+    <h2 className="bf-dialog__title" id={titleId}>Save dive plan</h2>
+    <p className="bf-dialog__description">Store this immutable plan snapshot locally on this device.</p>
+    <TextField label="Plan name" name="name" onChange={setName} required value={name} />
+    <div className="bf-dialog__actions"><Button onClick={onCancel}>Cancel</Button><Button type="submit" variant="primary">Save plan</Button></div>
+  </form>;
 }
 
-export function SavePlanDialog({ open, defaultName = "", onSave, onCancel }: { readonly open: boolean; readonly defaultName?: string; readonly onSave?: (name: string) => void; readonly onCancel?: () => void }) {
-  const id = useId();
+export function SavePlanDialog({ open, defaultName = "", onSave, onCancel }: { readonly open: boolean; readonly defaultName?: string; readonly onSave: (name: string) => void; readonly onCancel: () => void }) {
   const titleId = useId();
-  const descriptionId = useId();
-  const dialogRef = useRef<HTMLFormElement>(null);
-  const onKeyDown = useModalKeyboard(open, onCancel, dialogRef);
-  if (!open) return null;
-  return <div className="bf-dialog-backdrop" role="presentation"><form aria-describedby={descriptionId} aria-labelledby={titleId} aria-modal="true" className="bf-dialog" onKeyDown={onKeyDown} onSubmit={(event) => { event.preventDefault(); const name = new FormData(event.currentTarget).get("name"); if (typeof name === "string" && name.trim()) onSave?.(name.trim()); }} ref={dialogRef} role="dialog"><h2 id={titleId}>Save dive plan</h2><p id={descriptionId}>Store this immutable plan snapshot locally on this device.</p><label className="bf-dialog__input" htmlFor={id}>Plan name<input data-initial-focus defaultValue={defaultName} id={id} name="name" required type="text" /></label><div className="bf-dialog__actions"><button className="bf-button bf-button--quiet" onClick={onCancel} type="button">Cancel</button><button className="bf-button" type="submit">Save plan</button></div></form></div>;
+  return <DialogFrame focusSelector="input" onCancel={onCancel} open={open} presentation="modal" titleId={titleId}>
+    <SavePlanForm defaultName={defaultName} onCancel={onCancel} onSave={onSave} titleId={titleId} />
+  </DialogFrame>;
 }
 
 export type RuntimeRow = { readonly runtime: string; readonly depth: string; readonly duration: string; readonly gas?: ReactNode; readonly event: string };
@@ -223,5 +207,5 @@ const ledgerStatusLabel: Record<GasLedgerRow["status"], string> = {
 export function GasLedger({ rows }: { readonly rows: readonly GasLedgerRow[] }) {
   const showRequired = rows.some((row) => row.required !== undefined);
   const showRemaining = rows.some((row) => row.status !== "unchecked");
-  return <div className="bf-scroll-table"><table className="bf-ledger"><caption>Gas ledger</caption><thead><tr><th>Gas</th><th>Used</th><th>Reserve</th>{showRemaining && <th>Remaining</th>}{showRequired && <th>Minimum to carry</th>}<th>Status</th></tr></thead><tbody>{rows.map((row, index) => <tr data-status={row.status} key={index}><td>{row.gas}</td><td>{row.used}</td><td>{row.reserve ?? "—"}</td>{showRemaining && <td>{row.remaining ?? "—"}</td>}{showRequired && <td>{row.required ?? "—"}</td>}<td>{row.margin ?? ledgerStatusLabel[row.status]}</td></tr>)}</tbody></table></div>;
+  return <div className="bf-scroll-table"><table className="bf-ledger"><caption>Gas ledger</caption><thead><tr><th>Gas</th><th>Used</th><th>Reserve</th>{showRemaining && <th>Remaining</th>}{showRequired && <th>Minimum to carry</th>}<th>Status</th></tr></thead><tbody>{rows.map((row, index) => <tr data-status={row.status} key={index}><td>{row.gas}</td><td>{row.used}</td><td>{row.reserve ?? "—"}</td>{showRemaining && <td>{row.remaining ?? "—"}</td>}{showRequired && <td>{row.required ?? "—"}</td>}<td><span className="bf-ledger__status">{row.status === "short" ? <AlertIcon /> : row.status === "warning" && <CautionIcon />}{row.margin ?? ledgerStatusLabel[row.status]}</span></td></tr>)}</tbody></table></div>;
 }

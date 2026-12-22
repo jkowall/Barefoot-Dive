@@ -19,8 +19,8 @@ test("Cave scooter trigger is keyboard-accessible", async ({ page }) => {
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
   await page.getByRole("button", { name: "Add route leg" }).click();
   const added = page.locator(".bf-route-editor").last();
-  await added.locator('select[aria-label="Propulsion"]').selectOption("scooter");
-  const trigger = page.locator('select[aria-label="Scooter failure trigger leg"]');
+  await added.getByRole("combobox", { name: "Propulsion", exact: true }).selectOption("scooter");
+  const trigger = page.getByRole("combobox", { name: "Scooter failure trigger leg", exact: true });
   await expect(trigger).toBeEnabled();
   await trigger.focus();
   await page.keyboard.press("ArrowDown");
@@ -33,11 +33,11 @@ test("Cave assigns independent scenario triggers and repairs them after route ed
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
   await page.getByRole("button", { name: "Add route leg" }).click();
   const second = page.locator(".bf-route-editor").last();
-  await second.locator('select[aria-label="Propulsion"]').selectOption("scooter");
-  await second.locator('select[aria-label="Stage action"]').selectOption("drop");
+  await second.getByRole("combobox", { name: "Propulsion", exact: true }).selectOption("scooter");
+  await second.getByRole("combobox", { name: "Stage action", exact: true }).selectOption("drop");
 
-  const lostBuddyLeg = page.locator('select[aria-label="Lost buddy trigger leg"]');
-  const scooterLeg = page.locator('select[aria-label="Scooter failure trigger leg"]');
+  const lostBuddyLeg = page.getByRole("combobox", { name: "Lost buddy trigger leg", exact: true });
+  const scooterLeg = page.getByRole("combobox", { name: "Scooter failure trigger leg", exact: true });
   await expect(scooterLeg).toHaveValue("route-2");
   await lostBuddyLeg.selectOption("route-1");
   await expect(lostBuddyLeg).toHaveValue("route-1");

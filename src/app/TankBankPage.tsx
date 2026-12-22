@@ -1,14 +1,14 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useCallback, useEffect, useState } from "react";
+import { DeleteIcon, InlineFlag } from "barefoot-design";
 import { calculateMOD } from "../calculations";
 import { DEFAULT_ENVIRONMENT } from "../domain/defaults";
 import type { CylinderRole } from "../domain/types";
 import {
-  BinIcon,
   CompletionNotice,
   ConfirmDialog,
   EmptyState,
-  FieldGroup,
+  NumberInput,
   PageHeader,
   Panel,
   ResultMetric,
@@ -31,7 +31,7 @@ import {
   waterVolumeFromRatedCapacity,
   type UnitPreferences,
 } from "./helpers";
-import { ActionButton, OptionalDepthField } from "./controls";
+import { ActionButton, OptionalDepthField, SelectField, TextField } from "./controls";
 import { PLAN_STOP_INCREMENT_M } from "./planning";
 import {
   draftStateFromRecord,
@@ -218,55 +218,37 @@ export function TankBankPage({
             value={archived ? "archived" : "active"}
             onChange={(value) => setArchived(value === "archived")}
           />
-          <FieldGroup label="Search">
-            <input
-              aria-label="Search tanks"
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Name, id, or gas"
-              value={search}
-            />
-          </FieldGroup>
-          <FieldGroup label="Role">
-            <select
-              aria-label="Filter by role"
-              onChange={(event) =>
-                setRole(event.target.value as CylinderRole | "")
-              }
-              value={role}
-            >
-              {roleOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </FieldGroup>
-          <FieldGroup label="Gas">
-            <input
-              aria-label="Filter by gas"
-              onChange={(event) => setGas(event.target.value)}
-              placeholder="Gas name"
-              value={gas}
-            />
-          </FieldGroup>
+          <TextField
+            label="Search"
+            onChange={setSearch}
+            placeholder="Name, id, or gas"
+            spokenLabel="Search tanks"
+            value={search}
+          />
+          <SelectField label="Role" spokenLabel="Filter by role" onChange={setRole} options={roleOptions} value={role} />
+          <TextField
+            label="Gas"
+            onChange={setGas}
+            placeholder="Gas name"
+            spokenLabel="Filter by gas"
+            value={gas}
+          />
         </div>
       </Panel>
       {readError ? (
-        <EmptyState
-          description={`${failureMessage(readError)} The stored data has not been changed, and cylinders cannot be added or edited until it can be read.`}
-          title="Tank Bank could not be read"
-        />
+        <EmptyState title="Tank Bank could not be read">
+          {`${failureMessage(readError)} The stored data has not been changed, and cylinders cannot be added or edited until it can be read.`}
+        </EmptyState>
       ) : records.length === 0 ? (
-        <EmptyState
-          description={
+        <EmptyState title={filtered ? "No matching cylinders" : archived ? "No archived cylinders" : quarantined.length > 0 ? "No usable cylinders" : "Tank Bank is empty"}>
+          {
             filtered
               ? "No cylinder matches the current search and filters."
               : archived
                 ? "Archived cylinders will appear here."
                 : "Create a cylinder to make planner assignments explicit."
           }
-          title={filtered ? "No matching cylinders" : archived ? "No archived cylinders" : quarantined.length > 0 ? "No usable cylinders" : "Tank Bank is empty"}
-        />
+        </EmptyState>
       ) : (
         <div className="bf-card-grid">
           {records.map((record) => (
@@ -312,7 +294,7 @@ export function TankBankPage({
                       Archive
                     </ActionButton>
                   )}
-                  <ActionButton icon={<BinIcon />} small onClick={() => setConfirm(record)} quiet>
+                  <ActionButton icon={<DeleteIcon />} small onClick={() => setConfirm(record)} quiet>
                     Delete
                   </ActionButton>
                 </div>
@@ -349,105 +331,82 @@ export function TankBankPage({
           eyebrow="Analyzer-first equipment record"
         >
           <div className="bf-form-grid">
-            <FieldGroup
-              label="Name"
+            <TextField
               error={errors.find((item) => item.includes("name"))}
-            >
-              <input
-                aria-label="Cylinder name"
-                onChange={(event) =>
-                  setEditing({
-                    ...editing,
-                    draft: { ...editing.draft, name: event.target.value },
-                  })
-                }
-                value={editing.draft.name}
-              />
-            </FieldGroup>
-            <FieldGroup label="Gas name">
-              <input
-                aria-label="Gas name"
-                onChange={(event) =>
-                  setEditing({
-                    ...editing,
-                    draft: { ...editing.draft, gasName: event.target.value },
-                  })
-                }
-                value={editing.draft.gasName}
-              />
-            </FieldGroup>
-            <FieldGroup
-              label={cylinderCapacityLabel}
+              label="Name"
+              onChange={(name) => setEditing({ ...editing, draft: { ...editing.draft, name } })}
+              spokenLabel="Cylinder name"
+              value={editing.draft.name}
+            />
+            <TextField
+              label="Gas name"
+              onChange={(gasName) => setEditing({ ...editing, draft: { ...editing.draft, gasName } })}
+              value={editing.draft.gasName}
+            />
+            <NumberInput
               hint={
                 units.cylinderCapacity === "imperial"
                   ? "Rated surface capacity is converted with the cylinder working pressure."
                   : "Physical internal water volume used by metric cylinder specifications."
               }
-            >
-              <input
-                aria-label={cylinderCapacityLabel}
-                min={0}
-                onChange={(event) =>
-                  setEditing({
-                    ...editing,
-                    draft: {
-                      ...editing.draft,
-                      waterVolumeL: waterVolumeFromRatedCapacity(
-                        Number(event.target.value),
-                        editing.draft.workingPressureBar,
-                        units.cylinderCapacity,
-                      ),
-                    },
-                  })
-                }
-                step={0.1}
-                type="number"
-                value={capacityInputValue(
+              label={cylinderCapacityLabel}
+              min={0}
+              onChange={(event) =>
+                setEditing({
+                  ...editing,
+                  draft: {
+                    ...editing.draft,
+                    waterVolumeL: waterVolumeFromRatedCapacity(
+                      Number(event.target.value),
+                      editing.draft.workingPressureBar,
+                      units.cylinderCapacity,
+                    ),
+                  },
+                })
+              }
+              step={0.1}
+              value={capacityInputValue(
+                editing.draft.waterVolumeL,
+                editing.draft.workingPressureBar,
+                units.cylinderCapacity,
+              )}
+            />
+            <NumberInput
+              label={`Working pressure (${units.pressure})`}
+              min={0}
+              onChange={(event) => {
+                const capacity = ratedCapacityFromCanonical(
                   editing.draft.waterVolumeL,
                   editing.draft.workingPressureBar,
                   units.cylinderCapacity,
-                )}
-              />
-            </FieldGroup>
-            <FieldGroup label={`Working pressure (${units.pressure})`}>
-              <input
-                aria-label={`Working pressure (${units.pressure})`}
-                min={0}
-                onChange={(event) => {
-                  const capacity = ratedCapacityFromCanonical(
-                    editing.draft.waterVolumeL,
-                    editing.draft.workingPressureBar,
-                    units.cylinderCapacity,
-                  );
-                  const workingPressureBar = pressureInputToCanonical(
-                    Number(event.target.value),
-                    units.pressure,
-                    [
-                      editing.draft.workingPressureBar,
-                      editing.draft.currentPressureBar,
-                    ],
-                  );
-                  setEditing({
-                    ...editing,
-                    draft: {
-                      ...editing.draft,
-                      workingPressureBar,
-                      waterVolumeL: waterVolumeFromRatedCapacity(
-                        capacity,
-                        workingPressureBar,
-                        units.cylinderCapacity,
-                      ),
-                    },
-                  });
-                }}
-                step={pressureInputStep(units.pressure)}
-                type="number"
-                value={pressureInputValue(
-                  editing.draft.workingPressureBar,
+                );
+                const workingPressureBar = pressureInputToCanonical(
+                  Number(event.target.value),
                   units.pressure,
-                )}
-              />
-            </FieldGroup>
+                  [
+                    editing.draft.workingPressureBar,
+                    editing.draft.currentPressureBar,
+                  ],
+                );
+                setEditing({
+                  ...editing,
+                  draft: {
+                    ...editing.draft,
+                    workingPressureBar,
+                    waterVolumeL: waterVolumeFromRatedCapacity(
+                      capacity,
+                      workingPressureBar,
+                      units.cylinderCapacity,
+                    ),
+                  },
+                });
+              }}
+              step={pressureInputStep(units.pressure)}
+              value={pressureInputValue(
+                editing.draft.workingPressureBar,
+                units.pressure,
+              )}
+            />
             {(
               [
                 ["currentPressureBar", `Current pressure (${units.pressure})`],
@@ -457,75 +416,61 @@ export function TankBankPage({
                 ["maximumPPO2", "Maximum PPO₂ (bar)"],
               ] as const
             ).map(([key, label]) => (
-              <FieldGroup key={key} label={label}>
-                <input
-                  aria-label={label}
-                  min={0}
-                  onChange={(event) => {
-                    const inputValue = Number(event.target.value);
-                    const pressureEquivalents = key === "currentPressureBar"
-                      ? [editing.draft.currentPressureBar, editing.draft.workingPressureBar]
-                      : key === "minimumPressureBar"
-                        ? [editing.draft.minimumPressureBar, editing.draft.currentPressureBar]
-                        : [];
-                    const draft = {
-                      ...editing.draft,
-                      [key]: key.endsWith("PressureBar")
-                        ? pressureInputToCanonical(inputValue, units.pressure, pressureEquivalents)
-                        : inputValue,
-                    };
-                    setEditing({
-                      ...editing,
-                      draft,
-                    });
-                    if (key === "oxygen" || key === "helium" || key === "maximumPPO2") revalidateSwitchDepth(draft);
-                  }}
-                  step={
-                    key === "maximumPPO2"
-                      ? 0.05
-                      : key === "oxygen" || key === "helium"
-                        ? 1
-                        : pressureInputStep(units.pressure)
-                  }
-                  type="number"
-                  value={
-                    key.endsWith("PressureBar")
-                      ? pressureInputValue(
-                          editing.draft[key],
-                          units.pressure,
-                        )
-                      : editing.draft[key]
-                  }
-                />
-              </FieldGroup>
-            ))}
-            <FieldGroup label="Role">
-              <select
-                aria-label="Cylinder role"
+              <NumberInput
+                key={key}
+                label={label}
+                min={0}
                 onChange={(event) => {
-                  const nextRole = event.target.value as CylinderRole;
+                  const inputValue = Number(event.target.value);
+                  const pressureEquivalents = key === "currentPressureBar"
+                    ? [editing.draft.currentPressureBar, editing.draft.workingPressureBar]
+                    : key === "minimumPressureBar"
+                      ? [editing.draft.minimumPressureBar, editing.draft.currentPressureBar]
+                      : [];
                   const draft = {
                     ...editing.draft,
-                    role: nextRole,
-                    ...(roleStoresSwitchDepth(nextRole)
-                      ? {}
-                      : { switchDepthM: undefined }),
+                    [key]: key.endsWith("PressureBar")
+                      ? pressureInputToCanonical(inputValue, units.pressure, pressureEquivalents)
+                      : inputValue,
                   };
                   setEditing({
                     ...editing,
                     draft,
                   });
-                  revalidateSwitchDepth(draft);
+                  if (key === "oxygen" || key === "helium" || key === "maximumPPO2") revalidateSwitchDepth(draft);
                 }}
-                value={editing.draft.role}
-              >
-                {TANK_BANK_ROLES.map((item) => (
-                  <option key={item} value={item}>
-                    {item[0].toUpperCase() + item.slice(1)}
-                  </option>
-                ))}
-              </select>
-            </FieldGroup>
+                step={
+                  key === "maximumPPO2"
+                    ? 0.05
+                    : key === "oxygen" || key === "helium"
+                      ? 1
+                      : pressureInputStep(units.pressure)
+                }
+                value={
+                  key.endsWith("PressureBar")
+                    ? pressureInputValue(
+                        editing.draft[key],
+                        units.pressure,
+                      )
+                    : editing.draft[key]
+                }
+              />
+            ))}
+            <SelectField
+              label="Role"
+              onChange={(role) => {
+                const draft = {
+                  ...editing.draft,
+                  role,
+                  ...(roleStoresSwitchDepth(role) ? {} : { switchDepthM: undefined }),
+                };
+                setEditing({ ...editing, draft });
+                revalidateSwitchDepth(draft);
+              }}
+              options={TANK_BANK_ROLES.map((item) => ({ value: item, label: item[0].toUpperCase() + item.slice(1) }))}
+              spokenLabel="Cylinder role"
+              value={editing.draft.role}
+            />
             {roleStoresSwitchDepth(editing.draft.role) && <>
               <OptionalDepthField
                 bound="max-ppo2"
@@ -569,16 +514,18 @@ export function TankBankPage({
             </>}
           </div>
           {errors.length > 0 && (
-            <ul className="bf-field-group__error">
+            <ul className="bf-field-errors">
               {errors.map((error) => (
-                <li key={error}>{error}</li>
+                <li key={error}><InlineFlag tone="alert">{error}</InlineFlag></li>
               ))}
             </ul>
           )}
-          <ActionButton disabled={Boolean(readError)} onClick={save}>Save cylinder</ActionButton>
-          <ActionButton onClick={() => setEditing(undefined)} quiet>
-            Cancel
-          </ActionButton>
+          <div className="bf-inline-actions bf-inline-actions--start">
+            <ActionButton disabled={Boolean(readError)} onClick={save}>Save cylinder</ActionButton>
+            <ActionButton onClick={() => setEditing(undefined)} quiet>
+              Cancel
+            </ActionButton>
+          </div>
         </Panel>
       )}
       <ConfirmDialog

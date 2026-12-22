@@ -337,7 +337,7 @@ export function ProfileChart({
     </section>
     <aside className="bf-profile__ceiling-note">
       <span aria-hidden="true" className="bf-profile__legend-marker bf-profile__legend-marker--ceiling" />
-      <p><strong>Selected segment’s decompression ceiling.</strong> The labeled amber marker uses horizontal position for segment-end time and vertical position for the model’s calculated shallow limit. No marker means no ceiling at that segment’s end; it jumps between exact checkpoints rather than drawing a continuous trace.</p>
+      <p><strong>Selected segment’s decompression ceiling.</strong> The labeled marker uses horizontal position for segment-end time and vertical position for the model’s calculated shallow limit. No marker means no ceiling at that segment’s end; it jumps between exact checkpoints rather than drawing a continuous trace.</p>
     </aside>
     {model.markers.length > 0 && <section aria-labelledby={`${markersId}-title`} className="bf-profile__events">
       <div className="bf-profile__events-heading">

@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { Button, DialogFrame } from "barefoot-design";
 import { ENGINE_VERSION } from "./engine/planner";
+import { applyDisplayTheme, readDisplayTheme, storeDisplayTheme, type DisplayTheme } from "./platform/displayTheme";
 import {
   createSavedPlansStore,
   createTankBankStore,
@@ -69,21 +71,21 @@ function readPreferences(): UnitPreferences {
 }
 
 function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?: string) => void }) {
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => buttonRef.current?.focus(), []);
-  return <main className="bf-dialog-backdrop">
-    <section aria-describedby="safety-description" aria-labelledby="safety-title" aria-modal="true" className="bf-dialog bf-safety-gate" role="dialog">
-      <p className="bf-eyebrow bf-eyebrow--warning">BEFORE YOU PLAN</p>
-      <h1 id="safety-title">Decision support, not life-support equipment</h1>
-      <p id="safety-description">Barefoot Planner does not replace training, team procedures, a dive computer, analyzed gas, manufacturer limits, or independent plan verification. Cave outputs are experimental. Confirm every gas and cylinder before use.</p>
+  return <DialogFrame focusSelector="[data-safety-accept]" mustAnswer open presentation="modal" titleId="safety-title">
+    <div aria-describedby="safety-description" aria-labelledby="safety-title" className="bf-dialog__panel bf-safety-notice" role="group">
+      <div>
+        <p className="bf-eyebrow bf-eyebrow--warning">Before you plan</p>
+        <h1 className="bf-dialog__title" id="safety-title">Decision support, not life-support equipment</h1>
+      </div>
+      <p className="bf-dialog__description" id="safety-description">Barefoot Planner does not replace training, team procedures, a dive computer, analyzed gas, manufacturer limits, or independent plan verification. Cave outputs are experimental. Confirm every gas and cylinder before use.</p>
       <ul className="bf-safety-list">
         <li>I will independently verify the plan and contingency gas.</li>
         <li>I will use final analyzer readings and current cylinder pressures.</li>
         <li>I understand software and convention differences can change decompression.</li>
       </ul>
       <div className="bf-dialog__actions">
-        <button
-          className="bf-button"
+        <Button
+          data-safety-accept=""
           onClick={() => {
             try {
               localStorage.setItem(SAFETY_KEY, "true");
@@ -92,37 +94,42 @@ function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?:
               onAcknowledge(error instanceof Error ? error.message : "Safety acknowledgement could not be persisted.");
             }
           }}
-          ref={buttonRef}
-          type="button"
-        >I understand and accept</button>
+          variant="primary"
+        >I understand and accept</Button>
       </div>
-    </section>
-  </main>;
+    </div>
+  </DialogFrame>;
 }
 
 function SettingsDialog({
+  open,
   preferences,
+  theme,
   onChange,
+  onThemeChange,
   onClose,
 }: {
+  readonly open: boolean;
   readonly preferences: UnitPreferences;
+  readonly theme: DisplayTheme;
   readonly onChange: (next: UnitPreferences) => void;
+  readonly onThemeChange: (next: DisplayTheme) => void;
   readonly onClose: () => void;
 }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    closeRef.current?.focus();
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
-  return <div className="bf-dialog-backdrop">
-    <section aria-labelledby="settings-title" aria-modal="true" className="bf-dialog bf-settings-dialog" role="dialog">
-      <p className="bf-eyebrow">LOCAL PREFERENCES</p>
-      <h2 id="settings-title">Settings</h2>
+  return <DialogFrame focusSelector="[data-settings-done]" onCancel={onClose} open={open} presentation="modal" titleId="settings-title">
+    <div className="bf-dialog__panel">
+      <div>
+        <p className="bf-eyebrow">Local preferences</p>
+        <h2 className="bf-dialog__title" id="settings-title">Settings</h2>
+      </div>
       <div className="bf-settings-fields">
+        <SegmentedControl
+          hint="Sunlight is a white, high-contrast theme for a bright deck."
+          label="Display"
+          onChange={onThemeChange}
+          options={[{ value: "dark", label: "Dark" }, { value: "light-hc", label: "Sunlight" }]}
+          value={theme}
+        />
         <SegmentedControl
           label="Depth and distance"
           onChange={(depth) => onChange({ ...preferences, depth })}
@@ -142,11 +149,11 @@ function SettingsDialog({
           value={preferences.cylinderCapacity}
         />
       </div>
-      <p>Canonical calculations remain meters, seconds, ambient bar absolute, cylinder bar gauge, surface liters, and gas fractions. Display preferences are independent.</p>
-      <p className="bf-field-group__hint">App {__APP_VERSION__} · Calculation engine {ENGINE_VERSION}</p>
-      <div className="bf-dialog__actions"><button className="bf-button" onClick={onClose} ref={closeRef} type="button">Done</button></div>
-    </section>
-  </div>;
+      <p className="bf-dialog__description">Canonical calculations remain meters, seconds, ambient bar absolute, cylinder bar gauge, surface liters, and gas fractions. Display preferences are independent.</p>
+      <p className="bf-field__hint">App {__APP_VERSION__} · Calculation engine {ENGINE_VERSION}</p>
+      <div className="bf-dialog__actions"><Button data-settings-done="" onClick={onClose} variant="primary">Done</Button></div>
+    </div>
+  </DialogFrame>;
 }
 
 function SavedPlanDetail({
@@ -221,6 +228,7 @@ export default function App() {
   }, []);
   const [acknowledged, setAcknowledged] = useState(readSafetyAcknowledgement);
   const [preferences, setPreferences] = useState(readPreferences);
+  const [theme, setTheme] = useState(readDisplayTheme);
   const [route, setRoute] = useState<RouteKey>("plan");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [globalError, setGlobalError] = useState<string>();
@@ -241,6 +249,15 @@ export default function App() {
       setGlobalError(error instanceof Error ? error.message : "Preferences could not be stored.");
     }
   };
+  const saveTheme = (next: DisplayTheme) => {
+    setTheme(next);
+    applyDisplayTheme(next);
+    try {
+      storeDisplayTheme(next);
+    } catch (error) {
+      setGlobalError(error instanceof Error ? error.message : "The display theme could not be stored.");
+    }
+  };
   const savedCountResult = stores.savedPlans?.list({ archived: false });
   const savedCount = savedCountResult?.ok ? savedCountResult.value.length : 0;
   const navigation: readonly NavigationItem[] = [
@@ -248,7 +265,7 @@ export default function App() {
     { key: "cave", label: "Cave" },
     { key: "tools", label: "Tools" },
     { key: "tanks", label: "Tank bank" },
-    { key: "plans", label: "Saved plans", ...(savedCount > 0 ? { badge: savedCount } : {}) },
+    { key: "plans", label: "Saved plans", ...(savedCount > 0 ? { count: savedCount } : {}) },
   ];
   const reportError = useCallback((message: string) => setGlobalError(message), []);
   const refreshData = useCallback(() => setDataRevision((revision) => revision + 1), []);
@@ -337,7 +354,7 @@ export default function App() {
   } else if (route === "tanks") {
     content = stores.tankBank
       ? <TankBankPage onError={reportError} onRecordsChange={refreshData} onSelectCylinder={useCylinder} store={stores.tankBank} units={preferences} />
-      : <EmptyState description="Local storage is unavailable, so equipment records cannot be changed." title="Tank Bank unavailable" />;
+      : <EmptyState title="Tank Bank unavailable">Local storage is unavailable, so equipment records cannot be changed.</EmptyState>;
   } else {
     content = stores.savedPlans
       ? <SavedPlansPage
@@ -349,7 +366,7 @@ export default function App() {
           onRecordsChange={refreshData}
           store={stores.savedPlans}
         />
-      : <EmptyState description="Local storage is unavailable, so saved plan snapshots cannot be opened." title="Saved plans unavailable" />;
+      : <EmptyState title="Saved plans unavailable">Local storage is unavailable, so saved plan snapshots cannot be opened.</EmptyState>;
   }
 
   return <AppShell
@@ -377,7 +394,14 @@ export default function App() {
       label={planNotice.label}
     />}
     {content}
-    {settingsOpen && <SettingsDialog onChange={savePreferences} onClose={() => setSettingsOpen(false)} preferences={preferences} />}
+    <SettingsDialog
+      onChange={savePreferences}
+      onClose={() => setSettingsOpen(false)}
+      onThemeChange={saveTheme}
+      open={settingsOpen}
+      preferences={preferences}
+      theme={theme}
+    />
     <ConfirmDialog
       cancelLabel="Keep checking"
       confirmLabel="Apply to current Plan"

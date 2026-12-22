@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { choose } from "./choose";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -48,6 +49,25 @@ test("persists the safety acknowledgement and exposes every primary workspace", 
   }
 });
 
+test("only the accept button closes the safety notice", async ({ page }) => {
+  const notice = page.getByRole("dialog", { name: /decision support/i });
+  const accept = notice.getByRole("button", { name: /understand and accept/i });
+  await expect(accept).toBeFocused();
+  for (let press = 0; press < 5; press += 1) await page.keyboard.press("Escape");
+  await expect(notice).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(notice).toBeVisible();
+  // A browser can close a dialog without asking, as Chrome does on a repeated Android back gesture.
+  await notice.evaluate((dialog: HTMLDialogElement) => dialog.close());
+  await expect(notice).toBeVisible();
+  await expect(accept).toBeFocused();
+  await expect(page.getByRole("button", { name: "Calculate plan" })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("barefoot-dive:safety-acknowledged"))).toBeNull();
+  await accept.click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Calculate plan" })).toBeEnabled();
+});
+
 test("keeps the safety-gated workspace and Settings controls accessible", async ({ page }) => {
   const safetyGate = page.getByRole("dialog", { name: /decision support/i });
   await expect(safetyGate).toBeVisible();
@@ -84,7 +104,7 @@ test("keeps the safety-gated workspace and Settings controls accessible", async 
   await expect(settings).toBeVisible();
   await expect(settings.getByRole("heading", { name: "Settings" })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Done" })).toBeFocused();
-  await expect(settings.getByRole("radiogroup", { name: "Depth and distance" })).toBeVisible();
+  await expect(settings.getByRole("group", { name: "Depth and distance" })).toBeVisible();
   await expect(settings.getByText("App 0.9.0 · Calculation engine barefoot-dive-engine-0.4.0")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
@@ -353,7 +373,7 @@ test("scrubs the planned profile with mouse, touch pointer, and keyboard input",
 
   await page.getByRole("button", { name: "Open settings" }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByText("Meters", { exact: true }).click();
+  await choose(settings, "Meters");
   await settings.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("slider", { name: "Primary profile timeline" })).toHaveAttribute("aria-valuetext", /\bm\b/);
 
@@ -379,7 +399,7 @@ test("scrubs the planned profile with mouse, touch pointer, and keyboard input",
 
 test("exposes distinct CCR primary and bailout profile scrubbers", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
-  await page.getByText("CCR", { exact: true }).first().click();
+  await choose(page, "CCR");
   await page.getByRole("button", { name: "Calculate plan" }).click();
 
   const primary = page.getByRole("slider", { name: "Primary profile timeline" });
@@ -405,7 +425,7 @@ test("exposes distinct CCR primary and bailout profile scrubbers", async ({ page
 });
 test("requires the pre-bailout diluent use and bails out onto the diluent when dil-out is the only bailout gas", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   await expect(page.getByRole("spinbutton", { name: "Low setpoint (bar)" })).toHaveValue("0.7");
   await expect(page.getByRole("spinbutton", { name: "High setpoint (bar)" })).toHaveValue("1.3");
   await expect(page.getByRole("spinbutton", { name: "Switch-down depth (ft)" })).toBeVisible();
@@ -428,8 +448,8 @@ test("requires the pre-bailout diluent use and bails out onto the diluent when d
 
 test("exposes CCR bailout SAC/RMV modes and problem-solving time on open-water Plan Setup", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
-  const mode = page.getByRole("radiogroup", { name: "Bailout SAC/RMV mode" });
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
+  const mode = page.getByRole("group", { name: "Bailout SAC/RMV mode" });
   await expect(mode.getByText("Travel / stops", { exact: true })).toBeVisible();
   await expect(mode.getByText("Static", { exact: true })).toBeVisible();
   await expect(mode.getByText("Bottom / deco", { exact: true })).toBeVisible();
@@ -437,7 +457,7 @@ test("exposes CCR bailout SAC/RMV modes and problem-solving time on open-water P
   await expect(page.getByRole("spinbutton", { name: "Problem-solving time (min)" })).toHaveValue("0");
   await expect(page.getByRole("spinbutton", { name: "Bailout SAC/RMV for first (min)" })).toHaveCount(0);
 
-  await mode.getByText("Timed", { exact: true }).click();
+  await choose(mode, "Timed");
   const switchMinutes = page.getByRole("spinbutton", { name: "Bailout SAC/RMV for first (min)" });
   await expect(switchMinutes).toHaveValue("5");
   await switchMinutes.fill("3");
@@ -450,14 +470,14 @@ test("exposes CCR bailout SAC/RMV modes and problem-solving time on open-water P
   await expect(bailoutNotes.getByText(/2 min of problem-solving at the trigger depth/)).toBeVisible();
 
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
-  await expect(page.getByRole("radiogroup", { name: "Bailout SAC/RMV mode" })).toHaveCount(0);
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
+  await expect(page.getByRole("group", { name: "Bailout SAC/RMV mode" })).toHaveCount(0);
   await expect(page.getByRole("spinbutton", { name: "Problem-solving time (min)" })).toHaveCount(0);
 });
 
 test("plans gas volumes only and asks for a volume-based reserve", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
-  await page.getByRole("radiogroup", { name: "Gas planning" }).getByText("Gas only", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Gas planning" }), "Gas only");
   await expect(page.getByRole("combobox", { name: /cylinder source/ })).toHaveCount(0);
   await expect(page.getByRole("spinbutton", { name: "Max PPO₂ (bar)" }).first()).toBeVisible();
   const useThirds = page.getByRole("button", { name: "Use thirds" });
@@ -470,7 +490,7 @@ test("plans gas volumes only and asks for a volume-based reserve", async ({ page
   await expect(results.getByRole("columnheader", { name: "Remaining" })).toHaveCount(0);
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
   await expect(page.getByRole("heading", { name: "Cave", exact: true })).toBeVisible();
-  await expect(page.getByRole("radiogroup", { name: "Gas planning" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Gas planning" })).toHaveCount(0);
 });
 
 test("charges the bottom RMV until the first stop for new OC plans and can switch back", async ({ page }) => {
@@ -490,13 +510,13 @@ test("charges the bottom RMV until the first stop for new OC plans and can switc
   await expect(page.getByRole("status").filter({ hasText: /^Updating$/ })).toBeVisible();
   await expect(results).toBeHidden();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
-  await page.getByRole("radiogroup", { name: "Plan workspace" }).getByText("Review", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Plan workspace" }), "Review");
   await expect(results.getByText(/the rule before 0\.5\.0/)).toBeVisible();
   await expect(results.getByText(/charged at the bottom RMV until the first stop/)).toHaveCount(0);
   expect(await bottomGasRow.innerText()).not.toBe(firstStopUse);
 
   await page.getByRole("button", { name: "Edit inputs" }).click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   await expect(firstStopRule).toHaveCount(0);
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
   await expect(page.getByRole("heading", { name: "Cave", exact: true })).toBeVisible();
@@ -522,7 +542,7 @@ test("calculates and saves an OC plan, then keeps the snapshot immutable in the 
 test("keeps the active Plan result current through edits and workspace navigation", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
 
-  const planWorkspace = page.getByRole("radiogroup", { name: "Plan workspace" });
+  const planWorkspace = page.getByRole("group", { name: "Plan workspace" });
   const calculatedPlan = page.getByRole("region", { name: "Calculated plan" });
   await expect(page.getByRole("status").filter({ hasText: /^Draft$/ })).toBeVisible();
   await expect(planWorkspace.getByRole("radio", { name: "Setup" })).toBeChecked();
@@ -541,7 +561,7 @@ test("keeps the active Plan result current through edits and workspace navigatio
   await expect(calculatedPlan).toBeHidden();
 
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
-  await planWorkspace.getByText("Review", { exact: true }).click();
+  await choose(planWorkspace, "Review");
   await expect(calculatedPlan).toBeVisible();
   await expect(calculatedPlan.getByRole("button", { name: "Save snapshot" })).toBeEnabled();
   const updatedRuntime = await runtimeMetric.innerText();
@@ -560,7 +580,7 @@ test("keeps the active Plan result current through edits and workspace navigatio
   // Returning to the exact previously calculated input can restore that
   // matching result immediately; no new calculation is necessary.
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
-  await planWorkspace.getByText("Review", { exact: true }).click();
+  await choose(planWorkspace, "Review");
   await expect(calculatedPlan).toBeVisible();
 
   await page.getByRole("button", { name: "Tools", exact: true }).first().click();
@@ -659,7 +679,7 @@ test("blocks Plan while its Tank Bank cylinder is archived and detaches only to 
   const source = page.getByLabel("Air cylinder source", { exact: true });
   await expect(source.locator("option:checked")).toHaveText("Unavailable · New cylinder");
   await expect(source.locator("option")).toHaveText(["Unavailable · New cylinder", "Ad hoc plan cylinder"]);
-  await expect(page.getByRole("radiogroup", { name: "Gas planning" }).getByRole("radio", { name: "Gas only" })).toBeDisabled();
+  await expect(page.getByRole("group", { name: "Gas planning" }).getByRole("radio", { name: "Gas only" })).toBeDisabled();
 
   await notice.getByRole("button", { name: "Detach to ad hoc values" }).click();
   await expect(unavailableSourceNotice(page)).toHaveCount(0);
@@ -733,12 +753,12 @@ test("names an unreadable Tank Bank on a sourced Plan gas and leaves the stored 
   );
   const source = page.getByLabel("Air cylinder source", { exact: true });
   await expect(source.locator("option")).toHaveText(["Unavailable · selected cylinder", "Ad hoc plan cylinder"]);
-  await expect(page.getByRole("radiogroup", { name: "Gas planning" }).getByRole("radio", { name: "Gas only" })).toBeDisabled();
+  await expect(page.getByRole("group", { name: "Gas planning" }).getByRole("radio", { name: "Gas only" })).toBeDisabled();
   await expect(page.getByText("Gas only is off while a Tank Bank source is unavailable")).toBeVisible();
 
   await unavailableSourceNotice(page).getByRole("button", { name: "Detach to ad hoc values" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Draft$/ })).toBeVisible();
-  await expect(page.getByRole("radiogroup", { name: "Gas planning" }).getByRole("radio", { name: "Gas only" })).toBeEnabled();
+  await expect(page.getByRole("group", { name: "Gas planning" }).getByRole("radio", { name: "Gas only" })).toBeEnabled();
   await page.getByRole("button", { name: "Calculate plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("barefoot-dive:tank-bank"))).toBe(unreadable);
@@ -862,7 +882,7 @@ test("plans a CCR air diluent with an air bailout cylinder and charges the bailo
   expect([bank["Diluent cylinder"]?.gasId, bank["Bailout cylinder"]?.gasId]).toEqual(["air", "air"]);
 
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   await page.getByLabel("Tx18/45 diluent cylinder source", { exact: true }).selectOption({ label: "Diluent cylinder · Air" });
   await page.getByLabel("Tx18/45 bailout cylinder source", { exact: true }).selectOption({ label: "Bailout cylinder · Air" });
   await page.getByRole("button", { name: "Calculate plan" }).click();
@@ -959,8 +979,8 @@ test("blocks Plan while one Tank Bank cylinder is selected for two gases and nam
   await expect(bottomSource.locator("option:checked")).toHaveText("New cylinder · Air · used by deco gas Oxygen");
   await expect(oxygenSource.locator("option:checked")).toHaveText("New cylinder · Air · used by bottom gas Tx18/45");
   await expect(bottomSource).toHaveAttribute("aria-invalid", "true");
-  await expect(bottomSource).toHaveAccessibleDescription("Deco gas Oxygen also uses this cylinder. Give each gas its own cylinder.");
-  await expect(oxygenSource).toHaveAccessibleDescription("Bottom gas Tx18/45 also uses this cylinder. Give each gas its own cylinder.");
+  await expect(bottomSource).toHaveAccessibleDescription("Alert: Deco gas Oxygen also uses this cylinder. Give each gas its own cylinder.");
+  await expect(oxygenSource).toHaveAccessibleDescription("Alert: Bottom gas Tx18/45 also uses this cylinder. Give each gas its own cylinder.");
   // Nothing recalculates while the cylinder is shared, even after the ordinary 400 ms update window.
   await page.clock.fastForward(1_000);
   await expect(shared).toBeVisible();
@@ -984,7 +1004,7 @@ test("blocks Plan while one Tank Bank cylinder is selected for two gases and nam
 
 test("calculates CCR, cave, and the Tools library without a remote dependency", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
-  await page.getByText("CCR", { exact: true }).first().click();
+  await choose(page, "CCR");
   await page.getByRole("button", { name: "Calculate plan" }).click();
   await expect(page.getByRole("heading", { name: "Calculated plan" })).toBeVisible();
 
@@ -1011,7 +1031,7 @@ test("keeps the active Cave result current through edits and workspace navigatio
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
 
-  const caveWorkspace = page.getByRole("radiogroup", { name: "Cave workspace" });
+  const caveWorkspace = page.getByRole("group", { name: "Cave workspace" });
   const calculatedCave = page.getByRole("region", { name: "Calculated cave plan" });
   await expect(page.getByRole("status").filter({ hasText: /^Draft$/ })).toBeVisible();
   await expect(caveWorkspace.getByRole("radio", { name: "Setup" })).toBeChecked();
@@ -1034,14 +1054,14 @@ test("keeps the active Cave result current through edits and workspace navigatio
   await expect(caveWorkspace.getByRole("radio", { name: "Review" })).toBeDisabled();
 
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
-  await caveWorkspace.getByText("Review", { exact: true }).click();
+  await choose(caveWorkspace, "Review");
   await expect(caveSummary).toBeVisible();
   await expect(calculatedCave.getByRole("button", { name: "Save cave snapshot" })).toBeEnabled();
   const updatedTime = await penetrationTime.innerText();
   expect(updatedTime).not.toBe(initialTime);
 
-  const scenarioResults = page.getByRole("radiogroup", { name: "Scenario result" });
-  await scenarioResults.getByText("Lost buddy", { exact: true }).click();
+  const scenarioResults = page.getByRole("group", { name: "Scenario result" });
+  await choose(scenarioResults, "Lost buddy");
   await expect(scenarioResults.getByRole("radio", { name: "Lost buddy" })).toBeChecked();
   const baseTimeline = calculatedCave.getByRole("region", { name: "Base cave plan" }).getByRole("slider", { name: "Primary profile timeline" });
   const scenarioTimeline = calculatedCave.getByRole("region", { name: "Lost buddy plan" }).getByRole("slider", { name: "Primary profile timeline" });
@@ -1074,7 +1094,7 @@ test("keeps the active Cave result current through edits and workspace navigatio
 
   await page.locator(".bf-route-editor").first().getByRole("spinbutton", { name: "Duration (min)" }).fill("6");
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
-  await caveWorkspace.getByText("Review", { exact: true }).click();
+  await choose(caveWorkspace, "Review");
   await expect(calculatedCave).toBeVisible();
 });
 
@@ -1359,7 +1379,7 @@ test("flags a gas added after a Cave leg was edited until the diver sets it", as
   await expect(leg.getByRole("button", { name: "Keep not carried" })).toHaveCount(0);
   await expect(access("New deco gas cylinder")).not.toBeChecked();
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
-  await page.getByRole("radiogroup", { name: "Cave workspace" }).getByText("Review", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Cave workspace" }), "Review");
   await expect(calculatedCave).toBeVisible();
   await expect(calculatedCave).not.toContainText("joined the plan");
 
@@ -1416,12 +1436,12 @@ test("keeps PSI cylinder fields whole-number while retaining canonical precision
   await expect(toolStartingPressure).toHaveValue("3365");
   await expect(page.getByRole("spinbutton", { name: "Reserve pressure (psi)" })).toHaveValue("508");
   await page.getByRole("button", { name: "Open settings" }).click();
-  await page.getByRole("radiogroup", { name: "Cylinder pressure" }).getByText("Bar", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Cylinder pressure" }), "Bar");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("combobox", { name: "Tank Bank source" })).toHaveValue(/.+/);
   await expect(page.getByRole("spinbutton", { name: "Starting pressure (bar)" })).toHaveValue("232");
   await page.getByRole("button", { name: "Open settings" }).click();
-  await page.getByRole("radiogroup", { name: "Cylinder pressure" }).getByText("PSI", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Cylinder pressure" }), "PSI");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(toolStartingPressure).toHaveValue("3365");
   await toolStartingPressure.fill("3000.5");
@@ -1515,7 +1535,7 @@ test("reports an unreadable Tank Bank instead of an empty one and leaves the sto
   await page.reload();
 
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
-  const unreadable = page.locator(".bf-empty-state");
+  const unreadable = page.locator(".bf-empty");
   await expect(unreadable.getByRole("heading", { name: "Tank Bank could not be read" })).toBeVisible();
   await expect(unreadable).toContainText("Stored schema version 2 is not supported by this app version. (STORAGE_INVALID) The stored data has not been changed");
   await expect(page.getByText("Tank Bank is empty")).toHaveCount(0);
@@ -1585,13 +1605,13 @@ test("maps SAC targets to the active planning mode", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Tools", exact: true }).first().click();
   await page.getByRole("button", { name: /^SAC \/ RMV/ }).click();
-  let target = page.getByRole("radiogroup", { name: "Plan target" });
+  let target = page.getByRole("group", { name: "Plan target" });
   await expect(target.getByText("OC bottom SAC/RMV", { exact: true })).toBeVisible();
   await expect(target.getByText("OC deco SAC/RMV", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   await page.getByRole("button", { name: "Tools", exact: true }).first().click();
-  target = page.getByRole("radiogroup", { name: "Plan target" });
+  target = page.getByRole("group", { name: "Plan target" });
   await expect(target.getByText("CCR bailout SAC/RMV", { exact: true })).toBeVisible();
   await expect(target.getByText("CCR bailout deco SAC/RMV", { exact: true })).toBeVisible();
 });
@@ -1606,13 +1626,13 @@ test("changes Tool presentation units without rewriting canonical inputs", async
   await expect(depthMetric.getByText("110 ft", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Open settings" }).click();
-  await page.getByRole("radiogroup", { name: "Depth and distance" }).getByText("Meters", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Depth and distance" }), "Meters");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(oxygen).toHaveValue("32");
   await expect(depthMetric.getByText("33 m", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Open settings" }).click();
-  await page.getByRole("radiogroup", { name: "Depth and distance" }).getByText("Feet", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Depth and distance" }), "Feet");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(oxygen).toHaveValue("32");
   await expect(depthMetric.getByText("110 ft", { exact: true })).toBeVisible();
@@ -1630,7 +1650,7 @@ test("uses the configured surface-gas units throughout Tools without rewriting c
   await expect(sacMetric.getByText("0.53 ft³/min", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Open settings" }).click();
-  await page.getByRole("radiogroup", { name: "Cylinder capacity" }).getByText("Water-volume L", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Cylinder capacity" }), "Water-volume L");
   await page.getByRole("button", { name: "Done" }).click();
   const metricGasUsed = page.getByRole("spinbutton", { name: "Gas used (L)" });
   await expect(metricGasUsed).toHaveValue("600");
@@ -1638,7 +1658,7 @@ test("uses the configured surface-gas units throughout Tools without rewriting c
   await expect(sacMetric.getByText("15.0 L/min", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Open settings" }).click();
-  await page.getByRole("radiogroup", { name: "Cylinder capacity" }).getByText("Rated ft³", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Cylinder capacity" }), "Rated ft³");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(imperialGasUsed).toHaveValue("21.2");
   await expect(sacMetric.getByText("0.53 ft³/min", { exact: true })).toBeVisible();
@@ -1661,17 +1681,17 @@ test("offers Tank Bank only when the active Tool mode uses cylinder context", as
   await page.getByRole("button", { name: "Tools", exact: true }).first().click();
   await page.getByRole("button", { name: /^SAC \/ RMV/ }).click();
   await expect(page.getByRole("combobox", { name: "Tank Bank source" })).toHaveCount(0);
-  await page.getByRole("radiogroup", { name: "Measurement mode" }).getByText("Cylinder pressure drop", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Measurement mode" }), "Cylinder pressure drop");
   await expect(page.getByRole("combobox", { name: "Tank Bank source" })).toBeVisible();
 
   await page.getByRole("button", { name: "All tools" }).click();
   await page.getByRole("button", { name: /^Emergency Gas/ }).click();
-  await page.getByRole("radiogroup", { name: "Cylinder context" }).getByText("Schedule only", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Cylinder context" }), "Schedule only");
   await expect(page.getByRole("combobox", { name: "Tank Bank source" })).toHaveCount(0);
-  await page.getByRole("radiogroup", { name: "Emergency mode" }).getByText("Simplified Bailout", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Emergency mode" }), "Simplified Bailout");
   await expect(page.getByText("Planning context: CCR", { exact: false })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Tank Bank source" })).toBeVisible();
-  await expect(page.getByRole("radiogroup", { name: "Cylinder context" }).getByRole("radio", { name: "Required cylinder" })).toBeChecked();
+  await expect(page.getByRole("group", { name: "Cylinder context" }).getByRole("radio", { name: "Required cylinder" })).toBeChecked();
 });
 
 test("detaches a copied Tank Bank snapshot when a sourced field is edited", async ({ page }) => {
@@ -1757,14 +1777,14 @@ test("keeps Emergency Gas live while never pairing edited inputs with an old res
   await expect(apply).toBeEnabled();
   await page.getByRole("spinbutton", { name: "Stressed SAC/RMV (ft³/min)" }).fill("0");
   await expect(page.getByText("Check inputs", { exact: true })).toBeVisible();
-  await expect(page.getByText("Fix the highlighted inputs to restore the live result.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Fix the highlighted inputs to restore the live result.")).toBeVisible();
   await expect(apply).toBeDisabled();
   await page.getByRole("spinbutton", { name: "Stressed SAC/RMV (ft³/min)" }).fill("0.9");
   await expect(page.getByText("Live result", { exact: true })).toBeVisible();
-  await page.getByRole("radiogroup", { name: "Emergency mode" }).getByText("Simplified Bailout", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Emergency mode" }), "Simplified Bailout");
   await expect(page.getByText("Updating", { exact: true })).toBeVisible();
   await expect(page.getByText("Planning context: CCR", { exact: false })).toBeVisible();
-  await expect(page.getByRole("radiogroup", { name: "Cylinder context" }).getByRole("radio", { name: "Required cylinder" })).toBeChecked();
+  await expect(page.getByRole("group", { name: "Cylinder context" }).getByRole("radio", { name: "Required cylinder" })).toBeChecked();
   await expect(page.getByText("Live result", { exact: true })).toBeVisible();
 });
 
@@ -1789,9 +1809,9 @@ test("accepts O2 at 20 ft and EAN50 at 70 ft and folds travel between stops into
 
 test("exposes the 10 ft stop grid in Setup and calculates oxygen at the true 20 ft stop", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
-  const stopGrid = page.getByRole("radiogroup", { name: "Stop grid" });
+  const stopGrid = page.getByRole("group", { name: "Stop grid" });
   await expect(stopGrid.getByRole("radio", { name: "3 m" })).toBeChecked();
-  await stopGrid.getByText("10 ft", { exact: true }).click();
+  await choose(stopGrid, "10 ft");
   await expect(stopGrid.getByRole("radio", { name: "10 ft" })).toBeChecked();
   const switchDepths = page.getByRole("spinbutton", { name: "Switch depth (ft)" });
   await expect(switchDepths.nth(1)).toHaveValue("20");
@@ -1802,12 +1822,12 @@ test("exposes the 10 ft stop grid in Setup and calculates oxygen at the true 20 
   await expect(results.getByRole("table", { name: "Runtime schedule" }).getByRole("row").filter({ hasText: "Oxygen" }).filter({ hasText: "20 ft" }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Edit inputs" }).click();
-  await stopGrid.getByText("3 m", { exact: true }).click();
+  await choose(stopGrid, "3 m");
   await expect(stopGrid.getByRole("radio", { name: "3 m" })).toBeChecked();
   await expect(switchDepths.nth(1)).toHaveValue("20");
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
   await expect(page.getByRole("heading", { name: "Cave", exact: true })).toBeVisible();
-  await expect(page.getByRole("radiogroup", { name: "Stop grid" }).getByRole("radio", { name: "3 m" })).toBeChecked();
+  await expect(page.getByRole("group", { name: "Stop grid" }).getByRole("radio", { name: "3 m" })).toBeChecked();
 });
 
 test("keeps a plan current when a displayed switch depth is retyped", async ({ page }) => {
@@ -1823,7 +1843,7 @@ test("keeps a plan current when a displayed switch depth is retyped", async ({ p
 
 test("accepts the low setpoint limit it prints", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   const low = page.getByRole("spinbutton", { name: "Low setpoint (bar)" });
   await low.fill("0.95");
   await page.getByRole("button", { name: "Calculate plan" }).click();
@@ -1842,7 +1862,7 @@ test("reports gas density in g/L", async ({ page }) => {
 
 test("restates stored warning depths in feet in the Saved Plans library", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   // Hypoxic diluent: flush warning names the breathable depth in metres; the library restates it in feet.
   const diluentEditor = page.locator("article.bf-gas-editor", { has: page.getByText("diluent", { exact: true }) });
   await diluentEditor.getByRole("spinbutton", { name: "O₂ (%)" }).fill("10");

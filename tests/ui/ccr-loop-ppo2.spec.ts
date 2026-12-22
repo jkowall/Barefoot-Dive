@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { choose } from "./choose";
 
 // DEFAULT_ENVIRONMENT: 1 bar at the surface, 10 m per bar, 0.0627 bar water vapor.
 const loopMaximumAt = (depthM: number) => 1 + depthM / 10 - 0.0627;
@@ -6,7 +7,7 @@ const loopMaximumAt = (depthM: number) => 1 + depthM / 10 - 0.0627;
 async function calculateCcrDefault(page: Page) {
   await page.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
   await page.goto("/");
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   await page.getByRole("button", { name: "Calculate plan" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Plan calculation complete" })).toBeVisible();
 }

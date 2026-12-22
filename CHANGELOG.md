@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The app now uses the look shared by the Barefoot apps, from the `barefoot-design` package: neutral dark surfaces, a sand accent instead of cyan, Jost titles, larger number boxes with the unit beside the value, and shared buttons, fields, warnings, and dialogs. Monospace type is gone; numbers still line up. Workspaces, navigation, calculations, entered values, and saved data are unchanged.
+- Settings has a Display choice: Dark, or Sunlight, a white high-contrast theme for a bright deck. The choice is kept on the device.
+- Planned decompression stops are blue on the profile graph and its time strip instead of amber, the ceiling marker is drawn in the text color, and the ceiling note no longer calls it amber.
 - Calculated results are no longer green. Tools results, the Calculated, Current, and Live result labels, Cave statuses and reserve margin, and the current engine version on Saved Plans are neutral, so PPO₂ 2.13 bar no longer looks approved. In the gas ledger, a cylinder that keeps its reserve shows the margin, such as "49.3 ft³ above reserve", instead of a green "Sufficient". Warnings and errors keep their colors, and calculations are unchanged.
 - Delete and Remove buttons are neutral with a bin icon instead of red, so red marks only errors and unsafe results. Deleting a cylinder or a saved plan still asks first.
 - The iOS and Android shells use Capacitor 8.7.1, and the committed iOS Swift package pin moved from 8.4.3 to 8.7.1 to match. The Capacitor CLI's `tar` dependency is 8.1.12. No signed native build has been released with this change.

@@ -1,17 +1,17 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react";
+import { Callout, Checkbox, DeleteIcon, type StatusTone } from "barefoot-design";
 import { calculateDivePlan } from "../engine/planner";
 import type { Diagnostic, GasRole, PlannerConventionId, StopGridId } from "../domain/types";
 import type { SavedPlansStore, TankBankStore, TankRecord } from "../storage";
 import {
-  BinIcon,
   CompletionNotice,
-  FieldGroup,
   GasChip,
   PageHeader,
   Panel,
   SavePlanDialog,
   SegmentedControl,
   WarningList,
+  WorkspaceStatusBadge,
   type WarningItem,
 } from "../ui";
 import { ActionButton, DepthField, NumberField, OptionalNumberField, SelectField, TextField, ToggleField } from "./controls";
@@ -105,13 +105,17 @@ function UnavailableSourceNotice({ source, preferences, reserveKind, onDetach }:
     [policyFraction === undefined ? "Cylinder minimum" : "Cylinder minimum (reserve policy)", formatPressure(minimumBar, preferences.pressure)],
     ["Cylinder max PPO₂", `${cylinder.maximumPPO2.toFixed(2)} bar`],
   ];
-  return <div className="bf-source-unavailable" role="alert">
-    <p><strong>Tank Bank source unavailable.</strong> {tankSourceUnavailableText(source)} This gas is not calculated until you choose another cylinder or detach it to these ad hoc values:</p>
+  return <Callout
+    actions={<ActionButton onClick={onDetach} quiet small>Detach to ad hoc values</ActionButton>}
+    announce
+    title="Tank Bank source unavailable."
+    tone="alert"
+  >
+    <p>{tankSourceUnavailableText(source)} This gas is not calculated until you choose another cylinder or detach it to these ad hoc values:</p>
     <dl className="bf-source-unavailable__values">
       {values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
-    <ActionButton onClick={onDetach} quiet small>Detach to ad hoc values</ActionButton>
-  </div>;
+  </Callout>;
 }
 
 function GasEditor({
@@ -152,7 +156,6 @@ function GasEditor({
   readonly stopIncrementM: number;
 }) {
   const sourceRef = useRef<HTMLSelectElement>(null);
-  const sharedErrorId = useId();
   const selected = gasOnly ? undefined : tanks.find((tank) => tank.id === value.cylinderId);
   // One cylinder cannot supply two gases, so a record another active gas selects is named and not offered.
   const otherGases = (tankId: string) => (selectedBy.get(tankId) ?? []).filter((gas) => gas.key !== value.key);
@@ -198,11 +201,8 @@ function GasEditor({
         </div>}
       </div>
       <div className="bf-row-header__actions">
-        {switchable && <label className="bf-check bf-gas-editor__switch">
-          <input aria-label={`Include ${gas?.name ?? value.name} in plan`} checked={included} onChange={(event) => change("enabled", event.currentTarget.checked)} type="checkbox" />
-          <span>Include in plan</span>
-        </label>}
-        {onRemove && <ActionButton icon={<BinIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
+        {switchable && <Checkbox spokenLabel={`Include ${gas?.name ?? value.name} in plan`} checked={included} label="Include in plan" onChange={(next) => change("enabled", next)} />}
+        {onRemove && <ActionButton icon={<DeleteIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
       </div>
     </header>
     {!included && <p className="bf-panel__note">Excluded from this calculation. The entered values are kept; switch it back on to plan with this gas.</p>}
@@ -224,23 +224,22 @@ function GasEditor({
       {switchDepthField}
     </div>}
     {included && !gasOnly && <div className="bf-form-grid bf-form-grid--gas">
-      <FieldGroup error={sharedError} errorId={sharedErrorId} label="Cylinder source">
-        <select
-          aria-describedby={sharedError ? sharedErrorId : undefined}
-          aria-invalid={sharedError ? true : undefined}
-          aria-label={`${value.name} cylinder source`}
-          onChange={(event) => onChange(withTankSourceSelection(value, event.currentTarget.value || undefined, tanks))}
-          ref={sourceRef}
-          value={value.cylinderId ?? ""}
-        >
-          {unavailable && <option disabled value={unavailable.cylinderId}>Unavailable · {unavailable.cylinderName ?? "selected cylinder"}</option>}
-          <option value="">Ad hoc plan cylinder</option>
-          {tanks.map((tank) => {
+      <SelectField
+        error={sharedError}
+        label="Cylinder source"
+        onChange={(next) => onChange(withTankSourceSelection(value, next || undefined, tanks))}
+        options={[
+          ...(unavailable ? [{ value: unavailable.cylinderId, label: `Unavailable · ${unavailable.cylinderName ?? "selected cylinder"}`, disabled: true }] : []),
+          { value: "", label: "Ad hoc plan cylinder" },
+          ...tanks.map((tank) => {
             const others = otherGases(tank.id);
-            return <option disabled={others.length > 0} key={tank.id} value={tank.id}>{tankSourceOptionLabel(tank, others)}</option>;
-          })}
-        </select>
-      </FieldGroup>
+            return { value: tank.id, label: tankSourceOptionLabel(tank, others), disabled: others.length > 0 };
+          }),
+        ]}
+        ref={sourceRef}
+        spokenLabel={`${value.name} cylinder source`}
+        value={value.cylinderId ?? ""}
+      />
       {selected || unavailable ? null : <>
         <TextField label="Gas name" onChange={(next) => change("name", next)} value={value.name} />
         <NumberField label="O₂ (%)" max={100} min={0} onChange={(next) => change("oxygenPercent", next)} step={0.1} value={value.oxygenPercent} />
@@ -332,10 +331,12 @@ function ReserveEditor({ value, preferences, onChange, gasOnly = false }: {
       ]}
       value={value.kind}
     />
-    {value.kind === "fixed" && gasOnly && <div className="bf-inline-fix" role="alert">
-      <p>A fixed minimum pressure needs cylinder sizes. Gas-only planning needs a volume-based reserve.</p>
-      <ActionButton onClick={() => onChange({ kind: "thirds" })} quiet small>Use thirds</ActionButton>
-    </div>}
+    {value.kind === "fixed" && gasOnly && <Callout
+      actions={<ActionButton onClick={() => onChange({ kind: "thirds" })} quiet small>Use thirds</ActionButton>}
+      announce
+      title="A fixed minimum pressure needs cylinder sizes."
+      tone="alert"
+    >Gas-only planning needs a volume-based reserve.</Callout>}
     {value.kind === "fixed" && !gasOnly && <NumberField
       label={`Minimum pressure (${pressureUnit(preferences.pressure)})`}
       min={0}
@@ -649,6 +650,16 @@ const statusLabel: Record<PlanWorkspaceStatus, string> = {
   "cylinder-shared": "Cylinder shared",
 };
 
+const statusTone: Record<PlanWorkspaceStatus, StatusTone> = {
+  draft: "pending",
+  updating: "pending",
+  current: "neutral",
+  "needs-attention": "alert",
+  "source-changed": "caution",
+  "source-unavailable": "alert",
+  "cylinder-shared": "alert",
+};
+
 const statusDescription: Record<PlanWorkspaceStatus, string> = {
   draft: "No calculation yet. Review the setup, then calculate once.",
   updating: "Inputs changed. Recalculating automatically; previous results are hidden.",
@@ -835,6 +846,7 @@ export default function PlanPage({
     />
     <section aria-label="Current plan" className="bf-plan-context">
       <SegmentedControl
+        hideLabel
         label="Plan workspace"
         onChange={selectView}
         options={[
@@ -849,10 +861,7 @@ export default function PlanPage({
         <small>{description}</small>
       </div>
       <div className="bf-plan-context__actions">
-        <span aria-atomic="true" aria-live="polite" className="bf-plan-status" data-state={status} role="status">
-          <span aria-hidden="true" className="bf-plan-status__dot" />
-          {statusLabel[status]}
-        </span>
+        <WorkspaceStatusBadge className="bf-plan-status" state={status} tone={statusTone[status]}>{statusLabel[status]}</WorkspaceStatusBadge>
         {action}
       </div>
     </section>

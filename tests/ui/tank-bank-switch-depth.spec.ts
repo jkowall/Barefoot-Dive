@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { choose } from "./choose";
 
 async function acceptSafety(page: Page) {
   await page.getByRole("button", { name: /understand and accept/i }).click();
@@ -6,7 +7,7 @@ async function acceptSafety(page: Page) {
 
 async function useFeet(page: Page) {
   await page.getByRole("button", { name: "Open settings" }).click();
-  await page.getByRole("radiogroup", { name: "Depth and distance" }).getByText("Feet", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Depth and distance" }), "Feet");
   await page.getByRole("button", { name: "Done" }).click();
 }
 
@@ -158,7 +159,7 @@ test("choosing an EAN50 bailout Tank Bank cylinder fills the CCR bailout switch 
   await expect(page.getByText(/Switch 40 ft/)).toBeVisible();
 
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
 
   const switchDepth = page
     .locator(".bf-gas-editor")

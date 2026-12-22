@@ -49,7 +49,7 @@ src/
 ├── App.tsx         # Application routing and cross-workspace state
 ├── main.tsx        # Entry point and PWA registration
 ├── index.css       # Global visual system entry; imports src/styles/
-└── styles/         # Tokens, base, shell, controls, layout, results, profile, pages, motion
+└── styles/         # Planner's own tokens, shell, controls, layout, results, profile, pages, motion
 scripts/            # Icon generation
 tests/ui/           # Playwright smoke and phone/tablet/desktop visual suites
 documentation/      # Architecture, calculations, flows, tests, tools, trust boundaries, and work briefs
@@ -154,8 +154,8 @@ Use the branded types and constructors in `src/domain/types.ts` and `src/domain/
 - Plan patches must use `ToolPlanPatch` and `applyToolPlanPatch`; never reconstruct or replace unrelated plan state.
 - Keep interactive controls accessible by name, keyboard, and focus behavior.
 - Use large touch targets, safe-area spacing, bottom navigation on mobile, and the rail on desktop.
-- Preserve the "instrument dark" visual system: flat near-neutral navy surfaces, hairline dividers, one cyan accent (`--bf-accent`), and IBM Plex Sans and Mono bundled locally. Take every color, size, and duration from `src/styles/tokens.css`; add no hard-coded colors, gradients, glows, shadows, or hover lifts. Keep a strong information hierarchy and restrained motion.
-- Show measured values (depths, pressures, volumes, times, PPO₂) in tabular monospace numerals, and prefer flat ruled stat tiles and dense striped tables to nested cards.
+- The visual system is the shared `barefoot-design` package: its tokens, fonts (Jost and IBM Plex Sans), controls, and Dark and Sunlight themes. Read its `design.md` before changing appearance, and change shared styles there, not here. Take colors, sizes, and durations from its tokens; `src/styles/tokens.css` holds only what is Planner's own (phase colors, rail, top bar, and context bar sizes). Do not redefine a `bf-` class the package owns, and add no hard-coded colors, gradients, glows, shadows, or hover lifts. Planned stops use `--bf-planned`, always labeled, and never on `--bf-surface-3`; decompression ceilings use the text color with a label. Check both themes. Keep a strong information hierarchy and restrained motion.
+- Show measured values (depths, pressures, volumes, times, PPO₂) in tabular numerals, and prefer flat ruled stat tiles and dense striped tables to nested cards.
 - Motion must clarify state, must not animate or count through safety-critical numeric values, and must honor `prefers-reduced-motion`.
 - Never show a superseded result beside edited inputs. Disable saving or Plan application until the displayed result matches the current input signature.
 - Do not add decorative dive imagery, low-information gauges, excessive cards, icons, or animation without a functional reason.

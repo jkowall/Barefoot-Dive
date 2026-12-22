@@ -1,6 +1,7 @@
 import { useRef, type ReactNode } from "react";
+import { Button, Checkbox, InlineFlag, SelectField as SharedSelectField, TextField as SharedTextField, type SelectFieldProps, type TextFieldProps } from "barefoot-design";
 import type { Meters } from "../domain/types";
-import { FieldGroup } from "../ui";
+import { NumberInput } from "../ui";
 import { depthInputStep, depthInputValue, resolveDepthEntry, type DepthEntryBound, type UnitPreferences } from "./helpers";
 
 export function ActionButton({
@@ -20,12 +21,14 @@ export function ActionButton({
   readonly disabled?: boolean;
   readonly type?: "button" | "submit";
 }) {
-  return <button
-    className={`bf-button${quiet ? " bf-button--quiet" : ""}${small ? " bf-button--sm" : ""}`}
+  return <Button
+    className={small ? "bf-button--compact" : undefined}
     disabled={disabled}
+    icon={icon}
     onClick={onClick}
     type={type}
-  >{icon}{children}</button>;
+    variant={quiet ? "secondary" : "primary"}
+  >{children}</Button>;
 }
 
 export function NumberField({
@@ -51,19 +54,18 @@ export function NumberField({
   readonly disabled?: boolean;
   readonly onBlur?: () => void;
 }) {
-  return <FieldGroup error={error} label={label} hint={hint}>
-    <input
-      aria-label={label}
-      disabled={disabled}
-      max={max}
-      min={min}
-      onBlur={onBlur}
-      onChange={(event) => onChange(Number(event.currentTarget.value))}
-      step={step}
-      type="number"
-      value={Number.isFinite(value) ? value : ""}
-    />
-  </FieldGroup>;
+  return <NumberInput
+    error={error}
+    hint={hint}
+    label={label}
+    disabled={disabled}
+    max={max}
+    min={min}
+    onBlur={onBlur}
+    onChange={(event) => onChange(Number(event.currentTarget.value))}
+    step={step}
+    value={Number.isFinite(value) ? value : ""}
+  />;
 }
 
 /**
@@ -98,23 +100,22 @@ export function DepthField({
   readonly disabled?: boolean;
 }) {
   const focusM = useRef<number | undefined>(undefined);
-  return <FieldGroup error={error} label={label} hint={hint}>
-    <input
-      aria-label={label}
-      disabled={disabled}
-      min={min}
-      onBlur={() => { focusM.current = undefined; }}
-      onChange={(event) => onChange(resolveDepthEntry(Number(event.currentTarget.value), units, {
-        focusM: focusM.current ?? valueM,
-        gridM,
-        bound,
-      }))}
-      onFocus={() => { focusM.current = valueM; }}
-      step={depthInputStep(units)}
-      type="number"
-      value={Number.isFinite(valueM) ? depthInputValue(valueM, units) : ""}
-    />
-  </FieldGroup>;
+  return <NumberInput
+    error={error}
+    hint={hint}
+    label={label}
+    disabled={disabled}
+    min={min}
+    onBlur={() => { focusM.current = undefined; }}
+    onChange={(event) => onChange(resolveDepthEntry(Number(event.currentTarget.value), units, {
+      focusM: focusM.current ?? valueM,
+      gridM,
+      bound,
+    }))}
+    onFocus={() => { focusM.current = valueM; }}
+    step={depthInputStep(units)}
+    value={Number.isFinite(valueM) ? depthInputValue(valueM, units) : ""}
+  />;
 }
 
 /** Depth field that may be blank; blank reports `undefined` rather than 0. Reuses `resolveDepthEntry`. */
@@ -142,30 +143,29 @@ export function OptionalDepthField({
   readonly disabled?: boolean;
 }) {
   const focusM = useRef<number | undefined>(undefined);
-  return <FieldGroup error={error} label={label} hint={hint}>
-    <input
-      aria-label={label}
-      disabled={disabled}
-      min={min}
-      onBlur={() => { focusM.current = undefined; }}
-      onChange={(event) => {
-        const text = event.currentTarget.value.trim();
-        if (text === "") {
-          onChange(undefined);
-          return;
-        }
-        onChange(resolveDepthEntry(Number(event.currentTarget.value), units, {
-          focusM: focusM.current ?? valueM,
-          gridM,
-          bound,
-        }));
-      }}
-      onFocus={() => { focusM.current = valueM; }}
-      step={depthInputStep(units)}
-      type="number"
-      value={valueM !== undefined && Number.isFinite(valueM) ? depthInputValue(valueM, units) : ""}
-    />
-  </FieldGroup>;
+  return <NumberInput
+    error={error}
+    hint={hint}
+    label={label}
+    disabled={disabled}
+    min={min}
+    onBlur={() => { focusM.current = undefined; }}
+    onChange={(event) => {
+      const text = event.currentTarget.value.trim();
+      if (text === "") {
+        onChange(undefined);
+        return;
+      }
+      onChange(resolveDepthEntry(Number(event.currentTarget.value), units, {
+        focusM: focusM.current ?? valueM,
+        gridM,
+        bound,
+      }));
+    }}
+    onFocus={() => { focusM.current = valueM; }}
+    step={depthInputStep(units)}
+    value={valueM !== undefined && Number.isFinite(valueM) ? depthInputValue(valueM, units) : ""}
+  />;
 }
 
 /** A number field that stays blank until a value is entered; blank reports undefined, never 0. */
@@ -186,79 +186,41 @@ export function OptionalNumberField({
   readonly hint?: string;
   readonly error?: string;
 }) {
-  return <FieldGroup error={error} label={label} hint={hint}>
-    <input
-      aria-label={label}
-      min={min}
-      onChange={(event) => {
-        const text = event.currentTarget.value.trim();
-        onChange(text === "" ? undefined : Number(text));
-      }}
-      step={step}
-      type="number"
-      value={value !== undefined && Number.isFinite(value) ? value : ""}
-    />
-  </FieldGroup>;
+  return <NumberInput
+    error={error}
+    hint={hint}
+    label={label}
+    min={min}
+    onChange={(event) => {
+      const text = event.currentTarget.value.trim();
+      onChange(text === "" ? undefined : Number(text));
+    }}
+    step={step}
+    value={value !== undefined && Number.isFinite(value) ? value : ""}
+  />;
 }
 
-export function TextField({
-  label,
-  value,
-  onChange,
-  placeholder,
-  disabled,
-}: {
-  readonly label: string;
-  readonly value: string;
+export function TextField({ error, ...props }: Pick<TextFieldProps, "label" | "value" | "placeholder" | "spokenLabel" | "type"> & {
   readonly onChange: (value: string) => void;
-  readonly placeholder?: string;
-  readonly disabled?: boolean;
+  readonly error?: string;
 }) {
-  return <FieldGroup label={label}>
-    <input
-      aria-label={label}
-      disabled={disabled}
-      onChange={(event) => onChange(event.currentTarget.value)}
-      placeholder={placeholder}
-      type="text"
-      value={value}
-    />
-  </FieldGroup>;
+  return <SharedTextField {...props} error={error && <InlineFlag tone="alert">{error}</InlineFlag>} />;
 }
 
-export function SelectField<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  hint,
-}: {
-  readonly label: string;
+export function SelectField<T extends string>({ onChange, error, ...props }: Pick<SelectFieldProps, "label" | "hint" | "ref" | "spokenLabel"> & {
   readonly value: T;
-  readonly options: readonly { readonly value: T; readonly label: string }[];
+  readonly options: readonly { readonly value: T; readonly label: string; readonly disabled?: boolean }[];
   readonly onChange: (value: T) => void;
-  readonly hint?: string;
+  readonly error?: string;
 }) {
-  return <FieldGroup label={label} hint={hint}>
-    <select aria-label={label} onChange={(event) => onChange(event.currentTarget.value as T)} value={value}>
-      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
-  </FieldGroup>;
+  return <SharedSelectField {...props} error={error && <InlineFlag tone="alert">{error}</InlineFlag>} onChange={(value) => onChange(value as T)} />;
 }
 
-export function ToggleField({
-  label,
-  checked,
-  onChange,
-  hint,
-}: {
+export function ToggleField({ hint, ...props }: {
   readonly label: string;
   readonly checked: boolean;
   readonly onChange: (checked: boolean) => void;
   readonly hint?: string;
 }) {
-  return <label className="bf-toggle">
-    <input checked={checked} onChange={(event) => onChange(event.currentTarget.checked)} type="checkbox" />
-    <span><strong>{label}</strong>{hint && <small>{hint}</small>}</span>
-  </label>;
+  return <div className="bf-toggle-field"><Checkbox {...props} description={hint} /></div>;
 }

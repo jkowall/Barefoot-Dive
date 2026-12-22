@@ -8,6 +8,7 @@ import {
   type Ref,
   type SetStateAction,
 } from "react";
+import { Callout, Checkbox, DeleteIcon, type StatusTone } from "barefoot-design";
 import {
   calculateCavePlan,
   type CavePlanInput,
@@ -20,7 +21,6 @@ import type { Diagnostic } from "../domain/types";
 import { barGauge, meters, seconds } from "../domain/units";
 import type { SavedPlansStore, TankBankStore } from "../storage";
 import {
-  BinIcon,
   CompletionNotice,
   FieldGroup,
   PageHeader,
@@ -29,9 +29,10 @@ import {
   SavePlanDialog,
   SegmentedControl,
   WarningList,
+  WorkspaceStatusBadge,
   type WarningItem,
 } from "../ui";
-import { ActionButton, DepthField, NumberField, SelectField } from "./controls";
+import { ActionButton, DepthField, NumberField, SelectField, TextField } from "./controls";
 import { CaveAccessTable } from "./CaveAccessTable";
 import { CaveRouteTimeline } from "./CaveRouteTimeline";
 import { collectCaveDiagnostics, formatCaveCeilingViolation } from "./caveDiagnostics";
@@ -147,15 +148,15 @@ function RouteEditor({
   const keepUnsetNotCarried = () => {
     onChange(withUnsetGasesKept(route, cylinders));
     // The button leaves with the notice; keep keyboard focus on the first gas it was about.
-    checksRef.current?.querySelector<HTMLInputElement>(`input[data-cylinder-id="${CSS.escape(unset[0].id)}"]`)?.focus();
+    checksRef.current?.querySelector<HTMLInputElement>(`[data-cylinder-id="${CSS.escape(unset[0].id)}"] input`)?.focus();
   };
   return <article className="bf-route-editor" id={`cave-route-${route.id}`} ref={containerRef} tabIndex={-1}>
     <header className="bf-row-header">
-      <div><p className="bf-eyebrow">PENETRATION LEG</p><h3>{route.id}</h3></div>
-      {onRemove && <ActionButton icon={<BinIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
+      <div><p className="bf-eyebrow">Penetration leg</p><h3>{route.id}</h3></div>
+      {onRemove && <ActionButton icon={<DeleteIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
     </header>
     <div className="bf-form-grid bf-form-grid--route">
-      <FieldGroup label="Leg label"><input aria-label="Leg label" onChange={(event) => set("id", event.currentTarget.value)} value={route.id} /></FieldGroup>
+      <TextField label="Leg label" onChange={(next) => set("id", next)} value={route.id} />
       <DepthField label={`Start depth (${depthUnit(preferences.depth)})`} min={0} onChange={(value) => set("startDepthM", value)} units={preferences.depth} valueM={route.startDepthM} />
       <DepthField label={`End depth (${depthUnit(preferences.depth)})`} min={0} onChange={(value) => set("endDepthM", value)} units={preferences.depth} valueM={route.endDepthM} />
       <NumberField label="Duration (min)" min={0.1} onChange={(durationMinutes) => set("durationMinutes", durationMinutes)} step={0.5} value={route.durationMinutes} />
@@ -172,45 +173,42 @@ function RouteEditor({
         options={[{ value: "none", label: "None" }, { value: "drop", label: "Drop" }, { value: "recover", label: "Recover" }]}
         value={route.stageAction}
       />
-      {route.stageAction !== "none" && <FieldGroup label="Stage cylinder">
-        <select
-          aria-label="Stage cylinder"
-          onChange={(event) => {
-            const id = event.currentTarget.value;
-            onChange(withStageCylinder(route, cylinders.find((cylinder) => cylinder.id === id)));
-          }}
-          value={stage?.id ?? ""}
-        >
-          <option value="">Select cylinder</option>
-          {cylinders.map((cylinder) => <option disabled={cylinder.gases.length > 1} key={cylinder.id} value={cylinder.id}>{cylinder.name}</option>)}
-        </select>
-      </FieldGroup>}
+      {route.stageAction !== "none" && <SelectField
+        label="Stage cylinder"
+        onChange={(id) => onChange(withStageCylinder(route, cylinders.find((cylinder) => cylinder.id === id)))}
+        options={[
+          { value: "", label: "Select cylinder" },
+          ...cylinders.map((cylinder) => ({ value: cylinder.id, label: cylinder.name, disabled: cylinder.gases.length > 1 })),
+        ]}
+        value={stage?.id ?? ""}
+      />}
     </div>
     <FieldGroup error={sharedNote} hint="A dropped stage must be absent after its drop point until a recovery leg." label="Cylinders accessible on this leg">
       <div className="bf-check-grid" ref={checksRef}>
         {cylinders.map((cylinder) => {
           const access = routeCylinderAccess(route, cylinder);
-          return <label className="bf-check" key={cylinder.id}>
-            <input
+          return <div data-cylinder-id={cylinder.id} key={cylinder.id}>
+            <Checkbox
               checked={access === "accessible"}
-              data-cylinder-id={cylinder.id}
               disabled={cylinder.gases.length > 1}
-              onChange={(event) => onChange(withCylinderAccess(route, cylinder, event.currentTarget.checked, cylinders))}
-              ref={(input) => {
-                if (input) input.indeterminate = access === "mixed";
-              }}
-              type="checkbox"
+              label={cylinder.name}
+              onChange={(checked) => onChange(withCylinderAccess(route, cylinder, checked, cylinders))}
+              partly={access === "mixed"}
             />
-            <span>{cylinder.name}</span>
-          </label>;
+          </div>;
         })}
       </div>
     </FieldGroup>
-    {unset.length > 0 && <div className="bf-inline-fix bf-inline-fix--warning" role="status">
-      <p>{unset.length === 1
-        ? `${unsetList} joined the plan after this leg's cylinders were set and is treated as not carried here. Tick it if you carry it on this leg, or keep it not carried.`
-        : `${unsetList} joined the plan after this leg's cylinders were set and are treated as not carried here. Tick any you carry on this leg, or keep them not carried.`}</p>
-      <ActionButton onClick={keepUnsetNotCarried} quiet small>Keep not carried</ActionButton>
+    {unset.length > 0 && <div role="status">
+      <Callout
+        actions={<ActionButton onClick={keepUnsetNotCarried} quiet small>Keep not carried</ActionButton>}
+        title={unset.length === 1
+          ? `${unsetList} joined the plan after this leg's cylinders were set and is treated as not carried here.`
+          : `${unsetList} joined the plan after this leg's cylinders were set and are treated as not carried here.`}
+        tone="caution"
+      >{unset.length === 1
+          ? "Tick it if you carry it on this leg, or keep it not carried."
+          : "Tick any you carry on this leg, or keep them not carried."}</Callout>
     </div>}
   </article>;
 }
@@ -228,6 +226,16 @@ const statusLabel: Record<CaveWorkspaceStatus, string> = {
   "source-changed": "Source changed",
   "source-unavailable": "Source unavailable",
   "cylinder-shared": "Cylinder shared",
+};
+
+const statusTone: Record<CaveWorkspaceStatus, StatusTone> = {
+  draft: "pending",
+  updating: "pending",
+  current: "neutral",
+  "needs-attention": "alert",
+  "source-changed": "caution",
+  "source-unavailable": "alert",
+  "cylinder-shared": "alert",
 };
 
 const statusDescription: Record<CaveWorkspaceStatus, string> = {
@@ -604,6 +612,7 @@ export default function CavePage({
     />
     <section aria-label="Current experimental cave plan" className="bf-plan-context">
       <SegmentedControl
+        hideLabel
         label="Cave workspace"
         onChange={selectView}
         options={[
@@ -618,10 +627,7 @@ export default function CavePage({
         <small>{statusDescription[status]}</small>
       </div>
       <div className="bf-plan-context__actions">
-        <span aria-atomic="true" aria-live="polite" className="bf-plan-status" data-state={status} role="status">
-          <span aria-hidden="true" className="bf-plan-status__dot" />
-          {statusLabel[status]}
-        </span>
+        <WorkspaceStatusBadge className="bf-plan-status" state={status} tone={statusTone[status]}>{statusLabel[status]}</WorkspaceStatusBadge>
         {action}
       </div>
     </section>
@@ -669,18 +675,21 @@ export default function CavePage({
               const trigger = scenarioTriggers[kind];
               const point = scenarioTriggerPoint(trigger, route);
               return <article className="bf-scenario-editor__item" id={`cave-scenario-${kind}`} key={kind} tabIndex={-1}>
-                <label className="bf-check">
-                  <input checked={enabledScenarios.includes(kind)} disabled={!applicability.applicable} onChange={(event) => changeScenarios(event.currentTarget.checked ? [...enabledScenarios, kind] : enabledScenarios.filter((candidate) => candidate !== kind))} type="checkbox" />
-                  <span>{scenarioLabel(kind)}</span>
-                </label>
+                <Checkbox
+                  checked={enabledScenarios.includes(kind)}
+                  disabled={!applicability.applicable}
+                  label={scenarioLabel(kind)}
+                  onChange={(checked) => changeScenarios(checked ? [...enabledScenarios, kind] : enabledScenarios.filter((candidate) => candidate !== kind))}
+                />
                 {!applicability.applicable && <p className="bf-scenario-editor__reason">{applicability.reason}</p>}
                 <p className="bf-scenario-editor__model">{scenarioModelLine(kind)}</p>
                 {applicability.applicable && <div className="bf-form-grid">
-                  <FieldGroup label={`${scenarioLabel(kind)} trigger leg`}>
-                    <select aria-label={`${scenarioLabel(kind)} trigger leg`} onChange={(event) => changeScenarioTrigger(kind, { targetLegId: event.currentTarget.value })} value={trigger.targetLegId}>
-                      {route.filter((leg) => applicability.eligibleLegIds.includes(leg.id)).map((leg) => <option key={leg.id} value={leg.id}>{leg.id}</option>)}
-                    </select>
-                  </FieldGroup>
+                  <SelectField
+                    label={`${scenarioLabel(kind)} trigger leg`}
+                    onChange={(targetLegId) => changeScenarioTrigger(kind, { targetLegId })}
+                    options={route.filter((leg) => applicability.eligibleLegIds.includes(leg.id)).map((leg) => ({ value: leg.id, label: leg.id }))}
+                    value={trigger.targetLegId}
+                  />
                   <DepthField
                     label={`${scenarioLabel(kind)} trigger distance (${depthUnit(preferences.depth)}; 0 = end of leg)`}
                     min={0}
