@@ -1,9 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
+import { editInputs, openRows } from "./choose";
 
 async function openCave(page: Page) {
   await page.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
   await page.goto("/");
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await expect(page.getByRole("heading", { name: "Cave", exact: true })).toBeVisible();
 }
 
@@ -37,7 +39,7 @@ test("Cave Review labels entered and gas-derived maxima", async ({ page }) => {
   await openCave(page);
   await page.getByRole("button", { name: "Calculate cave plan" }).click();
   await expect(page.getByText("Gas-derived: every leg scaled together; failure scenarios not rechecked", { exact: true })).toHaveCount(2);
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await page.getByRole("spinbutton", { name: "Maximum penetration distance (ft; 0 = gas-derived)" }).fill("230");
   await expect(page.getByRole("status").filter({ hasText: "Current" })).toBeVisible();
   await page.getByRole("button", { name: "Review cave plan" }).click();

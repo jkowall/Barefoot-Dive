@@ -25,3 +25,8 @@ export function ToolsIcon(props: IconProps) {
 export function PlansIcon(props: IconProps) {
   return <PlannerIcon {...props}><rect height="11" rx="1.5" width="11" x="3" y="6" /><path d="M6.5 3.5h9a1.5 1.5 0 0 1 1.5 1.5v9" strokeOpacity=".6" /><path d="M6 10h5M6 13h3" /></PlannerIcon>;
 }
+
+/** More actions: three dots. */
+export function MoreIcon(props: IconProps) {
+  return <PlannerIcon {...props}><g fill="currentColor" stroke="none"><circle cx="4.5" cy="10" r="1.5" /><circle cx="10" cy="10" r="1.5" /><circle cx="15.5" cy="10" r="1.5" /></g></PlannerIcon>;
+}

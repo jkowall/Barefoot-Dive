@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { moreAction, openRows } from "./choose";
 
 async function prepareLongCapture(page: Page) {
   const mobileStyles = (page.viewportSize()?.width ?? 900) < 900
@@ -54,7 +55,7 @@ test("unavailable Tank Bank source visual baseline", async ({ page }, testInfo) 
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await page.getByRole("button", { name: "Use", exact: true }).click();
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
-  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await moreAction(page, "Archive");
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
   const editor = page.locator(".bf-gas-editor").filter({ has: page.getByRole("alert") });
   await expect(editor).toBeVisible();
@@ -69,6 +70,7 @@ test("Tank Bank cylinder shared by two Plan gases visual baseline", async ({ pag
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
+  await openRows(page);
   await page.getByLabel("Oxygen cylinder source", { exact: true }).selectOption({ label: "New cylinder · Air" });
   const includeOxygen = page.getByRole("checkbox", { name: "Include Air in plan" });
   await includeOxygen.uncheck();
@@ -100,6 +102,7 @@ test("shared Tank Bank cylinder on a Cave route leg visual baseline", async ({ p
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   const leg = page.locator(".bf-route-editor").first();
   // A record another active gas uses is not offered, so the oxygen gas takes it first and is switched off
   // while the bottom gas takes it too.
@@ -133,6 +136,7 @@ test("gas not set on an edited Cave route leg visual baseline", async ({ page },
   await page.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
   await page.goto("/");
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   const leg = page.locator(".bf-route-editor").first();
   await leg.getByRole("checkbox", { name: "Oxygen cylinder", exact: true }).uncheck();
   await page.getByRole("button", { name: "Add deco gas" }).click();

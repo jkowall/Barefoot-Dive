@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { choose } from "./choose";
+import { choose, editInputs } from "./choose";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -14,7 +14,7 @@ test("new CCR plans hold ambient-limited high on shallow stops instead of warnin
   // Defaults hold the high setpoint at the last stop; no low-setpoint stop warning.
   await expect(results.getByText(/runs on the 0\.70 bar low setpoint/)).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Edit inputs" }).click();
+  await editInputs(page);
   await page.getByRole("spinbutton", { name: "Switch-down depth (ft)" }).fill("30");
   await page.getByRole("button", { name: "Review plan" }).click();
   // Engine 0.4.0 ambient-limited ascent: a deeper switch-down no longer drops shallow

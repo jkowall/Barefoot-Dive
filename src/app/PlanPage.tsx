@@ -5,6 +5,8 @@ import type { Diagnostic, GasRole, PlannerConventionId, StopGridId } from "../do
 import type { SavedPlansStore, TankBankStore, TankRecord } from "../storage";
 import {
   CompletionNotice,
+  FoldMark,
+  FoldTitle,
   GasChip,
   PageHeader,
   Panel,
@@ -12,6 +14,9 @@ import {
   SegmentedControl,
   WarningList,
   WorkspaceStatusBadge,
+  useFolds,
+  type FoldProps,
+  type Folds,
   type WarningItem,
 } from "../ui";
 import { ActionButton, DepthField, NumberField, OptionalNumberField, SelectField, TextField, ToggleField } from "./controls";
@@ -118,6 +123,19 @@ function UnavailableSourceNotice({ source, preferences, reserveKind, onDetach }:
   </Callout>;
 }
 
+/** A gas in one line, for its folded row: role, mix, switch depth, and what the cylinder holds. */
+function gasSummary(value: GasDraft, selected: TankRecord | undefined, switchDepthM: number | undefined, preferences: UnitPreferences, gasOnly: boolean): string {
+  const oxygen = selected ? selected.gas.oxygen * 100 : value.oxygenPercent;
+  const helium = selected ? selected.gas.helium * 100 : value.heliumPercent;
+  const cylinder = selected ?? value;
+  const role = value.role[0].toUpperCase() + value.role.slice(1);
+  return [
+    `${role}, O₂ ${+oxygen.toFixed(1)}%${helium > 0 ? `, He ${+helium.toFixed(1)}%` : ""}`,
+    switchDepthM === undefined ? undefined : `switch at ${formatDepth(switchDepthM, preferences.depth)}`,
+    gasOnly ? undefined : `${capacityInputValue(cylinder.waterVolumeL, cylinder.workingPressureBar, preferences.cylinderCapacity).toFixed(1)} ${capacityUnit(preferences.cylinderCapacity)}, ${formatPressure(cylinder.currentPressureBar, preferences.pressure)}`,
+  ].filter(Boolean).join(" · ");
+}
+
 function GasEditor({
   containerRef,
   value,
@@ -132,6 +150,7 @@ function GasEditor({
   switchable = false,
   gasOnly = false,
   stopIncrementM,
+  folds,
 }: {
   readonly containerRef?: Ref<HTMLElement>;
   readonly value: GasDraft;
@@ -154,6 +173,8 @@ function GasEditor({
   readonly gasOnly?: boolean;
   /** Active plan stop-grid spacing for switch-depth aliasing. */
   readonly stopIncrementM: number;
+  /** Makes the gas a row that opens, by its key. Without it, the gas is always shown whole. */
+  readonly folds?: Folds;
 }) {
   const sourceRef = useRef<HTMLSelectElement>(null);
   const selected = gasOnly ? undefined : tanks.find((tank) => tank.id === value.cylinderId);
@@ -175,9 +196,9 @@ function GasEditor({
       : `Locked by the ${reserveKind === "thirds" ? "cave thirds" : "cave sixths"} policy: ${reserveKind === "thirds" ? "one third" : "two thirds"} of the starting pressure.`;
   // When a deco/bailout draft has no switch depth of its own, show the selected record's value —
   // that is what `bankGasAndCylinder` uses in the calculation.
-  const displayedSwitchDepthM = value.switchDepthM
-    ?? ((value.role === "deco" || value.role === "bailout") ? selected?.gas.switchDepthM : undefined)
-    ?? 0;
+  const setSwitchDepthM = value.switchDepthM
+    ?? ((value.role === "deco" || value.role === "bailout") ? selected?.gas.switchDepthM : undefined);
+  const displayedSwitchDepthM = setSwitchDepthM ?? 0;
   // A deco or bailout switch may align shallower onto the stop grid (20 ft is the 6 m or 20 ft stop);
   // the travel-to-bottom switch has a minimum PPO₂ as well as a maximum, so it is taken exactly.
   const switchDepthField = showSwitchDepth && (value.role === "bottom" || value.role === "deco" || value.role === "bailout") && <DepthField
@@ -190,23 +211,28 @@ function GasEditor({
     units={preferences.depth}
     valueM={displayedSwitchDepthM}
   />;
-  return <article className="bf-gas-editor" data-excluded={included ? undefined : ""} ref={containerRef}>
+  const problem = included && !gasOnly && (unavailable !== undefined || sharedError !== undefined);
+  const fold = useForcedFold(folds, value.key, problem, gasSummary(value, selected, switchDepthField ? setSwitchDepthM : undefined, preferences, gasOnly));
+  const open = !fold || fold.open;
+  return <article className="bf-gas-editor" data-fold={fold ? (open ? "open" : "closed") : undefined} data-excluded={included ? undefined : ""} ref={containerRef}>
     <header className="bf-row-header">
       <div>
-        <p className="bf-eyebrow">{value.role}</p>
-        <h3>{gas?.name ?? value.name}</h3>
-        {selected && <div className="bf-row-header__meta">
+        {open && <p className="bf-eyebrow">{value.role}</p>}
+        <h3><FoldTitle fold={fold}>{gas?.name ?? value.name}</FoldTitle></h3>
+        {!open && <p className="bf-fold__summary">{fold?.summary}</p>}
+        {open && selected && <div className="bf-row-header__meta">
           <GasChip name={selected.gas.name} oxygen={selected.gas.oxygen * 100} helium={selected.gas.helium * 100} role={selected.role} />
           <span className="bf-inline-summary">{ratedCapacityFromCanonical(selected.waterVolumeL, selected.workingPressureBar, preferences.cylinderCapacity).toFixed(1)} {capacityUnit(preferences.cylinderCapacity)} {preferences.cylinderCapacity === "imperial" ? "rated at working pressure" : "water volume"} · {formatPressure(selected.currentPressureBar, preferences.pressure)}</span>
         </div>}
       </div>
       <div className="bf-row-header__actions">
         {switchable && <Checkbox spokenLabel={`Include ${gas?.name ?? value.name} in plan`} checked={included} label="Include in plan" onChange={(next) => change("enabled", next)} />}
-        {onRemove && <ActionButton icon={<DeleteIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
+        {open && onRemove && <ActionButton icon={<DeleteIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
       </div>
+      <FoldMark fold={fold} />
     </header>
     {!included && <p className="bf-panel__note">Excluded from this calculation. The entered values are kept; switch it back on to plan with this gas.</p>}
-    {included && !gasOnly && unavailable && <UnavailableSourceNotice
+    {open && included && !gasOnly && unavailable && <UnavailableSourceNotice
       onDetach={() => {
         change("cylinderId", undefined);
         // The detach button leaves with the notice; keep keyboard focus on this gas's source control.
@@ -216,14 +242,14 @@ function GasEditor({
       reserveKind={reserveKind}
       source={unavailable}
     />}
-    {included && gasOnly && <div className="bf-form-grid bf-form-grid--gas">
+    {open && included && gasOnly && <div className="bf-form-grid bf-form-grid--gas">
       <TextField label="Gas name" onChange={(next) => change("name", next)} value={value.name} />
       <NumberField label="O₂ (%)" max={100} min={0} onChange={(next) => change("oxygenPercent", next)} step={0.1} value={value.oxygenPercent} />
       <NumberField label="He (%)" max={100} min={0} onChange={(next) => change("heliumPercent", next)} step={0.1} value={value.heliumPercent} />
       <NumberField label="Max PPO₂ (bar)" min={0.1} onChange={(next) => change("maximumPPO2Bar", next)} step={0.05} value={value.maximumPPO2Bar} />
       {switchDepthField}
     </div>}
-    {included && !gasOnly && <div className="bf-form-grid bf-form-grid--gas">
+    {open && included && !gasOnly && <div className="bf-form-grid bf-form-grid--gas">
       <SelectField
         error={sharedError}
         label="Cylinder source"
@@ -283,6 +309,16 @@ function GasEditor({
   </article>;
 }
 
+/** Opens a folded row that has a problem in it, and leaves it open once the problem is gone. */
+export function useForcedFold(folds: Folds | undefined, key: string, forced: boolean, summary: string, byDefault = false): FoldProps | undefined {
+  const open = folds?.isOpen(key, byDefault) ?? true;
+  useEffect(() => {
+    if (forced && !open) folds?.set(key, true);
+  }, [folds, forced, key, open]);
+  if (!folds) return undefined;
+  return { open: open || forced, onToggle: forced ? undefined : () => folds.set(key, !open), summary };
+}
+
 function nextGasKey(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -303,6 +339,20 @@ function newGas(role: GasRole): GasDraft {
   };
 }
 
+const conventionOptions: readonly { readonly value: PlannerConventionId; readonly label: string }[] = [
+  { value: "barefoot-zhl16c-v1", label: "Barefoot ZHL-16C preset" },
+  { value: "shearwater-petrel3-v103-compatible-v1", label: "Shearwater Petrel 3 documented preset" },
+  { value: "multideco-zhlc-compatible-v1", label: "MultiDeco ZHL-C preset" },
+];
+
+const reserveOptions: readonly { readonly value: ReserveDraft["kind"]; readonly label: string }[] = [
+  { value: "fixed", label: "Fixed minimum pressure" },
+  { value: "rock-bottom", label: "Rock bottom / team reserve" },
+  { value: "thirds", label: "Cave thirds" },
+  { value: "sixths", label: "Cave sixths" },
+  { value: "custom", label: "Custom surface volume" },
+];
+
 function ReserveEditor({ value, preferences, onChange, gasOnly = false }: {
   readonly value: ReserveDraft;
   readonly preferences: UnitPreferences;
@@ -322,13 +372,7 @@ function ReserveEditor({ value, preferences, onChange, gasOnly = false }: {
     <SelectField
       label="Reserve policy"
       onChange={setKind}
-      options={[
-        { value: "fixed", label: "Fixed minimum pressure" },
-        { value: "rock-bottom", label: "Rock bottom / team reserve" },
-        { value: "thirds", label: "Cave thirds" },
-        { value: "sixths", label: "Cave sixths" },
-        { value: "custom", label: "Custom surface volume" },
-      ]}
+      options={reserveOptions}
       value={value.kind}
     />
     {value.kind === "fixed" && gasOnly && <Callout
@@ -366,6 +410,7 @@ export function PlannerEditor({
   preferences,
   environment = "open-water",
   showBottomTime = true,
+  folds,
 }: {
   readonly draft: PlanDraft;
   readonly onChange: (next: PlanDraft) => void;
@@ -375,6 +420,8 @@ export function PlannerEditor({
   readonly preferences: UnitPreferences;
   readonly environment?: "open-water" | "cave";
   readonly showBottomTime?: boolean;
+  /** Which rows are open. Deco and bailout gases fold everywhere, and on Cave so does each section. */
+  readonly folds: Folds;
 }) {
   const [pendingGasKey, setPendingGasKey] = useState<string>();
   const pendingGasRef = useRef<HTMLElement>(null);
@@ -403,9 +450,22 @@ export function PlannerEditor({
   };
   const addGas = (key: "decoGases" | "bailoutGases", role: "deco" | "bailout") => {
     const gas = newGas(role);
+    folds.set(gas.key, true);
     setPendingGasKey(gas.key);
     set(key, [...draft[key], gas]);
   };
+
+  const cave = environment === "cave";
+  const gasNames = (gases: readonly GasDraft[]) => gases.filter((gas) => gas.enabled !== false).map((gas) => reviewGasDisplayName(gas, tanks, gasOnly)).join(" · ") || "None";
+  const sharedGasKeys = new Set([...selectedBy.values()].filter((gases) => gases.length > 1).flat().map((gas) => gas.key));
+  const hasProblem = (gases: readonly GasDraft[]) => gases.some((gas) => unavailableByGas.has(gas.key) || sharedGasKeys.has(gas.key));
+  const ocGases = [draft.bottomGas, ...(draft.travelGasEnabled ? [draft.travelGas] : []), ...draft.decoGases];
+  const sections = cave ? folds : undefined;
+  const profileFold = useForcedFold(sections, "section-profile", false, `${draft.mode === "oc" ? "Open circuit" : "CCR"} · ${formatDepth(draft.depthM, preferences.depth)} maximum`);
+  const policyFold = useForcedFold(sections, "section-policies", false, `${conventionOptions.find((option) => option.value === draft.conventionId)?.label} · GF ${draft.gfLowPercent}/${draft.gfHighPercent} · ${reserveOptions.find((option) => option.value === draft.reserve.kind)?.label}${draft.reserve.kind === "fixed" ? ` ${formatPressure(draft.reserve.minimumPressureBar, preferences.pressure)}` : ""}`);
+  const ocFold = useForcedFold(sections, "section-gases", hasProblem(ocGases), gasNames(ocGases));
+  const loopFold = useForcedFold(sections, "section-loop", hasProblem([draft.diluent]), `Setpoint ${draft.lowSetpointBar.toFixed(2)} / ${draft.setpointBar.toFixed(2)} bar · diluent ${gasNames([draft.diluent])}`);
+  const bailoutFold = useForcedFold(sections, "section-bailout", hasProblem(draft.bailoutGases), gasNames(draft.bailoutGases));
 
   useEffect(() => {
     const target = pendingGasRef.current;
@@ -421,7 +481,7 @@ export function PlannerEditor({
   }, [draft.bailoutGases, draft.decoGases, pendingGasKey]);
 
   return <>
-    <Panel eyebrow={environment === "cave" ? "Overhead environment" : "Square profile"} title="Profile and breathing mode">
+    <Panel eyebrow={environment === "cave" ? "Overhead environment" : "Square profile"} fold={profileFold} title="Profile and breathing mode">
       <div className="bf-form-grid">
         <SegmentedControl
           label="Mode"
@@ -440,7 +500,7 @@ export function PlannerEditor({
       </div>
     </Panel>
 
-    <Panel title="Decompression and gas policies">
+    <Panel fold={policyFold} title="Decompression and gas policies">
       <div className="bf-form-grid">
         {environment !== "cave" && <SegmentedControl
           label="Gas planning"
@@ -455,11 +515,7 @@ export function PlannerEditor({
           hint="All compatibility presets remain explicitly experimental until their validation suites are complete."
           label="Convention preset"
           onChange={(conventionId) => set("conventionId", conventionId)}
-          options={[
-            { value: "barefoot-zhl16c-v1", label: "Barefoot ZHL-16C preset" },
-            { value: "shearwater-petrel3-v103-compatible-v1", label: "Shearwater Petrel 3 documented preset" },
-            { value: "multideco-zhlc-compatible-v1", label: "MultiDeco ZHL-C preset" },
-          ]}
+          options={conventionOptions}
           value={draft.conventionId}
         />
         <SegmentedControl
@@ -491,6 +547,7 @@ export function PlannerEditor({
 
     {draft.mode === "oc" ? <Panel
       actions={<ActionButton onClick={() => addGas("decoGases", "deco")} quiet>Add deco gas</ActionButton>}
+      fold={ocFold}
       title="Open-circuit gases"
     >
       <p className="bf-panel__note">{gasNote}</p>
@@ -499,6 +556,7 @@ export function PlannerEditor({
       {draft.travelGasEnabled && <GasEditor gasOnly={gasOnly} onChange={(travelGas) => set("travelGas", travelGas)} preferences={preferences} reserveKind={draft.reserve.kind} selectedBy={selectedBy} stopIncrementM={stopIncrementM} tanks={tanks} unavailable={unavailableByGas.get(draft.travelGas.key)} value={draft.travelGas} />}
       {draft.decoGases.map((gas, index) => <GasEditor
         gasOnly={gasOnly}
+        folds={folds}
         containerRef={gas.key === pendingGasKey ? pendingGasRef : undefined}
         key={gas.key}
         onChange={(next) => updateArray("decoGases", index, next)}
@@ -513,7 +571,7 @@ export function PlannerEditor({
         value={gas}
       />)}
     </Panel> : <>
-      <Panel title="CCR loop">
+      <Panel fold={loopFold} title="CCR loop">
         <p className="bf-panel__note">{gasNote}</p>
         <div className="bf-form-grid bf-form-grid--gas">
           <NumberField label="Low setpoint (bar)" max={1.6} min={0.5} onChange={(lowSetpointBar) => set("lowSetpointBar", lowSetpointBar)} step={0.01} value={draft.lowSetpointBar} />
@@ -578,14 +636,14 @@ export function PlannerEditor({
               value={draft.bailoutRmvSwitchMinutes}
             />
           </div>}
-          <NumberField
+          <div className="bf-form-grid"><NumberField
             hint="Hold at the trigger depth after switching to open-circuit bailout, charged at the bailout SAC/RMV before ascent. Enter 0 for none."
             label="Problem-solving time (min)"
             min={0}
             onChange={(problemSolvingTimeMinutes) => set("problemSolvingTimeMinutes", problemSolvingTimeMinutes)}
             step={0.5}
             value={draft.problemSolvingTimeMinutes}
-          />
+          /></div>
         </>}
         <ToggleField
           checked={draft.diluentBailout}
@@ -607,11 +665,13 @@ export function PlannerEditor({
       </Panel>
       <Panel
         actions={<ActionButton onClick={() => addGas("bailoutGases", "bailout")} quiet>Add bailout gas</ActionButton>}
+        fold={bailoutFold}
         title="Bailout gases"
       >
         {draft.bailoutGases.map((gas, index) => <GasEditor
           gasOnly={gasOnly}
-          containerRef={gas.key === pendingGasKey ? pendingGasRef : undefined}
+          folds={folds}
+        containerRef={gas.key === pendingGasKey ? pendingGasRef : undefined}
           key={gas.key}
           onChange={(next) => updateArray("bailoutGases", index, next)}
           onRemove={() => set("bailoutGases", draft.bailoutGases.filter((_, gasIndex) => gasIndex !== index))}
@@ -691,6 +751,7 @@ export default function PlanPage({
   readonly onSessionChange: Dispatch<SetStateAction<PlanWorkspaceSession>>;
   readonly onStorageChange?: () => void;
 }) {
+  const folds = useFolds();
   const [completion, setCompletion] = useState<CompletionEvent>();
   const [saveOpen, setSaveOpen] = useState(false);
   const completionRef = useRef<HTMLDivElement>(null);
@@ -832,8 +893,15 @@ export default function PlanPage({
             : status === "cylinder-shared"
               ? <ActionButton disabled>Resolve shared cylinder</ActionButton>
               : <ActionButton disabled>Fix inputs</ActionButton>;
+  // Saving is the next step only for a plan with nothing unsafe in it. An unsafe one leads back to its inputs.
+  const calculatedPlan = calculatedIsCurrent ? session.calculated?.plan : undefined;
+  const unsafe = calculatedPlan !== undefined && [calculatedPlan, calculatedPlan.bailoutPlan].some((plan) =>
+    plan?.safetyStatus === "unsafe" || plan?.diagnostics.some((item) => item.severity === "error"));
+  const canSaveFromBar = calculatedPlan !== undefined && !unsafe;
   const action = session.view === "review" && stayInReview
-    ? <ActionButton onClick={() => selectView("setup")} quiet>Edit inputs</ActionButton>
+    ? canSaveFromBar
+      ? <ActionButton onClick={() => setSaveOpen(true)}>Save snapshot</ActionButton>
+      : <ActionButton onClick={() => selectView("setup")}>Edit inputs</ActionButton>
     : setupAction;
   const summaryGas = resolved.gases[0]?.name ?? (draft.mode === "oc" ? draft.bottomGas.name : draft.diluent.name);
   const summary = `${draft.mode.toUpperCase()} · ${formatDepth(draft.depthM, preferences.depth)} · ${draft.bottomTimeMinutes} min · ${summaryGas} · GF ${draft.gfLowPercent}/${draft.gfHighPercent}`;
@@ -869,7 +937,7 @@ export default function PlanPage({
       {status === "needs-attention" && <WarningList items={diagnosticItems(session.diagnostics, preferences.depth)} title="Calculation diagnostics" />}
       <WarningList items={diagnosticItems(resolved.diagnostics, preferences.depth)} title="Tank Bank sources unavailable" />
       <WarningList items={diagnosticItems(sharedSources, preferences.depth)} title="Shared Tank Bank cylinders" />
-      <PlannerEditor draft={draft} onChange={onDraftChange} preferences={preferences} tankBank={tankBank} unavailableSources={resolved.unavailableSources} />
+      <PlannerEditor draft={draft} folds={folds} onChange={onDraftChange} preferences={preferences} tankBank={tankBank} unavailableSources={resolved.unavailableSources} />
     </div> : stayInReview ? <PlanResultView
       attentionDiagnostics={status === "needs-attention"
         ? diagnosticItems(session.diagnostics, preferences.depth)
@@ -877,7 +945,7 @@ export default function PlanPage({
       completion={calculatedIsCurrent && completion
         ? <CompletionNotice containerRef={completionRef} description={completion.description} key={completion.revision} label={completion.label} />
         : undefined}
-      onSave={calculatedIsCurrent ? () => setSaveOpen(true) : undefined}
+      onSave={unsafe ? () => setSaveOpen(true) : undefined}
       calculatedInput={calculatedIsCurrent ? session.calculated?.input : undefined}
       onToggleReviewGas={toggleReviewGas}
       plan={calculatedIsCurrent ? session.calculated?.plan : undefined}

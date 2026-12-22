@@ -8,9 +8,11 @@ import {
   CompletionNotice,
   ConfirmDialog,
   EmptyState,
+  MoreActions,
   NumberInput,
   PageHeader,
   Panel,
+  RecordRow,
   ResultMetric,
   SegmentedControl,
   WarningList,
@@ -250,15 +252,14 @@ export function TankBankPage({
           }
         </EmptyState>
       ) : (
-        <div className="bf-card-grid">
+        <div className="bf-record-list">
           {records.map((record) => (
-            <Panel
-              className="bf-tank-card"
+            <RecordRow
               key={record.id}
               title={record.name}
               eyebrow={`${record.gas.name} · ${record.role ?? record.gas.role}`}
               actions={
-                <div className="bf-tank-card__actions">
+                <>
                   <ActionButton
                     small
                     onClick={() => onSelectCylinder?.(record)}
@@ -270,37 +271,38 @@ export function TankBankPage({
                   <ActionButton small onClick={() => beginEdit(record)} quiet>
                     Edit
                   </ActionButton>
-                  <ActionButton
-                    small
-                    onClick={() => mutate(store.duplicate(record.id))}
-                    quiet
-                  >
-                    Duplicate
-                  </ActionButton>
-                  {archived ? (
+                  <MoreActions label={`More actions for ${record.name}`}>
                     <ActionButton
                       small
-                      onClick={() => mutate(store.restore(record.id))}
+                      onClick={() => mutate(store.duplicate(record.id))}
                       quiet
                     >
-                      Restore
+                      Duplicate
                     </ActionButton>
-                  ) : (
-                    <ActionButton
-                      small
-                      onClick={() => mutate(store.archive(record.id))}
-                      quiet
-                    >
-                      Archive
+                    {archived ? (
+                      <ActionButton
+                        small
+                        onClick={() => mutate(store.restore(record.id))}
+                        quiet
+                      >
+                        Restore
+                      </ActionButton>
+                    ) : (
+                      <ActionButton
+                        small
+                        onClick={() => mutate(store.archive(record.id))}
+                        quiet
+                      >
+                        Archive
+                      </ActionButton>
+                    )}
+                    <ActionButton icon={<DeleteIcon />} small onClick={() => setConfirm(record)} quiet>
+                      Delete
                     </ActionButton>
-                  )}
-                  <ActionButton icon={<DeleteIcon />} small onClick={() => setConfirm(record)} quiet>
-                    Delete
-                  </ActionButton>
-                </div>
+                  </MoreActions>
+                </>
               }
-            >
-              <div className="bf-metric-grid">
+              facts={<>
                 <ResultMetric
                   label="Gas"
                   value={`${Math.round(record.gas.oxygen * 100)}/${Math.round(record.gas.helium * 100)}`}
@@ -320,8 +322,8 @@ export function TankBankPage({
                       : `Max PPO₂ ${record.maximumPPO2.toFixed(2)} bar`
                   }
                 />
-              </div>
-            </Panel>
+              </>}
+            />
           ))}
         </div>
       )}

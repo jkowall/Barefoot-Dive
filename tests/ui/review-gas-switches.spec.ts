@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { choose } from "./choose";
+import { choose, openRows } from "./choose";
 
 async function acceptSafety(page: Page) {
   await page.getByRole("button", { name: /understand and accept/i }).click();
@@ -19,7 +19,7 @@ test("switches Oxygen off and on from Plan Review without leaving Review", async
   const results = await calculateAndOpenReview(page);
   const runtimeMetric = results.locator(".bf-metric").filter({ hasText: "Runtime" }).first().locator("strong");
   const initialRuntime = await runtimeMetric.innerText();
-  const save = results.getByRole("button", { name: "Save snapshot" });
+  const save = page.getByRole("button", { name: "Save snapshot" });
   await expect(save).toBeEnabled();
 
   const includeOxygen = results.getByRole("checkbox", { name: "Include Oxygen in plan" });
@@ -96,7 +96,7 @@ test("drops the saved-snapshot notice when a Review switch supersedes the saved 
   await page.goto("/");
   await acceptSafety(page);
   const results = await calculateAndOpenReview(page);
-  await results.getByRole("button", { name: "Save snapshot" }).click();
+  await page.getByRole("button", { name: "Save snapshot" }).click();
   await page.getByLabel("Plan name").fill("Before the switch");
   await page.getByRole("button", { name: "Save plan" }).click();
   const savedNotice = page.getByRole("status").filter({ hasText: "Snapshot saved locally" });
@@ -144,6 +144,7 @@ test("Cave Review and a reopened Saved Plan show no include switches", async ({ 
   await expect(stored.getByRole("checkbox", { name: /Include .+ in plan/ })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByRole("button", { name: "Calculate cave plan" }).click();
   const calculatedCave = page.getByRole("region", { name: "Calculated cave plan" });
   await expect(calculatedCave).toBeVisible();

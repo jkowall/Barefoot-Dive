@@ -1,12 +1,16 @@
 /* Calculated output: metric tiles, warnings, schedule and ledger tables, completion cue, cylinders, empty state. */
-.bf-metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--bf-space-3) var(--bf-space-6); }
+/* Two tiles across a phone, four on a wide screen, or five where that leaves no gaps. An odd last tile fills its row. */
+.bf-metric-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--bf-space-3); }
+.bf-metric-grid > .bf-metric:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .bf-metric {
   display: grid;
   min-width: 0;
   align-content: start;
   gap: var(--bf-space-1);
-  padding: var(--bf-space-2) 0;
-  border-top: 1px solid var(--bf-line);
+  padding: var(--bf-space-3) var(--bf-space-4);
+  border: 1px solid var(--bf-line);
+  border-radius: var(--bf-radius-lg);
+  background: var(--bf-surface-1);
 }
 .bf-metric > span {
   color: var(--bf-text-muted);
@@ -67,7 +71,7 @@
   min-height: 3.5rem;
   margin: 0 0 var(--bf-space-4);
   overflow: hidden;
-  scroll-margin-top: calc(var(--bf-topbar-h) + var(--bf-context-h) + env(safe-area-inset-top) + var(--bf-space-2));
+  scroll-margin-top: calc(var(--bf-context-h) + var(--bf-space-2));
   padding: var(--bf-space-3) var(--bf-space-4);
   border: 1px solid var(--bf-line);
   border-radius: var(--bf-radius);
@@ -102,10 +106,11 @@
   font-weight: 500;
 }
 .bf-scroll-table td { color: var(--bf-text); }
+.bf-schedule td:nth-child(-n+3) { white-space: nowrap; }
 .bf-scroll-table tbody tr:nth-child(even) td { background: var(--bf-surface-2); }
-.bf-ledger tr[data-status="warning"] td:last-child { color: var(--bf-caution); }
-.bf-ledger tr[data-status="short"] td:last-child { color: var(--bf-danger); }
-.bf-ledger tr[data-status="unchecked"] td:last-child { color: var(--bf-text-muted); }
+.bf-ledger tr[data-status="warning"] td:nth-child(2) { color: var(--bf-caution); }
+.bf-ledger tr[data-status="short"] td:nth-child(2) { color: var(--bf-danger); }
+.bf-ledger tr[data-status="unchecked"] td:nth-child(2) { color: var(--bf-text-muted); }
 .bf-ledger__status { display: inline-flex; align-items: center; gap: 6px; }
 .bf-ledger__status .bf-icon { width: 18px; height: 18px; }
 .bf-scroll-table + .bf-panel__note { margin-top: var(--bf-space-2); }
@@ -145,4 +150,11 @@
   .bf-completion-notice { grid-template-columns: minmax(0, 1fr); }
   .bf-completion-notice__actions { grid-column: 1 / -1; }
   .bf-completion-notice__actions .bf-button { width: 100%; }
+}
+
+@media (min-width: 900px) {
+  .bf-metric-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .bf-metric-grid > .bf-metric:last-child:nth-child(odd) { grid-column: auto; }
+  .bf-metric-grid:where(:has(> :last-child:nth-child(3))) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bf-metric-grid:where(:has(> :last-child:nth-child(5n))) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
