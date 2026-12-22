@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Barefoot Dive is now Barefoot Planner. The app title, browser tab, and safety notice use the new name; the installed web app is labeled "Planner", and the iOS and Android home-screen label is "BF Planner". Saved-data keys and the calculation engine identifier keep their `barefoot-dive` prefix, so the rename does not discard saved data or mark saved plans as calculated by an older engine.
+- Barefoot Dive is now Barefoot Planner. The app title, browser tab, and safety notice use the new name; the installed web app is labeled "Planner", and the iOS and Android home-screen label is "BF Planner". Saved-data keys and the calculation engine identifier keep their `barefoot-dive` prefix, so the new name alone does not discard saved data or mark saved plans as calculated by an older engine.
+- The web app moves from `barefootdive.app` to `planner.barefootdive.app`. Browsers keep saved data per address, so Tank Bank records, saved plans, and preferences from the old address are not carried over, and the installed web app has to be installed again from the new address.
 - The app has a new badge that reads "Barefoot Planner", used for the browser, installed web app, iOS, and Android icons and the launch screens. Android launchers that use the older round icon now get a round one instead of a square.
 - The iOS bundle ID and Android application ID changed from `com.trimixblender.barefootdive` to `com.trimixblender.barefootplanner`. No store build used the old ID. A development build under the old ID stays installed as a separate app, and its data does not move to the new one.
 - The web Content-Security-Policy now allows Cloudflare Web Analytics (`https://static.cloudflareinsights.com` for the beacon script and `https://cloudflareinsights.com` for its reports), which it previously blocked. The beacon is injected by Cloudflare on the hosted domain only and receives no plan data.

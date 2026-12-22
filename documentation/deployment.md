@@ -4,7 +4,7 @@ Barefoot Planner is deployed as an assets-only Cloudflare Worker. It remains a c
 
 ## Repository configuration
 
-- `wrangler.jsonc` names the `barefoot-dive` Worker, serves `dist/`, and declares `barefootdive.app` plus `www.barefootdive.app` as Custom Domains.
+- `wrangler.jsonc` names the `barefoot-planner` Worker, serves `dist/`, and declares `planner.barefootdive.app` as its only Custom Domain. `barefootdive.app` and `www.barefootdive.app` belong to the Barefoot family site, which has its own repository and Worker.
 - `public/_headers` applies the same security-header baseline as Barefoot Blender, plus the two Cloudflare Web Analytics hosts described below.
 - Wrangler is pinned in `package.json`; `npm run check:deploy` validates the built upload without publishing it.
 - `.github/workflows/ci.yml` runs `npm ci`, a high-severity `npm audit --omit=dev` gate, `npm run check`, the scientific `verify:*` suites, the Wrangler dry run, browser smoke, the macOS phone/tablet/desktop visual suite (uploading diffs on failure), and unsigned Android and iOS compile gates for pull requests and `main` pushes. It does not deploy or hold Cloudflare credentials.
@@ -12,7 +12,7 @@ Barefoot Planner is deployed as an assets-only Cloudflare Worker. It remains a c
 
 ## Cloudflare Workers Builds
 
-Cloudflare owns the deployment credential and connects directly to `jkowall/Barefoot-Dive`. The production settings are:
+Cloudflare owns the deployment credential and connects directly to the GitHub repository. The connection belongs to the `barefoot-planner` Worker, whose production settings are:
 
 | Setting | Value |
 | --- | --- |
@@ -23,6 +23,16 @@ Cloudflare owns the deployment credential and connects directly to `jkowall/Bare
 | Non-production deploy command | `npx wrangler versions upload` |
 
 A successful Cloudflare build from `main` promotes the resulting Worker version. Other branches create preview versions but do not replace production. No Cloudflare token, account identifier, or application secret belongs in the repository or client bundle.
+
+## Move from barefootdive.app
+
+The app was served as Barefoot Dive at `barefootdive.app` by a Worker named `barefoot-dive`. The owner makes the move in Cloudflare, in this order:
+
+1. Disconnect Workers Builds from `barefoot-dive` before this configuration reaches `main`. While that connection exists, Workers Builds replaces the Worker name in `wrangler.jsonc` with `barefoot-dive`, so a build from `main` would deploy the new domain settings to the old Worker.
+2. Connect Workers Builds to `barefoot-planner` with the settings above, then merge and verify `planner.barefootdive.app`.
+3. Leave `barefoot-dive` serving `barefootdive.app` and `www.barefootdive.app` until the family site takes those domains. A Custom Domain belongs to one Worker at a time.
+
+Browsers keep saved data per address. Tank Bank records, saved plans, and preferences saved at `barefootdive.app` stay in the browser under that address and do not appear at `planner.barefootdive.app`. An installed copy of the old app must be replaced by installing from the new address.
 
 ## Web analytics
 
@@ -43,4 +53,4 @@ npm run check
 npm run check:deploy
 ```
 
-After Cloudflare reports a successful production deployment, verify both custom domains, the generated asset hashes, and the security headers from the public response. `curl -sI https://barefootdive.app/ | grep -i content-security-policy` must list both `cloudflareinsights.com` hosts, and a browser load must show no CSP violation for `beacon.min.js`. A successful deployment proves artifact delivery only. It does not establish decompression, gas, reserve, CNS, bailout, cave-procedure, or computer/planner parity.
+After Cloudflare reports a successful production deployment, verify the custom domain, the generated asset hashes, and the security headers from the public response. `curl -sI https://planner.barefootdive.app/ | grep -i content-security-policy` must list both `cloudflareinsights.com` hosts, and a browser load must show no CSP violation for `beacon.min.js`. A successful deployment proves artifact delivery only. It does not establish decompression, gas, reserve, CNS, bailout, cave-procedure, or computer/planner parity.
