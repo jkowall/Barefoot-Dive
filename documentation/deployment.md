@@ -31,6 +31,7 @@ The app was served as Barefoot Dive at `barefootdive.app` by a Worker named `bar
 1. Disconnect Workers Builds from `barefoot-dive` before this configuration reaches `main`. While that connection exists, Workers Builds replaces the Worker name in `wrangler.jsonc` with `barefoot-dive`, so a build from `main` would deploy the new domain settings to the old Worker.
 2. Connect Workers Builds to `barefoot-planner` with the settings above, then merge and verify `planner.barefootdive.app`.
 3. Leave `barefoot-dive` serving `barefootdive.app` and `www.barefootdive.app` until the family site takes those domains. A Custom Domain belongs to one Worker at a time.
+4. The family site must serve its own `/sw.js` on both domains from the moment it takes them. That script replaces the old app's service worker, clears its caches, unregisters, and reloads open pages. Without it, returning visitors keep seeing the cached Barefoot Dive app, and a missing `/sw.js` does not remove it. The script lives in the family site's repository.
 
 Browsers keep saved data per address. Tank Bank records, saved plans, and preferences saved at `barefootdive.app` stay in the browser under that address and do not appear at `planner.barefootdive.app`. An installed copy of the old app must be replaced by installing from the new address.
 
