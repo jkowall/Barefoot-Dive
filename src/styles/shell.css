@@ -58,22 +58,6 @@
 .bf-app-footer__links a:hover { color: var(--bf-text); text-decoration: underline; text-underline-offset: .2em; }
 .bf-app-footer__links a:focus-visible { border-radius: 2px; }
 
-/* The bottom bar is the package's; Planner's places are buttons, since they have no address of their own. */
-.bf-nav--bottom .bf-nav__item { border: 0; background: transparent; }
-.bf-nav__badge {
-  position: absolute;
-  top: 6px;
-  left: calc(50% + 8px);
-  min-width: 18px;
-  padding: 0 4px;
-  border-radius: var(--bf-radius-pill);
-  color: var(--bf-bg);
-  background: var(--bf-text);
-  font-size: var(--bf-text-xs);
-  font-weight: 600;
-  line-height: 18px;
-}
-
 /* The menu buttons, and what the package's Menu holds for Planner. */
 .bf-shell-tools { display: flex; align-items: center; gap: var(--bf-space-1); }
 .bf-shell-tools__button {
@@ -89,20 +73,6 @@
 }
 .bf-shell-tools__button:hover { color: var(--bf-text); background: var(--bf-surface-2); }
 .bf-shell-tools__apps { display: none; }
-.bf-shell-avatar {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  flex: none;
-  place-items: center;
-  border-radius: 50%;
-  color: var(--bf-accent-ink);
-  background: var(--bf-accent);
-  font-size: var(--bf-text-sm);
-  font-weight: 600;
-  line-height: 1;
-}
-.bf-shell-avatar .bf-icon { width: 20px; height: 20px; }
 .bf-shell-menu { display: contents; }
 .bf-shell-menu__who { display: flex; min-height: var(--bf-target-min); align-items: center; gap: var(--bf-space-3); }
 .bf-shell-menu__name { min-width: 0; margin: 0; overflow-wrap: anywhere; font-weight: 600; }
@@ -114,7 +84,6 @@
 .bf-shell-menu__links .bf-icon { width: 16px; height: 16px; flex: none; color: var(--bf-text-muted); }
 .bf-shell-menu__apps { display: grid; gap: var(--bf-space-2); margin-top: var(--bf-space-3); padding-top: var(--bf-space-4); border-top: 1px solid var(--bf-line); }
 .bf-shell-menu__note { margin: var(--bf-space-2) 0 0; color: var(--bf-text-muted); font-size: var(--bf-text-sm); }
-.bf-shell-menu .bf-menu__list:empty { display: none; }
 
 @media (min-width: 900px) {
   .bf-app-shell { display: grid; grid-template-columns: var(--bf-rail-w) minmax(0, 1fr); }
@@ -154,7 +123,7 @@
   .bf-rail-nav__item[data-active] { color: var(--bf-text); background: var(--bf-surface-2); font-weight: 600; }
   .bf-rail-nav__item[data-active]::after { opacity: 1; }
   .bf-rail-nav__item:hover { color: var(--bf-text); background: var(--bf-surface-2); }
-  .bf-rail-nav .bf-nav__badge { position: static; text-align: center; }
+  .bf-rail-nav__count { min-width: 18px; padding: 0 4px; border-radius: var(--bf-radius-pill); color: var(--bf-bg); background: var(--bf-text); font-size: var(--bf-text-xs); font-weight: 600; line-height: 18px; text-align: center; }
   .bf-rail__footer { margin-top: auto; display: grid; }
   .bf-nav--bottom { display: none; }
   .bf-workspace { grid-column: 2; }

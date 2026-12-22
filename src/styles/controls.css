@@ -36,8 +36,9 @@
 .bf-gas-chip strong { color: var(--bf-text); font-weight: 600; }
 
 /* The first-run gate fills the screen and has no way past it but its button. */
-.bf-safety-gate { display: grid; min-height: 100svh; place-items: center; padding: var(--bf-space-4); }
-.bf-safety-gate .bf-dialog { max-width: 38rem; }
+/* Tight enough to show the whole safety notice on a small phone, where focus starts on its button. */
+.bf-safety-notice { gap: var(--bf-space-3); padding-top: var(--bf-space-4); padding-bottom: var(--bf-space-5); }
+.bf-safety-notice .bf-dialog__title { padding-top: 0; }
 .bf-safety-list { display: grid; gap: var(--bf-space-2); margin: 0; padding-left: var(--bf-space-5); line-height: 1.45; }
 .bf-settings-fields { display: grid; gap: var(--bf-space-4); }
 
