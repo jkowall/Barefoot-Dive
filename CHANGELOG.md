@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The iOS and Android shells use Capacitor 8.7.1, and the committed iOS Swift package pin moved from 8.4.3 to 8.7.1 to match. The Capacitor CLI's `tar` dependency is 8.1.12. No signed native build has been released with this change.
+
 ## [0.9.0] - 2026-12-21
 
 Calculation engine `barefoot-dive-engine-0.4.0`, unchanged from 0.8.0: schedules and gas use are identical.
