@@ -28,10 +28,11 @@ A successful Cloudflare build from `main` promotes the resulting Worker version.
 
 The app was served as Barefoot Dive at `barefootdive.app` by a Worker named `barefoot-dive`. The owner makes the move in Cloudflare, in this order:
 
-1. Disconnect Workers Builds from `barefoot-dive` before this configuration reaches `main`. While that connection exists, Workers Builds replaces the Worker name in `wrangler.jsonc` with `barefoot-dive`, so a build from `main` would deploy the new domain settings to the old Worker.
-2. Connect Workers Builds to `barefoot-planner` with the settings above, then merge and verify `planner.barefootdive.app`.
-3. Leave `barefoot-dive` serving `barefootdive.app` and `www.barefootdive.app` until the family site takes those domains. A Custom Domain belongs to one Worker at a time.
-4. The family site must serve its own `/sw.js` on both domains from the moment it takes them. That script replaces the old app's service worker, clears its caches, unregisters, and reloads open pages. Without it, returning visitors keep seeing the cached Barefoot Dive app, and a missing `/sw.js` does not remove it. The script lives in the family site's repository.
+1. Disconnect Workers Builds from `barefoot-dive` before this configuration reaches `main`. While that connection exists, Workers Builds replaces the Worker name in `wrangler.jsonc` with `barefoot-dive`, so a build from `main` would deploy the new domain settings to the old Worker and remove its current domains.
+2. Merge this configuration to `main`. Nothing deploys while no Worker is connected.
+3. Create the `barefoot-planner` Worker from the repository with the settings above, which builds `main`, and verify `planner.barefootdive.app`. Do not connect it before the merge: an automated Wrangler deploy takes over a Custom Domain that another Worker holds, so a build of the old `main` would move `barefootdive.app` to the new Worker.
+4. Leave `barefoot-dive` serving `barefootdive.app` and `www.barefootdive.app` until the family site takes those domains. A Custom Domain belongs to one Worker at a time.
+5. The family site must serve its own `/sw.js` on both domains from the moment it takes them. That script replaces the old app's service worker, clears its caches, unregisters, and reloads open pages. Without it, returning visitors keep seeing the cached Barefoot Dive app, and a missing `/sw.js` does not remove it. The script lives in the family site's repository.
 
 Browsers keep saved data per address. Tank Bank records, saved plans, and preferences saved at `barefootdive.app` stay in the browser under that address and do not appear at `planner.barefootdive.app`. An installed copy of the old app must be replaced by installing from the new address.
 
