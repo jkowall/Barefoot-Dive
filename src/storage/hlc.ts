@@ -11,8 +11,8 @@ const MAX_COUNTER = 0xffff;
 export type HlcParts = { readonly ms: number; readonly counter: number; readonly deviceId: string };
 
 export function parseHlc(value: string): HlcParts | undefined {
-  const match = HLC_PATTERN.exec(value);
-  return match === null ? undefined : { ms: Number(match[1]), counter: Number.parseInt(match[2], 16), deviceId: match[3] };
+  if (!HLC_PATTERN.test(value)) return undefined;
+  return { ms: Number(value.slice(0, 13)), counter: Number.parseInt(value.slice(14, 18), 16), deviceId: value.slice(19) };
 }
 
 /** A counter past its maximum carries into the next millisecond, which keeps the order strict. */

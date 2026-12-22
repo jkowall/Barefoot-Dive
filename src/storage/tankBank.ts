@@ -15,7 +15,7 @@ type TankEntries = readonly StoredEntry<TankRecord>[];
 const loadedRecords = (entries: TankEntries): TankRecord[] => entries.flatMap((entry) => entry.valid ? [clone(entry.record)] : []);
 
 /** Values that are only safe together: a change to one sets them all, so none is left from another device. */
-const TOGETHER: readonly (readonly (keyof TankDraft)[])[] = [["name"], ["role"], ["waterVolumeL", "workingPressureBar"], ["gas", "maximumPPO2", "currentPressureBar", "minimumPressureBar"]];
+const TOGETHER: readonly (readonly (keyof TankDraft)[])[] = [["name"], ["role"], ["waterVolumeL", "workingPressureBar", "gas", "maximumPPO2", "currentPressureBar", "minimumPressureBar"]];
 
 function changedDraft(record: TankRecord, draft: Partial<TankDraft>, opened: TankDraft): Partial<TankDraft> {
   const pick = (from: Partial<TankDraft>, keys: readonly (keyof TankDraft)[]) => Object.fromEntries(keys.map((key) => [key, from[key]]));
@@ -40,6 +40,8 @@ export class TankBankStore {
     };
   }
   private load(): StorageResult<TankEntries> { return this.source.read(); }
+  /** Whether the last change made here is stored for good. Ask right after making it, and before saying that it is saved. */
+  public stored(): Promise<boolean> { return this.source.stored?.() ?? Promise.resolve(true); }
   /** Writes `next`; failures leave storage untouched and report the loaded quarantine, success reports the written one. */
   private commit<T>(next: TankEntries, loadedDiagnostics: readonly StorageDiagnostic[], value: T): StorageResult<T> {
     const invalid = next.flatMap((entry) => entry.valid ? cylinderIssues(entry.record) : []);

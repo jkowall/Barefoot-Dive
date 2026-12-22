@@ -31,6 +31,8 @@ export class SavedPlansStore {
     };
     this.copy = this.source.shared ? (value) => value : clone;
   }
+  /** Whether the last change made here is stored for good. Ask right after making it, and before saying that it is saved. */
+  public stored(): Promise<boolean> { return this.source.stored?.() ?? Promise.resolve(true); }
   private load(): StorageResult<SavedPlanRecord[]> { const result = this.source.read(); return result.ok ? { ok: true, value: result.value.map(this.copy), diagnostics: result.diagnostics } : result; }
   private save(records: readonly SavedPlanRecord[]): StorageResult<SavedPlanRecord[]> { const result = this.source.write(records); return result.ok ? { ok: true, value: records.map(this.copy), diagnostics: result.diagnostics } : result; }
   private missing(id: string): StorageResult<never> { return { ok: false, error: { code: "STORAGE_INVALID", key: SAVED_PLANS_KEY, message: `Saved plan ${id} was not found.` }, diagnostics: [] }; }

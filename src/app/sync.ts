@@ -25,6 +25,10 @@ export type Sync = {
   readonly begin: (accountId: string, replace: boolean) => void;
   /** Syncs now. Does nothing on a device that never started. */
   readonly now: () => void;
+  /** The browser signs out: a sync under way ends, and applies nothing more. */
+  readonly stop: () => void;
+  /** The diver said that what was changed under another account belongs to this one. */
+  readonly claim: (accountId: string) => void;
 };
 
 export function useSync(library: Library | undefined): Sync {
@@ -36,7 +40,11 @@ export function useSync(library: Library | undefined): Sync {
   useEffect(() => {
     if (!supported || library?.database === undefined) return;
     const { database } = library;
-    const progress = () => { database.overview().then(setOverview, () => undefined); };
+    const show = () => { database.overview().then(setOverview, () => undefined); };
+    const progress = () => {
+      show();
+      library.syncChanged();
+    };
     const current = createSyncService({
       store: database, call: createSyncCall(), session: createAccountClient().session, exclusive: browserLock, changed: library.arrived, progress, onStatus: setStatus,
       visible: () => document.visibilityState === "visible",
@@ -49,11 +57,11 @@ export function useSync(library: Library | undefined): Sync {
     const onOnline = () => current.returned();
     const stop = library.subscribe((event) => {
       if (event.kind === "written") current.written();
-      progress();
+      show();
     });
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
-    progress();
+    show();
     void current.now();
     return () => {
       stop();
@@ -66,14 +74,16 @@ export function useSync(library: Library | undefined): Sync {
 
   const begin = useCallback((accountId: string, replace: boolean) => { void service.current?.begin(accountId, replace); }, []);
   const now = useCallback(() => { void service.current?.now(); }, []);
-  return { supported, status, ...(overview === undefined ? {} : { overview }), syncs: overview?.state !== undefined, begin, now };
+  const stop = useCallback(() => { service.current?.stop(); }, []);
+  const claim = useCallback((accountId: string) => { void library?.database?.claim(accountId).then(() => service.current?.now(), () => undefined); }, [library]);
+  return { supported, status, ...(overview === undefined ? {} : { overview }), syncs: overview?.state !== undefined, begin, now, stop, claim };
 }
 
 /** Whether something waits for the diver: a sign-in, a choice, or records that are missing somewhere. */
 export function needsAttention({ syncs, status, overview }: Sync): boolean {
   if (!syncs) return false;
   const { outcome } = status;
-  return outcome === "signed-out" || outcome === "other-account" || outcome === "storage" || (overview?.held.length ?? 0) > 0 || (overview?.refused.length ?? 0) > 0;
+  return outcome === "signed-out" || outcome === "other-account" || outcome === "storage" || outcome === "clock" || (overview?.unclaimed ?? 0) > 0 || (overview?.held.length ?? 0) > 0 || (overview?.refused.length ?? 0) > 0;
 }
 
 /** The Account row's second line on a device that syncs. Undefined leaves it to the sign-in state. */

@@ -109,6 +109,7 @@ export function TankBankPage({
   const [editing, setEditing] = useState<{ id?: string; opened?: TankRecord; draft: TankBankDraftState }>();
   const [completion, setCompletion] = useState<{ readonly revision: number; readonly label: string; readonly description: string }>();
   const [errors, setErrors] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<TankRecord>();
   const [quarantined, setQuarantined] = useState<readonly StorageDiagnostic[]>([]);
   const [readError, setReadError] = useState<StorageDiagnostic>();
@@ -153,8 +154,8 @@ export function TankBankPage({
     refresh();
     return true;
   };
-  const save = () => {
-    if (!editing) return;
+  const save = async () => {
+    if (!editing || saving) return;
     const nextErrors = validateTankBankDraft(editing.draft);
     setErrors(nextErrors);
     if (nextErrors.length) return;
@@ -167,6 +168,11 @@ export function TankBankPage({
         )
       : store.create(toTankDraft(editing.draft));
     if (mutate(result)) {
+      // What was typed stays on screen until it is stored: the app says it when it could not be.
+      setSaving(true);
+      const isStored = await store.stored();
+      setSaving(false);
+      if (!isStored) return;
       setCompletion((current) => ({
         revision: (current?.revision ?? 0) + 1,
         label: editing.id ? "Cylinder updated locally" : "Cylinder saved locally",

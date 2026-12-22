@@ -14,10 +14,12 @@ export type SyncResult = {
     | "other-account"
     /** This device could not store or read its records. */
     | "storage"
+    /** This device's clock is ahead, and only the diver can set it. */
+    | "clock"
     | "account-changed" | "signed-out" | "rate-limited" | "off" | "offline" | "server" | "stopped";
 };
 
-export type SyncStore = Pick<RecordDatabase, "beginAccount" | "retryHeld" | "nextBatch" | "applyPage" | "refuse" | "renewDevice" | "finished" | "overview">;
+export type SyncStore = Pick<RecordDatabase, "beginAccount" | "retryHeld" | "nextBatch" | "applyPage" | "refuse" | "renewDevice" | "repairClock" | "finished" | "overview">;
 
 export type SyncRunOptions = {
   readonly store: SyncStore;
@@ -48,16 +50,18 @@ async function run({ store, call, accountId, replace = false, changed, progress 
   await changed(await store.retryHeld());
 
   let renewed = false;
+  let repaired = false;
   for (;;) {
     if (stopped()) return { kind: "stopped" };
     const batch = await store.nextBatch(accountId);
     // Another tab gave this device to another account meanwhile.
     if (batch === undefined) return { kind: "account-changed" };
     const result = await call(batch);
+    if (stopped()) return { kind: "stopped" };
     switch (result.kind) {
       case "page": {
-        const applied = await store.applyPage(batch, result.page);
-        if (applied === "dropped") return { kind: "account-changed" };
+        const applied = await store.applyPage(batch, result.page, stopped);
+        if (applied === "dropped") return { kind: stopped() ? "stopped" : "account-changed" };
         await changed(applied);
         progress();
         if (result.page.more || (await store.overview()).waiting > 0) break;
@@ -73,6 +77,11 @@ async function run({ store, call, accountId, replace = false, changed, progress 
         if (renewed) return { kind: "server" };
         renewed = true;
         await store.renewDevice();
+        break;
+      case "clock-ahead":
+        // The clock was set right since: the changes made before get a stamp of now, once.
+        if (repaired || !(await store.repairClock(accountId, result.now))) return { kind: "clock" };
+        repaired = true;
         break;
       default:
         return { kind: result.kind };

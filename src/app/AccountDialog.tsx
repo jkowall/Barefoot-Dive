@@ -110,7 +110,7 @@ function failureNotice(failure: AccountFailure): Notice {
  * full-page navigation to the Worker; every other action is a request that changes the account on
  * the server and nothing on this device.
  */
-function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, hasUnsavedWork: () => boolean, headingRef: RefObject<HTMLHeadingElement | null>) {
+function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, hasUnsavedWork: () => boolean, settled: () => Promise<void>, headingRef: RefObject<HTMLHeadingElement | null>) {
   const [view, setView] = useState<View>({ kind: "checking", again: false });
   const [busy, setBusy] = useState(false);
   /** The session the delete confirmation was opened for. It closes if the view shows another. */
@@ -190,9 +190,11 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
     setBusy(false);
   };
 
-  const leave = ({ provider, linkTo }: SignIn) => {
+  const leave = async ({ provider, linkTo }: SignIn) => {
     setLeavingFor(undefined);
     setBusy(true);
+    // What was just saved may still be on its way to the database.
+    await settled();
     window.location.assign(startUrl(provider, linkTo));
   };
   /**
@@ -201,7 +203,7 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
    */
   const signIn = (provider: Provider, linkTo?: string) => {
     if (hasUnsavedWork()) setLeavingFor({ provider, linkTo });
-    else leave({ provider, linkTo });
+    else void leave({ provider, linkTo });
   };
 
   /** Leaves nothing of this visit for the next. */
@@ -231,7 +233,7 @@ export function AccountDialog({ open, sync, library, hasUnsavedWork, onClose, on
   readonly onStatus: (status: AccountStatus) => void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const account = useAccount(open, onStatus, hasUnsavedWork, headingRef);
+  const account = useAccount(open, onStatus, hasUnsavedWork, async () => library?.settled(), headingRef);
   const { view, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act } = account;
   /** The account the question about another account's records was asked for. */
   const [replacingFor, setReplacingFor] = useState<string>();
@@ -261,7 +263,8 @@ export function AccountDialog({ open, sync, library, hasUnsavedWork, onClose, on
         if (view.kind !== "signed-in") return;
         const shown = view.sessionId;
         setConfirmingFor(undefined);
-        void act(() => client.deleteAccount(shown), () => ({ tone: "info", text: ACTION_MESSAGES.deleted }));
+        sync.stop();
+        void act(() => client.deleteAccount(shown), () => ({ tone: "info", text: ACTION_MESSAGES.deleted })).then(sync.now);
       }}
       open={open && view.kind === "signed-in" && confirmingFor === view.sessionId}
       title={ACCOUNT.confirmTitle}
@@ -281,7 +284,7 @@ export function AccountDialog({ open, sync, library, hasUnsavedWork, onClose, on
       body={ACCOUNT.leaveBody}
       confirmLabel={ACCOUNT.leaveLabel}
       onCancel={() => setLeavingFor(undefined)}
-      onConfirm={() => { if (leavingFor !== undefined) account.leave(leavingFor); }}
+      onConfirm={() => { if (leavingFor !== undefined) void account.leave(leavingFor); }}
       open={open && leavingFor !== undefined && (view.kind === "signed-out" || (view.kind === "signed-in" && leavingFor.linkTo === view.sessionId))}
       title={ACCOUNT.leaveTitle}
     />
@@ -399,7 +402,10 @@ function AccountPanel({ account, sync, library, onAskReplace }: {
           </div>
 
           <div className="bf-account__buttons">
-            <Button disabled={busy} onClick={() => void act(() => client.signOut(view.sessionId), () => ({ tone: "info", text: ACTION_MESSAGES.signedOut }))} variant="secondary">{ACCOUNT.signOut}</Button>
+            <Button disabled={busy} onClick={() => {
+              sync.stop();
+              void act(() => client.signOut(view.sessionId), () => ({ tone: "info", text: ACTION_MESSAGES.signedOut })).then(sync.now);
+            }} variant="secondary">{ACCOUNT.signOut}</Button>
             <Button disabled={busy} icon={<DeleteIcon />} onClick={() => setConfirmingFor(view.sessionId)} variant="destructive">{ACCOUNT.deleteButton}</Button>
           </div>
           <p className="bf-field__hint">{ACCOUNT.signOutNote}</p>

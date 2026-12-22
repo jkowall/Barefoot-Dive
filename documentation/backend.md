@@ -87,6 +87,7 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 - **Limits.** 200 changes and 1,500,000 bytes a call. A saved plan's body can hold 1,000,000 bytes, any other 65,536. D1 holds at most 2,000,000 bytes in a row or a bound value. Saved plans travel compressed: the largest plan measured, a cave plan of 1.85 MB, takes about 580,000 bytes that way. An entry that cannot be stored is named in a 422 `entry-refused` with the reason, and nothing of the push is stored.
 - **Deletions reach the server.** Storing one removes that record's earlier versions, and for a saved plan its state. A live version sent afterwards is counted as accepted and not stored.
 - **Pushing twice** stores nothing twice. A version that reuses a stored key with other content is refused with 409 and the conflicting keys, and nothing of the push is stored.
+- **Clocks.** A push with a stamp more than ten minutes after the server's time is refused with 409 `clock-ahead` and the server's time, and nothing of it is stored. That is the one thing the server reads from a stamp.
 - **Pages.** Every answer is a page of other devices' versions after the cursor: at most 100, and at most 4,000,000 bytes of bodies unless one version alone is larger. `more` says that another page waits. A page leaves out only what the same request carried.
 - Lookups go by the table's key or an index. The tests check each plan on Node's SQLite; D1's own plans have not been read.
 

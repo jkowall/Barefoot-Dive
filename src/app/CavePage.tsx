@@ -573,7 +573,7 @@ export default function CavePage({
     if (view === "setup") setCompletion(undefined);
     onSessionChange((current) => ({ ...current, view }));
   };
-  const save = (title: string) => {
+  const save = async (title: string) => {
     if (!plans || !calculated || !calculatedIsCurrent) return;
     const saved = plans.create({
       title,
@@ -592,8 +592,9 @@ export default function CavePage({
     }));
     else {
       setSaveOpen(false);
-      showCompletion("Cave snapshot saved locally", `${title} is now available in Saved plans.`);
       onStorageChange?.();
+      // The app says it when a plan could not be stored after all.
+      if (await plans.stored()) showCompletion("Cave snapshot saved locally", `${title} is now available in Saved plans.`);
     }
   };
 

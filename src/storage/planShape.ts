@@ -1,20 +1,26 @@
 /**
  * Checks a saved plan from another device in full. A plan this app saved itself is read with the
  * lighter check in schema.ts. One that arrives must have every part the app shows, or opening it
- * could show a schedule with a part missing.
+ * could show a schedule with a part missing. The parts must agree with each other too: a schedule
+ * with a gap, or stops that are not in it, would look like any other.
  */
 import { isFiniteNumber, isObject } from "./codec";
 import { cylinderIssues, isSavedPlan } from "./schema";
+import type { DivePlan } from "../domain/types";
 
 type Check = (value: unknown) => boolean;
 const text: Check = (value) => typeof value === "string";
 const flag: Check = (value) => typeof value === "boolean";
 const number: Check = isFiniteNumber;
+const amount: Check = (value) => isFiniteNumber(value) && value >= 0;
 const optional = (check: Check): Check => (value) => value === undefined || check(value);
 const oneOf = (...values: readonly unknown[]): Check => (value) => values.includes(value);
+const both = (first: Check, second: Check): Check => (value) => first(value) && second(value);
 const list = (check: Check): Check => (value) => Array.isArray(value) && value.every(check);
 const shape = (fields: Readonly<Record<string, Check>>): Check => (value) => isObject(value) && Object.entries(fields).every(([name, check]) => check(value[name]));
 
+/** Those of the ZHL-16C model. */
+const COMPARTMENTS = 16;
 const mode = oneOf("oc", "ccr");
 const environment = oneOf("open-water", "cave");
 const gas = shape({ id: text, name: text, oxygen: number, helium: number, role: text, switchDepthM: optional(number), cylinderId: optional(text), maximumPPO2: optional(number) });
@@ -23,9 +29,10 @@ const diagnostic = shape({
   code: text, message: text, severity: oneOf("info", "warning", "error"), field: optional(text), runtimeSeconds: optional(number), depthM: optional(number), actual: optional(number), limit: optional(number),
   gasId: optional(text), cylinderId: optional(text), depthMentions: optional(list(shape({ valueM: number, rounding: oneOf("nearest", "up", "down") }))),
 });
-const tissues = shape({ modelId: text, modelVersion: text, compartments: list(shape({ nitrogenBar: number, heliumBar: number })) });
+const tissues = shape({ modelId: text, modelVersion: text, compartments: both(list(shape({ nitrogenBar: amount, heliumBar: amount })), (value) => (value as readonly unknown[]).length === COMPARTMENTS) });
 const segment = shape({
-  id: text, kind: text, startRuntimeSeconds: number, durationSeconds: number, startDepthM: number, endDepthM: number, gasId: text, gasName: text, setpointBar: optional(number), heldSetpointBar: optional(number),
+  id: text, kind: oneOf("descent", "bottom", "ascent", "stop", "gas-switch", "setpoint-switch", "penetration", "exit", "bailout"),
+  startRuntimeSeconds: amount, durationSeconds: amount, startDepthM: amount, endDepthM: amount, gasId: text, gasName: text, setpointBar: optional(number), heldSetpointBar: optional(number),
   gf: number, ceilingDepthM: number, tissuesAfter: tissues,
 });
 const ledgerEntry = shape({
@@ -34,12 +41,31 @@ const ledgerEntry = shape({
   gasOnly: optional(flag), requiredVolumeL: optional(number), preBailoutDeductionL: optional(number),
   reserveCrossing: optional(shape({ runtimeSeconds: number, depthM: number, expectedPressureBar: number, requiredPressureBar: number })),
 });
-const plan: Check = shape({
-  id: text, mode, environment, segments: list(segment), stops: list(shape({ depthM: number, durationSeconds: number, gasId: text, gasName: text })), finalTissues: tissues,
+const planParts: Check = shape({
+  id: text, mode, environment, segments: list(segment), stops: list(shape({ depthM: amount, durationSeconds: amount, gasId: text, gasName: text })), finalTissues: tissues,
   metadata: shape({ engineVersion: text, modelId: text, coefficientSet: text, coefficientHash: text, conventionId: text, conventionVersion: text, validationStatus: text, assumptionsHash: text }),
-  summary: shape({ runtimeSeconds: number, ttsSeconds: number, decompressionSeconds: number, maximumDepthM: number, firstStopDepthM: optional(number) }),
+  summary: shape({ runtimeSeconds: amount, ttsSeconds: amount, decompressionSeconds: amount, maximumDepthM: amount, firstStopDepthM: optional(amount) }),
   gasLedger: list(ledgerEntry), diagnostics: list(diagnostic), safetyStatus: oneOf("calculated", "unsafe"), bailoutPlan: optional((value) => plan(value)),
 });
+// The summary names the depth that was planned, which a route need not reach.
+const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
+/** The schedule runs from the surface to its end without a gap, and the stops and the summary say what it does. */
+function agrees({ segments, stops, summary }: Pick<DivePlan, "segments" | "stops" | "summary">): boolean {
+  let time = 0;
+  let depth = 0;
+  let deepest = 0;
+  for (const segment of segments) {
+    if (!near(segment.startRuntimeSeconds, time) || !near(segment.startDepthM, depth)) return false;
+    time = segment.startRuntimeSeconds + segment.durationSeconds;
+    depth = segment.endDepthM;
+    deepest = Math.max(deepest, segment.startDepthM, segment.endDepthM);
+  }
+  const stopped = stops.reduce((sum, stop) => sum + stop.durationSeconds, 0);
+  return segments.length > 0 && near(summary.runtimeSeconds, time) && deepest <= summary.maximumDepthM + 1e-3 && near(summary.decompressionSeconds, stopped)
+    && stops.every((stop) => segments.some((segment) => segment.gasId === stop.gasId && segment.gasName === stop.gasName && near(segment.endDepthM, stop.depthM)))
+    && (stops.length === 0 ? true : near(summary.firstStopDepthM ?? -1, stops[0].depthM));
+}
+const plan: Check = both(planParts, (value) => agrees(value as DivePlan));
 const settings = shape({
   gfLow: number, gfHigh: number, descentRateMPerMinute: number, ascentRateMPerMinute: number, decoAscentRateMPerMinute: number, stopIncrementM: number, lastStopDepthM: number, stopTimeQuantumSeconds: number,
   minimumPPO2: number, maximumBottomPPO2: number, maximumDecoPPO2: number, conventionId: text,
@@ -59,11 +85,21 @@ const closedCircuit = shape({
   diluentBailout: optional(flag), diluentPreBailoutUseL: optional(number), bailoutTriggerSecondsAtDepth: optional(number), bailoutRmvMode: optional(text), bailoutRmvSwitchSeconds: optional(number), problemSolvingTimeSeconds: optional(number),
 });
 const diveInput: Check = (value) => isObject(value) && baseInput(value) && (value.mode === "oc" ? openCircuit(value) : value.mode === "ccr" && closedCircuit(value));
-const caveInput = shape({ mode, dive: diveInput, route: list(isObject), reserve: isObject, scenarios: optional(list(isObject)) });
+const leg = shape({
+  id: text, startDepthM: amount, endDepthM: amount, durationSeconds: amount, distanceM: amount, propulsion: oneOf("fins", "scooter", "tow"), accessibleCylinderIds: list(text),
+  stageAction: optional(oneOf("none", "drop", "recover")), stageCylinderId: optional(text),
+});
+const scenarioKind = oneOf("oc-lost-gas", "lost-buddy", "scooter-failure", "stage-failure", "ccr-loop-failure");
+const caveInput = shape({
+  mode, dive: diveInput, route: list(leg), reserve, turnPressureBar: optional(number), turnTimeSeconds: optional(number), maximumPenetrationDistanceM: optional(number), maximumPenetrationTimeSeconds: optional(number),
+  scenarios: optional(list(shape({ kind: scenarioKind, targetLegId: optional(text), targetDistanceM: optional(number) }))),
+});
 const caveResult = shape({
   experimental: oneOf(true), base: plan, route: shape({ penetrationDistanceM: number, exitDistanceM: number, penetrationTimeSeconds: number, exitTimeSeconds: number, runtimeSeconds: number }),
-  exitTimeline: list(isObject), gasLedger: list(ledgerEntry), limitingResource: text, reserveMarginL: number,
-  scenarios: list(shape({ kind: text, plan: optional(plan), diagnostics: list(diagnostic), safe: flag })),
+  exitTimeline: list(leg), gasLedger: list(ledgerEntry), limitingResource: oneOf("turn-pressure", "penetration-distance", "penetration-time", "gas", "none"), reserveMarginL: number,
+  limitingCylinderId: optional(text), turnPressureBar: optional(number), turnCylinderId: optional(text), minimumRequiredAtTurnPressureBar: optional(number), turnTimeSeconds: optional(number),
+  maximumPermittedPenetrationDistanceM: optional(number), maximumPermittedPenetrationTimeSeconds: optional(number),
+  scenarios: list(shape({ kind: scenarioKind, targetLegId: optional(text), plan: optional(plan), diagnostics: list(diagnostic), safe: flag })),
 });
 
 const PARTS: Readonly<Record<string, Check>> = {

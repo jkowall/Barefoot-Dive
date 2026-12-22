@@ -15,11 +15,12 @@ import type { Env } from "./env";
 import { error, isSameOrigin, json, readJson } from "./http";
 import { currentSession } from "./sessions";
 import { authEnabled, withinLimit, type Deps } from "./auth";
-import { ACCOUNT_HEADER, MAX_CHANGES_PER_PUSH, MAX_REQUEST_BYTES, PULL_PAGE, PULL_PAGE_BYTES, SYNC_KINDS, TOMBSTONE_KINDS, maxBodyBytes } from "../src/sync/transport";
+import { parseHlc } from "../src/storage/hlc";
+import { ACCOUNT_HEADER, MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, MAX_REQUEST_BYTES, PULL_PAGE, PULL_PAGE_BYTES, SYNC_KINDS, TOMBSTONE_KINDS, maxBodyBytes } from "../src/sync/transport";
 import type { PushedChange, SyncKind, SyncPage, SyncRequest, VersionKey } from "../src/sync/transport";
 
 const ID_PATTERN = /^[A-Za-z0-9_:.-]{1,128}$/;
-/** Format check only; the server does not interpret the clock. */
+/** Format check only. The one thing the server asks of a stamp is that it is not ahead of its own clock. */
 const HLC_PATTERN = /^[0-9A-Za-z:._-]{1,64}$/;
 
 /** What is wrong with a request: a code for its shape, or the one entry that cannot be stored and why. */
@@ -173,6 +174,9 @@ export async function routeSync(request: Request, env: Env, path: string[], deps
   }
 
   if (parsed.changes.length > 0) {
+    // Such a change would win over every later one until its time came, and every device that knows
+    // better would refuse it. The device keeps it, and gives it another stamp once its clock is right.
+    if (parsed.changes.some(({ hlc }) => (parseHlc(hlc)?.ms ?? 0) > now + MAX_AHEAD_MS)) return json({ error: "clock-ahead", now }, 409);
     const repeated = repeatedKeys(parsed);
     if (repeated.length > 0) return json({ error: "conflicting-version", conflicts: repeated }, 409);
     const conflicts = await conflictingVersions(env, session.userId, parsed);

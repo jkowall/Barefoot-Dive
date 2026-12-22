@@ -23,7 +23,7 @@ describe("merging a record", () => {
         // Clocks that are wrong, and often the same.
         const stamp = nextHlc(last.get(device), 1_000 + random(4), device);
         last.set(device, stamp);
-        const changes: Values[] = [{ name: `n${random(5)}` }, { gas: { currentPressureBar: random(200) } }, { archive: { archived: random(2) === 1 } }, { name: `m${step}`, size: { waterVolumeL: random(20) } }];
+        const changes: Values[] = [{ name: `n${random(5)}` }, { fill: { currentPressureBar: random(200) } }, { archive: { archived: random(2) === 1 } }, { name: `m${step}`, role: `r${random(5)}` }];
         versions.push(random(12) === 0 ? { kind: "cylinder", id: "c", fields: {}, deleted: stamp } : version(changes[random(4)], stamp));
       }
       const expected = held(merged(versions));
@@ -36,7 +36,7 @@ describe("merging a record", () => {
 
   it("keeps edits of two parts, and of one part the later edit", () => {
     const base = version(cylinderValues(record), unknownTime("a"));
-    const row = merged([base, version({ name: "Left" }, formatHlc(5, 0, "a")), version({ gas: { ...cylinderValues(record).gas as object, currentPressureBar: 120 } }, formatHlc(6, 0, "b")), version({ name: "Right" }, formatHlc(4, 0, "b"))]);
+    const row = merged([base, version({ name: "Left" }, formatHlc(5, 0, "a")), version({ fill: { ...cylinderValues(record).fill as object, currentPressureBar: 120 } }, formatHlc(6, 0, "b")), version({ name: "Right" }, formatHlc(4, 0, "b"))]);
     expect(cylinderOf(row)).toMatchObject({ name: "Left", currentPressureBar: 120 });
   });
 
@@ -60,14 +60,20 @@ describe("merging a record", () => {
 
 describe("reading a body from another device", () => {
   const now = 1_000_000;
+  const fill = cylinderValues(record).fill as object;
   const read = (values: Values, ms = 5) => readBody("cylinder", writeBody(stamped(values, formatHlc(ms, 0, "a"))), now);
   it("takes what this app writes", () => {
     expect(read(JSON.parse(JSON.stringify(cylinderValues(record))) as Values)).toHaveProperty("fields");
   });
   it.each([
-    ["oxygen as text", { gas: { ...(cylinderValues(record).gas as object), gas: { ...record.gas, oxygen: "0.21" } } }],
-    ["fractions over one", { gas: { ...(cylinderValues(record).gas as object), gas: { ...record.gas, oxygen: 0.9, helium: 0.9 } } }],
-    ["a pressure without its gas", { gas: { currentPressureBar: 5, maximumPPO2: 1.4 } }],
+    ["oxygen as text", { fill: { ...fill, gas: { ...record.gas, oxygen: "0.21" } } }],
+    ["fractions over one", { fill: { ...fill, gas: { ...record.gas, oxygen: 0.9, helium: 0.9 } } }],
+    ["a pressure without its gas", { fill: { currentPressureBar: 5, maximumPPO2: 1.4 } }],
+    ["no oxygen", { fill: { ...fill, gas: { ...record.gas, oxygen: 0, helium: 1 } } }],
+    ["more pressure than the cylinder is made for", { fill: { ...fill, currentPressureBar: 240 } }],
+    ["a pressure below the least to keep", { fill: { ...fill, currentPressureBar: 20 } }],
+    ["a cylinder of no size", { fill: { ...fill, waterVolumeL: 0 } }],
+    ["a switch deeper than the gas may be breathed", { fill: { ...fill, maximumPPO2: 1.6, gas: { ...record.gas, oxygen: 0.5, role: "deco", switchDepthM: 30 } } }],
     ["a field that is not known", { color: "red" }],
   ])("keeps aside %s", (_name, values) => {
     expect(read(values)).toBe("invalid");
