@@ -18,6 +18,8 @@ The workspace keeps the selected task, inputs, result, warnings, and next action
 
 Inputs in the Tools workspace are per-session and ephemeral. Each tool retains its own canonical inputs while the user switches tools or primary workspaces. Reloading the app resets them. They are not a saved plan, a Tank Bank record, or a cloud backup.
 
+A calculated value is never green, whatever it is. Results use neutral text; CNS at or above 100% uses the warning color, and an Emergency Gas cylinder that falls short uses the danger color on Margin and Cylinder check.
+
 ## Simple calculations and Emergency Gas
 
 MOD, Best Mix, END, Gas Density, PPO2, SAC / RMV, Gas Duration, Cylinder Gas, and CNS are simple calculations. Their results are live, local decision support and should make stale assumptions visible when an input or policy version changes.
