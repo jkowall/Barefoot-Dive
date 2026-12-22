@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { moreAction, openRows } from "./choose";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
@@ -38,7 +39,7 @@ test("Plan Review shows the reserve margin in neutral text", async ({ page }) =>
   const neutral = await textColor(page);
   await expect(page.locator(".bf-plan-status")).toHaveText("Current");
   await expect(page.locator(".bf-plan-status")).toHaveCSS("color", neutral);
-  const backGas = page.locator(".bf-ledger tbody tr").first().locator("td").last();
+  const backGas = page.locator(".bf-ledger tbody tr").first().locator("td").nth(1);
   await expect(backGas).toHaveText("49.3 ft³ above reserve");
   await expect(backGas).toHaveCSS("color", neutral);
 });
@@ -47,7 +48,7 @@ test("a cylinder that runs into its reserve keeps its red status and no margin",
   await page.getByRole("spinbutton", { name: "Time at target depth (min)" }).fill("45");
   await page.getByRole("button", { name: "Calculate plan" }).click();
   await expect(metric(page, "Safety status")).toHaveAttribute("data-tone", "danger");
-  const backGas = page.locator('.bf-ledger tr[data-status="short"]').first().locator("td").last();
+  const backGas = page.locator('.bf-ledger tr[data-status="short"]').first().locator("td").nth(1);
   await expect(backGas).toHaveText("Short");
   await expect(backGas).not.toHaveCSS("color", await textColor(page));
 });
@@ -61,6 +62,7 @@ test("Cave Review statuses are neutral when no error is present", async ({ page 
 });
 
 test("delete and remove buttons are neutral with a bin icon", async ({ page }) => {
+  await openRows(page);
   const remove = page.getByRole("button", { name: "Remove", exact: true }).first();
   const neutral = await textColor(page);
   await expect(remove).toHaveCSS("color", neutral);
@@ -69,7 +71,7 @@ test("delete and remove buttons are neutral with a bin icon", async ({ page }) =
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("button", { name: "Save cylinder" }).click();
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await moreAction(page, "Delete");
   const dialog = page.getByRole("dialog", { name: "Delete this cylinder?" });
   const confirm = dialog.getByRole("button", { name: "Delete cylinder" });
   await expect(confirm).toHaveCSS("color", neutral);
