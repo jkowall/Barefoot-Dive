@@ -217,6 +217,53 @@ describe("routing and switches", () => {
     const browser = new Browser();
     expect((await browser.request("/api/nope")).status).toBe(404);
     expect((await browser.request("/api/auth/facebook/start")).status).toBe(404);
+    for (const path of ["/api/auth/session/more", "/api/auth/google/start/more", "/api//auth/session", "/api/auth/session/", "/api/account/sessions/a/b"]) {
+      expect((await browser.request(path)).status, path).toBe(404);
+    }
+  });
+
+  it("is off at every address but the app's own, and with an address that is no origin", async () => {
+    const ask = async (url: string, env: Env) => (await handle(new Request(url), env, { now: () => clock, fetch: fakeFetch })).json();
+    expect(await ask(`${ORIGIN}/api/health`, makeEnv())).toMatchObject({ accounts: true });
+    expect(await ask("https://barefoot-planner.example.workers.dev/api/health", makeEnv())).toEqual({ ok: true, accounts: false, sync: false, providers: [] });
+    expect(await ask("https://barefoot-planner.example.workers.dev/api/auth/session", makeEnv())).toEqual({ error: "accounts-disabled" });
+    for (const origin of [`${ORIGIN}/`, "http://planner.example", "httpfoo"]) expect(await ask(`${ORIGIN}/api/health`, makeEnv({ APP_ORIGIN: origin }))).toMatchObject({ accounts: false });
+    expect(await ask(`${ORIGIN}/api/health`, makeEnv({ APP_ORIGIN: "http://localhost:8787" }))).toMatchObject({ accounts: true });
+  });
+
+  it("starts no sign-in for another site, and leaves the limit and one under way alone", async () => {
+    let asked = 0;
+    const browser = new Browser(makeEnv({ AUTH_LIMITER: { limit: async () => { asked += 1; return { success: true }; } } }));
+    for (const headers of [{ "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" }, { "sec-fetch-site": "same-site", "sec-fetch-dest": "image" }, { "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" }]) {
+      const response = await browser.request("/api/auth/google/start", { headers: headers as Record<string, string> });
+      expect(outcome(response)).toBe("failed");
+      expect(response.headers.getSetCookie()).toEqual([]);
+    }
+    expect(asked).toBe(0);
+    const own = await browser.request("/api/auth/google/start", { headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "document" } });
+    expect(own.status).toBe(302);
+    expect(own.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  it("limits lookups of a session by address, and asks nothing for a browser that has none", async () => {
+    let asked = 0;
+    const browser = new Browser(makeEnv({ SESSION_LIMITER: { limit: async () => { asked += 1; return { success: false }; } } }));
+    expect((await browser.request("/api/auth/session")).status).toBe(200);
+    expect(asked).toBe(0);
+    browser.cookies.set("__Host-planner_session", "a".repeat(43));
+    expect((await browser.request("/api/auth/session")).status).toBe(429);
+    expect((await browser.request("/api/sync", { method: "POST", body: "{}" })).status).toBe(429);
+  });
+
+  it("takes no session of another Barefoot app, whose tokens are hashed without this app's name", async () => {
+    const env = makeEnv();
+    const browser = new Browser(env);
+    await browser.signInWithGoogle("g-1");
+    const token = "b".repeat(43);
+    const plain = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token))).toString("base64url");
+    await env.DB.prepare("INSERT INTO sessions (id, user_id, token_hash, client, created_at, last_seen_at, expires_at) SELECT 'theirs', user_id, ?, 'web', created_at, last_seen_at, expires_at FROM sessions").bind(plain).run();
+    browser.cookies.set("__Host-planner_session", token);
+    expect(await (await browser.request("/api/auth/session")).json()).toEqual({ signedIn: false });
   });
 });
 

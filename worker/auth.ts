@@ -33,9 +33,9 @@
  */
 import type { Env, RateLimit } from "./env";
 import { randomToken, sha256Base64Url, timingSafeEqual } from "./encoding";
-import { error, hostCookie, isSameOrigin, json, readCookie, readLimitedText, redirect } from "./http";
+import { error, hostCookie, isFromElsewhere, isSameOrigin, json, readCookie, readLimitedText, redirect } from "./http";
 import { appleIdentity, authorizeUrl, clientId, googleIdentity, isProviderName, type ProviderName } from "./providers";
-import { createSession, currentSession, type Session } from "./sessions";
+import { SESSION_COOKIE, createSession, currentSession, type Session } from "./sessions";
 
 export interface Deps {
   readonly now: () => number;
@@ -63,8 +63,25 @@ interface TransactionRow {
   created_at: number;
 }
 
+/** APP_ORIGIN when it is one: https, or http on this computer for local development. */
+function appOrigin(env: Env): { readonly host: string; readonly local: boolean } | null {
+  try {
+    const url = new URL(env.APP_ORIGIN);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    return url.origin === env.APP_ORIGIN && (url.protocol === "https:" || (local && url.protocol === "http:")) ? { host: url.host, local } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the request came to the app's own address. Wrangler shows a local Worker the live host, so there it is not asked. */
+export function isAppAddress(env: Env, host: string): boolean {
+  const app = appOrigin(env);
+  return app !== null && (app.local || app.host === host);
+}
+
 export function authEnabled(env: Env): boolean {
-  return env.AUTH_ENABLED === "true" && typeof env.APP_ORIGIN === "string" && env.APP_ORIGIN.startsWith("http");
+  return env.AUTH_ENABLED === "true" && appOrigin(env) !== null;
 }
 
 export async function withinLimit(limiter: RateLimit | undefined, key: string): Promise<boolean> {
@@ -76,6 +93,14 @@ export async function withinLimit(limiter: RateLimit | undefined, key: string): 
 function clientKey(request: Request): string {
   return request.headers.get("cf-connecting-ip") ?? "unknown";
 }
+
+/** Before a session is looked up: anyone can send a made-up cookie, and each lookup asks the database all three apps share. */
+export async function mayLookUp(request: Request, env: Env): Promise<boolean> {
+  return readCookie(request, SESSION_COOKIE) === null || withinLimit(env.SESSION_LIMITER, `session:${clientKey(request)}`);
+}
+
+/** Hashed with the app's name, as a session's token is (sessions.ts). */
+const bindingHash = (binding: string): Promise<string> => sha256Base64Url(`planner:oauth:${binding}`);
 
 /**
  * Where the browser lands after a sign-in, with a short outcome code the app can show. The
@@ -90,7 +115,7 @@ function backToApp(env: Env, outcome: string, cookies: string[]): Response {
  * A start that cannot go to the provider. Back to the app like a callback, but the transaction
  * cookie is left alone: it may belong to a sign-in another tab has under way.
  */
-function startRefused(env: Env, outcome: "unavailable" | "rate-limited" | "signed-out" | "session-changed"): Response {
+function startRefused(env: Env, outcome: "unavailable" | "rate-limited" | "signed-out" | "session-changed" | "failed"): Response {
   return redirect(`${env.APP_ORIGIN}/?account=${outcome}`);
 }
 
@@ -126,6 +151,9 @@ function names(shown: string | null, session: Session): boolean {
 }
 
 async function start(request: Request, env: Env, provider: ProviderName, deps: Deps): Promise<Response> {
+  // Only the app starts a sign-in. Another site could otherwise use up the visitor's rate limit, fill
+  // the shared table, or replace a sign-in under way.
+  if (isFromElsewhere(request)) return startRefused(env, "failed");
   const client = clientId(env, provider);
   if (client === null) return startRefused(env, "unavailable");
   if (!(await withinLimit(env.AUTH_LIMITER, `start:${clientKey(request)}`))) return startRefused(env, "rate-limited");
@@ -149,7 +177,7 @@ async function start(request: Request, env: Env, provider: ProviderName, deps: D
     env.DB.prepare("DELETE FROM oauth_transactions WHERE created_at < ?").bind(now - TRANSACTION_TTL_MS),
     env.DB.prepare(
       "INSERT INTO oauth_transactions (id_hash, provider, state, nonce, code_verifier, link_session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    ).bind(await sha256Base64Url(binding), provider, state, nonce, codeVerifier, linkSessionId, now),
+    ).bind(await bindingHash(binding), provider, state, nonce, codeVerifier, linkSessionId, now),
   ]);
 
   const location = authorizeUrl(env, provider, client, {
@@ -160,9 +188,7 @@ async function start(request: Request, env: Env, provider: ProviderName, deps: D
   // SameSite=None: Apple returns with a cross-site POST, which a Lax cookie would not accompany.
   // The cookie only names a single-use transaction; it grants nothing on its own.
   const cookie = hostCookie(OAUTH_COOKIE, binding, { maxAgeSeconds: TRANSACTION_TTL_MS / 1000, sameSite: "None" });
-  const headers = new Headers({ location, "cache-control": "no-store", "referrer-policy": "no-referrer" });
-  headers.append("set-cookie", cookie);
-  return new Response(null, { status: 302, headers });
+  return redirect(location, [cookie], 302);
 }
 
 /**
@@ -181,7 +207,7 @@ async function takeTransaction(
 ): Promise<TransactionRow | "expired" | "failed"> {
   const binding = readCookie(request, OAUTH_COOKIE);
   if (binding === null || !/^[A-Za-z0-9_-]{43}$/.test(binding)) return "expired";
-  const idHash = await sha256Base64Url(binding);
+  const idHash = await bindingHash(binding);
   const named = await env.DB.prepare("SELECT provider, state FROM oauth_transactions WHERE id_hash = ?")
     .bind(idHash)
     .first<Pick<TransactionRow, "provider" | "state">>();
@@ -322,6 +348,10 @@ async function deleteAccount(env: Env, session: Session): Promise<Response> {
 export async function routeAuth(request: Request, env: Env, path: string[], deps: Deps): Promise<Response | null> {
   const [area, first, second] = path;
   if (area !== "auth" && area !== "account") return null;
+  const isRoute = area === "auth"
+    ? path.length === (first !== undefined && isProviderName(first) ? 3 : 2)
+    : path.length === 1 || (first === "sessions" && path.length === 2) || path.length === 3;
+  if (!isRoute) return authEnabled(env) ? error(404, "not-found") : error(503, "accounts-disabled");
   const method = request.method;
 
   if (area === "auth" && first !== undefined && isProviderName(first)) {
@@ -337,6 +367,7 @@ export async function routeAuth(request: Request, env: Env, path: string[], deps
 
   // Every write below is cookie-authenticated, so it must come from the app's own origin.
   if (method !== "GET" && !isSameOrigin(request, env.APP_ORIGIN)) return error(403, "cross-origin");
+  if (!(await mayLookUp(request, env))) return error(429, "rate-limited");
   const now = deps.now();
   const session = await currentSession(env, request, now);
 

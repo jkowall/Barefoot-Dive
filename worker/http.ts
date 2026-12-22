@@ -1,10 +1,11 @@
 /** Response, cookie, and request-origin helpers for the API. */
 
-/** Headers on every API response. `public/_headers` covers static assets only, not Worker responses. */
+/** Headers on every API response, a redirect included. `public/_headers` covers static assets only, not Worker responses. */
 const API_HEADERS: Readonly<Record<string, string>> = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
+  "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
   "x-frame-options": "DENY",
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
 };
@@ -20,12 +21,12 @@ export function error(status: number, code: string, extraHeaders: HeadersInit = 
   return json({ error: code }, status, extraHeaders);
 }
 
-/** A 303 redirect back into the app, carrying any cookies to set. */
-export function redirect(location: string, cookies: readonly string[] = []): Response {
+/** A redirect, carrying any cookies to set: 303 back into the app, unless said otherwise. */
+export function redirect(location: string, cookies: readonly string[] = [], status: 302 | 303 = 303): Response {
   const headers = new Headers(API_HEADERS);
   headers.set("location", location);
   for (const cookie of cookies) headers.append("set-cookie", cookie);
-  return new Response(null, { status: 303, headers });
+  return new Response(null, { status, headers });
 }
 
 export function readCookie(request: Request, name: string): string | null {
@@ -58,6 +59,16 @@ export function hostCookie(name: string, value: string, options: CookieOptions):
  */
 export function isSameOrigin(request: Request, appOrigin: string): boolean {
   return request.headers.get("origin") === appOrigin;
+}
+
+/**
+ * Whether another site sent the browser here, or loads this address inside a page. Safari before
+ * 16.4 does not say, and then nothing is refused.
+ */
+export function isFromElsewhere(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  const purpose = request.headers.get("sec-fetch-dest");
+  return (site !== null && site !== "same-origin") || (purpose !== null && purpose !== "document");
 }
 
 /**

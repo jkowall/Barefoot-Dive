@@ -2,18 +2,21 @@
  * The Worker entry. Static assets are served by Workers Static Assets; this script runs first only
  * for /api/* (`assets.run_worker_first` in wrangler.jsonc).
  *
- * Sign-in and sync are off unless AUTH_ENABLED and SYNC_ENABLED are "true" (wrangler.jsonc).
+ * Sign-in and sync are off unless AUTH_ENABLED and SYNC_ENABLED are "true" (wrangler.jsonc), and off
+ * at every address but the app's own: another one would reach the same live database.
  */
 import type { Env } from "./env";
-import { authEnabled, routeAuth, type Deps } from "./auth";
+import { authEnabled, isAppAddress, routeAuth, type Deps } from "./auth";
 import { error, json } from "./http";
 import { clientId, PROVIDERS } from "./providers";
 import { routeSync, syncEnabled } from "./sync";
 
-export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
+export async function handle(request: Request, configured: Env, deps: Deps): Promise<Response> {
   const url = new URL(request.url);
-  if (url.pathname !== "/api" && !url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
-  const path = url.pathname.split("/").slice(2).filter((segment) => segment !== "");
+  if (url.pathname !== "/api" && !url.pathname.startsWith("/api/")) return configured.ASSETS.fetch(request);
+  const env: Env = isAppAddress(configured, url.host) ? configured : { ...configured, AUTH_ENABLED: "false" };
+  // An empty segment stays one, so that an address with one too many matches nothing.
+  const path = url.pathname.split("/").slice(2);
 
   try {
     if (path.length === 1 && path[0] === "health" && request.method === "GET") {

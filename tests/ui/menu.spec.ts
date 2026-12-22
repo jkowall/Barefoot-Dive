@@ -27,7 +27,10 @@ for (const [size, viewport] of [["phone", { width: 375, height: 812 }], ["tablet
       await page.reload();
       await expect(menuButton(page)).toHaveText("SR");
       await openSettings(page);
-      await expect(page.getByRole("button", { name: "Done" })).toBeFocused();
+      // On a phone Done is below the fold, so Settings opens at its start with the focus on its title.
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(size === "phone" ? settings.getByRole("heading", { name: "Settings" }) : settings.getByRole("button", { name: "Done" })).toBeFocused();
+      expect(await settings.evaluate((dialog) => dialog.scrollTop)).toBe(0);
       await name.fill("");
       await page.getByRole("button", { name: "Done" }).click();
       await expect(menuButton(page)).toHaveText("");

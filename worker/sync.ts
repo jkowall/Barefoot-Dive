@@ -14,7 +14,7 @@
 import type { Env } from "./env";
 import { error, isSameOrigin, json, readJson } from "./http";
 import { currentSession } from "./sessions";
-import { authEnabled, withinLimit, type Deps } from "./auth";
+import { authEnabled, mayLookUp, withinLimit, type Deps } from "./auth";
 import { parseHlc } from "../src/storage/hlc";
 import { ACCOUNT_HEADER, MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, MAX_REQUEST_BYTES, PULL_PAGE, PULL_PAGE_BYTES, SYNC_KINDS, TOMBSTONE_KINDS, maxBodyBytes } from "../src/sync/transport";
 import type { PushedChange, SyncKind, SyncPage, SyncRequest, VersionKey } from "../src/sync/transport";
@@ -160,6 +160,7 @@ export async function routeSync(request: Request, env: Env, path: string[], deps
   if (!isSameOrigin(request, env.APP_ORIGIN)) return error(403, "cross-origin");
 
   const now = deps.now();
+  if (!(await mayLookUp(request, env))) return error(429, "rate-limited");
   const session = await currentSession(env, request, now);
   if (session === null) return error(401, "signed-out");
   // Another tab can have signed in to another account since the client looked. The records in this

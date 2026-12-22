@@ -3,6 +3,9 @@
  * an HttpOnly `__Host-` cookie. A session lasts a fixed SESSION_DAYS from sign-in and can be revoked
  * one device at a time.
  *
+ * The three Barefoot apps share the sessions table. The app's name is part of what is hashed, so a
+ * token of another app's session, wherever it was taken from, names no session here.
+ *
  * Ending a session deletes its row and leaves the cookie, which then names nothing: a response that
  * cleared it could arrive after another tab had signed in, and would clear that newer session's
  * cookie instead (auth.ts, at the top).
@@ -22,6 +25,8 @@ export interface Session {
   readonly userId: string;
 }
 
+const tokenHash = (token: string): Promise<string> => sha256Base64Url(`planner:session:${token}`);
+
 interface SessionRow {
   id: string;
   user_id: string;
@@ -35,7 +40,7 @@ export async function createSession(env: Env, userId: string, now: number): Prom
   await env.DB.prepare(
     "INSERT INTO sessions (id, user_id, token_hash, client, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, 'web', ?, ?, ?)",
   )
-    .bind(id, userId, await sha256Base64Url(token), now, now, now + SESSION_DAYS * DAY_MS)
+    .bind(id, userId, await tokenHash(token), now, now, now + SESSION_DAYS * DAY_MS)
     .run();
   const cookie = hostCookie(SESSION_COOKIE, token, { maxAgeSeconds: SESSION_DAYS * 86_400, sameSite: "Lax" });
   return { session: { id, userId }, cookie };
@@ -50,7 +55,7 @@ export async function currentSession(env: Env, request: Request, now: number): P
   const token = readCookie(request, SESSION_COOKIE);
   if (token === null || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const row = await env.DB.prepare("SELECT id, user_id, expires_at, last_seen_at FROM sessions WHERE token_hash = ?")
-    .bind(await sha256Base64Url(token))
+    .bind(await tokenHash(token))
     .first<SessionRow>();
   if (row === null) return null;
   if (row.expires_at <= now) {

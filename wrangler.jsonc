@@ -16,6 +16,10 @@
       "custom_domain": true
     }
   ],
+  // The API holds the live database, so it answers on the custom domain only: no other address leads
+  // to it, a branch's preview included. worker/index.ts checks the address too.
+  "workers_dev": false,
+  "preview_urls": false,
   // The one database of the three Barefoot apps. Choptima's repository owns its account tables;
   // this one owns planner_versions, with a migration history of its own.
   "d1_databases": [
@@ -30,6 +34,8 @@
   "ratelimits": [
     // Per client IP, on sign-in starts and callbacks.
     { "name": "AUTH_LIMITER", "namespace_id": "1005", "simple": { "limit": 20, "period": 60 } },
+    // Per client IP, on every other request that carries a session cookie, before it is looked up.
+    { "name": "SESSION_LIMITER", "namespace_id": "1007", "simple": { "limit": 120, "period": 60 } },
     // Per account, on sync calls.
     { "name": "SYNC_LIMITER", "namespace_id": "1006", "simple": { "limit": 60, "period": 60 } }
   ],
