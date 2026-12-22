@@ -163,9 +163,9 @@ export function createAccountClient(options: AccountClientOptions = {}): Account
   return {
     async health() {
       const answer = await call("GET", "/health");
-      if (answer === "offline" || answer.status !== 200 || !isRecord(answer.body) || answer.body.ok !== true) return { accounts: "no-answer", sync: false };
-      if (answer.body.accounts === true) return { accounts: "on", sync: answer.body.sync === true };
-      return { accounts: answer.body.accounts === false ? "off" : "no-answer", sync: false };
+      if (answer === "offline" || answer.status !== 200 || !isRecord(answer.body) || answer.body.ok !== true) return { accounts: "no-answer", sync: false, providers: [] };
+      if (answer.body.accounts === true) return { accounts: "on", sync: answer.body.sync === true, providers: providersFrom(answer.body.providers) ?? [] };
+      return { accounts: answer.body.accounts === false ? "off" : "no-answer", sync: false, providers: [] };
     },
     session: () => request("GET", "/auth/session", sessionStateFrom),
     signOut: (shown) => request("POST", "/auth/signout", (body) => (isRecord(body) && body.signedIn === false ? null : undefined), shown),

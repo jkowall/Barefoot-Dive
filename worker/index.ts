@@ -7,6 +7,7 @@
 import type { Env } from "./env";
 import { authEnabled, routeAuth, type Deps } from "./auth";
 import { error, json } from "./http";
+import { clientId, PROVIDERS } from "./providers";
 import { routeSync, syncEnabled } from "./sync";
 
 export async function handle(request: Request, env: Env, deps: Deps): Promise<Response> {
@@ -16,7 +17,9 @@ export async function handle(request: Request, env: Env, deps: Deps): Promise<Re
 
   try {
     if (path.length === 1 && path[0] === "health" && request.method === "GET") {
-      return json({ ok: true, accounts: authEnabled(env), sync: syncEnabled(env) });
+      const accounts = authEnabled(env);
+      // Only the providers this Worker is set up for, so that the app offers no other.
+      return json({ ok: true, accounts, sync: syncEnabled(env), providers: accounts ? PROVIDERS.filter((provider) => clientId(env, provider) !== null) : [] });
     }
     return (await routeAuth(request, env, path, deps)) ?? (await routeSync(request, env, path, deps)) ?? error(404, "not-found");
   } catch (cause) {

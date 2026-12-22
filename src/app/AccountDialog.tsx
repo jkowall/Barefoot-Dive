@@ -45,7 +45,7 @@ type View =
   | { readonly kind: "unreachable" }
   /** The sign-in changed between the two reads, so what they say cannot be put together. */
   | { readonly kind: "changed" }
-  | { readonly kind: "signed-out"; readonly sync: boolean }
+  | { readonly kind: "signed-out"; readonly sync: boolean; readonly available: readonly Provider[] }
   | {
     readonly kind: "signed-in";
     /** The session this view shows. Every write names it, so it cannot act on another account. */
@@ -54,12 +54,19 @@ type View =
     /** Whether the server takes records. */
     readonly sync: boolean;
     readonly providers: readonly Provider[];
+    /** The providers the server is set up for: the only ones offered for linking. */
+    readonly available: readonly Provider[];
     readonly sessions: readonly AccountSession[] | "failed";
   };
 
 interface Notice {
   readonly tone: MessageTone;
   readonly text: string;
+}
+
+interface SignIn {
+  readonly provider: Provider;
+  readonly linkTo: string | undefined;
 }
 
 /**
@@ -71,22 +78,22 @@ interface Notice {
  */
 async function readView(seenOn: { current: boolean }): Promise<View> {
   if (Capacitor.isNativePlatform()) return { kind: "unavailable" };
-  const { accounts, sync } = await client.health();
+  const { accounts, sync, providers: available } = await client.health();
   if (accounts === "off") return { kind: "unavailable" };
   if (accounts === "no-answer") return seenOn.current || hasSeenAccounts() ? { kind: "unreachable" } : { kind: "unavailable" };
   seenOn.current = true;
   const session = await client.session();
   if (!session.ok) return session.failure === "unavailable" ? { kind: "unavailable" } : { kind: "unreachable" };
-  if (!session.value.signedIn) return { kind: "signed-out", sync };
+  if (!session.value.signedIn) return { kind: "signed-out", sync, available };
   const sessions = await client.sessions();
   // The session can end between the two requests: then this browser is signed out, not signed in
   // with a list that failed.
-  if (!sessions.ok && sessions.failure === "signed-out") return { kind: "signed-out", sync };
+  if (!sessions.ok && sessions.failure === "signed-out") return { kind: "signed-out", sync, available };
   if (!sessions.ok && sessions.failure === "unavailable") return { kind: "unavailable" };
   // Another tab can replace the shared cookie between the two requests: the list is then another
   // session's, and is never shown beside this one's sign-in methods.
   if (sessions.ok && !listIsFor(sessions.value, session.value.sessionId)) return { kind: "changed" };
-  return { kind: "signed-in", sessionId: session.value.sessionId, accountId: session.value.accountId, sync, providers: session.value.providers, sessions: sessions.ok ? sessions.value : "failed" };
+  return { kind: "signed-in", sessionId: session.value.sessionId, accountId: session.value.accountId, sync, providers: session.value.providers, available, sessions: sessions.ok ? sessions.value : "failed" };
 }
 
 /** What a view says to the profile menu. */
@@ -103,11 +110,13 @@ function failureNotice(failure: AccountFailure): Notice {
  * full-page navigation to the Worker; every other action is a request that changes the account on
  * the server and nothing on this device.
  */
-function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, headingRef: RefObject<HTMLHeadingElement | null>) {
+function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, hasUnsavedWork: () => boolean, headingRef: RefObject<HTMLHeadingElement | null>) {
   const [view, setView] = useState<View>({ kind: "checking", again: false });
   const [busy, setBusy] = useState(false);
   /** The session the delete confirmation was opened for. It closes if the view shows another. */
   const [confirmingFor, setConfirmingFor] = useState<string | undefined>(undefined);
+  /** The sign-in or link that waits for an answer about unsaved work. */
+  const [leavingFor, setLeavingFor] = useState<SignIn | undefined>(undefined);
   // Each notice has its own key, so a result that reads the same as the last still mounts a new
   // alert and is announced.
   const noticeCount = useRef(0);
@@ -181,20 +190,29 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, he
     setBusy(false);
   };
 
-  /** With `linkTo`, the session this view shows, links the provider to its account and to no other. */
-  const signIn = (provider: Provider, linkTo?: string) => {
+  const leave = ({ provider, linkTo }: SignIn) => {
+    setLeavingFor(undefined);
     setBusy(true);
     window.location.assign(startUrl(provider, linkTo));
+  };
+  /**
+   * With `linkTo`, the session this view shows, links the provider to its account and to no other.
+   * Going to the provider unloads the page, so work that would be lost is asked about first.
+   */
+  const signIn = (provider: Provider, linkTo?: string) => {
+    if (hasUnsavedWork()) setLeavingFor({ provider, linkTo });
+    else leave({ provider, linkTo });
   };
 
   /** Leaves nothing of this visit for the next. */
   const reset = () => {
     setNotice(undefined);
     setConfirmingFor(undefined);
+    setLeavingFor(undefined);
     setView({ kind: "checking", again: false });
   };
 
-  return { view, busy, notice, confirmingFor, setConfirmingFor, act, signIn, tryAgain, reset };
+  return { view, busy, notice, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act, signIn, leave, tryAgain, reset };
 }
 type Account = ReturnType<typeof useAccount>;
 
@@ -203,16 +221,18 @@ type Account = ReturnType<typeof useAccount>;
  * Close; when the server does not answer, or the sign-in changes while the account is read, it
  * offers to ask again.
  */
-export function AccountDialog({ open, sync, library, onClose, onStatus }: {
+export function AccountDialog({ open, sync, library, hasUnsavedWork, onClose, onStatus }: {
   readonly open: boolean;
   readonly sync: Sync;
   readonly library?: Library;
+  /** Whether leaving the page would lose something the diver entered or calculated. */
+  readonly hasUnsavedWork: () => boolean;
   readonly onClose: () => void;
   readonly onStatus: (status: AccountStatus) => void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const account = useAccount(open, onStatus, headingRef);
-  const { view, confirmingFor, setConfirmingFor, act } = account;
+  const account = useAccount(open, onStatus, hasUnsavedWork, headingRef);
+  const { view, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act } = account;
   /** The account the question about another account's records was asked for. */
   const [replacingFor, setReplacingFor] = useState<string>();
   const close = () => {
@@ -257,6 +277,14 @@ export function AccountDialog({ open, sync, library, onClose, onStatus }: {
       open={open && view.kind === "signed-in" && replacingFor === view.accountId}
       title={SYNC.otherConfirmTitle}
     />
+    <ConfirmDialog
+      body={ACCOUNT.leaveBody}
+      confirmLabel={ACCOUNT.leaveLabel}
+      onCancel={() => setLeavingFor(undefined)}
+      onConfirm={() => { if (leavingFor !== undefined) account.leave(leavingFor); }}
+      open={open && leavingFor !== undefined && (view.kind === "signed-out" || (view.kind === "signed-in" && leavingFor.linkTo === view.sessionId))}
+      title={ACCOUNT.leaveTitle}
+    />
   </>;
 }
 
@@ -295,12 +323,13 @@ function AccountPanel({ account, sync, library, onAskReplace }: {
         <>
           <p>{ACCOUNT.intro}</p>
           {sync.syncs ? <Callout title={SYNC_OUTCOMES["signed-out"]} tone="caution" /> : <p>{view.sync ? SYNC.signInNote : ACCOUNT.recordsStay}</p>}
+          {view.available.length === 0 && <p>{ACCOUNT.noProviders}</p>}
           <div className="bf-account__buttons">
-            {PROVIDERS.map((provider) => (
+            {PROVIDERS.filter((provider) => view.available.includes(provider)).map((provider) => (
               <Button disabled={busy} key={provider} onClick={() => signIn(provider)} variant="secondary">{ACCOUNT.signIn(PROVIDER_NAMES[provider])}</Button>
             ))}
           </div>
-          <p className="bf-field__hint">{ACCOUNT.signInHint}</p>
+          {view.available.length > 0 && <p className="bf-field__hint">{ACCOUNT.signInHint}</p>}
           <p className="bf-field__hint">{ACCOUNT.holds}</p>
         </>
       )}
@@ -314,7 +343,7 @@ function AccountPanel({ account, sync, library, onAskReplace }: {
           <div className="bf-account__part">
             <h3 className="bf-account__heading">{ACCOUNT.methodsTitle}</h3>
             <ul className="bf-account__list">
-              {PROVIDERS.map((provider) => {
+              {PROVIDERS.filter((provider) => view.providers.includes(provider) || view.available.includes(provider)).map((provider) => {
                 const linked = view.providers.includes(provider);
                 const name = PROVIDER_NAMES[provider];
                 return (

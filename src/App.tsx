@@ -262,6 +262,10 @@ export default function App({ library, libraryError }: {
     if (syncs && (accountStatus === "signed-in" || accountStatus === "signed-out")) syncNow();
   }, [accountStatus, syncNow, syncs]);
 
+  // Signing in leaves the page, and none of this is stored: what differs from the start would be lost.
+  const unsavedWork = () => JSON.stringify([planDraft, planSession, caveSession, toolsSession]);
+  const [workAtStart] = useState(unsavedWork);
+
   const saveDiverName = (next: string) => {
     setDiverName(next);
     try {
@@ -437,7 +441,7 @@ export default function App({ library, libraryError }: {
       tone="caution"
     ><p>{SYNC.pinnedBody(pinnedHere.map((record) => `“${record.name}”`).join(", "))}</p></Callout></div>}
     {content}
-    <AccountDialog library={library} sync={sync} onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
+    <AccountDialog hasUnsavedWork={() => unsavedWork() !== workAtStart} library={library} sync={sync} onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
     <SettingsDialog
       onChange={savePreferences}
       onClose={() => setSettingsOpen(undefined)}

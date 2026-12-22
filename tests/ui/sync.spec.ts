@@ -24,7 +24,7 @@ async function connect(context: BrowserContext, state: Server): Promise<void> {
     state.calls.push(pathname);
     if (state.offline) return route.abort("internetdisconnected");
     const reply = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-    if (pathname === "/api/health") return reply({ ok: true, accounts: true, sync: state.sync });
+    if (pathname === "/api/health") return reply({ ok: true, accounts: true, sync: state.sync, providers: ["google", "apple"] });
     if (pathname === "/api/auth/session") return reply(state.signedIn ? { signedIn: true, sessionId: "s", accountId: state.accountId, providers: ["google"] } : { signedIn: false });
     if (pathname === "/api/auth/signout") {
       state.signedIn = false;

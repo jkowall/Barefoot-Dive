@@ -145,8 +145,15 @@ describe("routing and switches", () => {
 
   it("reports health and which features are on", async () => {
     const response = await new Browser(makeEnv({ AUTH_ENABLED: undefined })).request("/api/health");
-    expect(await response.json()).toEqual({ ok: true, accounts: false, sync: false });
+    expect(await response.json()).toEqual({ ok: true, accounts: false, sync: false, providers: [] });
     expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("names only the providers it is set up for", async () => {
+    const providers = async (settings: Parameters<typeof makeEnv>[0]) => ((await (await new Browser(makeEnv(settings)).request("/api/health")).json()) as { providers: unknown }).providers;
+    expect(await providers({})).toEqual(["google", "apple"]);
+    expect(await providers({ APPLE_SERVICES_ID: undefined })).toEqual(["google"]);
+    expect(await providers({ GOOGLE_CLIENT_SECRET: undefined })).toEqual(["apple"]);
   });
 
   it("answers 503 for every account and sync request the app makes while sign-in is off", async () => {
@@ -553,6 +560,9 @@ describe("sessions and account deletion", () => {
     await them.signInWithGoogle("them");
     const me = new Browser();
     await me.signInWithGoogle("me");
+    // Blender's migration is not here: a stand-in, with the reference to `users` every app's table needs.
+    db.raw.exec("CREATE TABLE blender_stand_in (user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE)");
+    db.raw.exec("INSERT INTO blender_stand_in SELECT id FROM users");
     // Choptima's table, as its own Worker fills it.
     for (const { id } of db.raw.prepare("SELECT id FROM users").all() as { id: string }[]) {
       db.raw.prepare("INSERT INTO record_versions (user_id, kind, record_id, hlc, device_id, deleted, body, received_at) VALUES (?, 'runRecord', 'r1', '1', 'd1', 0, '{}', 0)").run(id);
@@ -566,7 +576,7 @@ describe("sessions and account deletion", () => {
     };
     expect((await me.write("/api/account", "DELETE")).status).toBe(200);
     expect(statements.filter((sql) => sql.includes("record_versions"))).toEqual([]);
-    for (const table of ["record_versions", "identities", "sessions"]) {
+    for (const table of ["record_versions", "blender_stand_in", "identities", "sessions"]) {
       const owners = db.raw.prepare(`SELECT user_id FROM ${table}`).all() as { user_id: string }[];
       expect(owners).toHaveLength(1);
       expect(owners[0]?.user_id).not.toBe(mine);
