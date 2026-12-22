@@ -4,6 +4,8 @@ import { initialsOf } from "./initials";
 import { BAREFOOT_APPS } from "./siblings";
 
 export type ProjectLink = { readonly label: string; readonly href: string };
+/** What the menu says of the account, and what opens it. */
+export type AccountRow = { readonly value?: string; readonly onOpen: () => void };
 type MenuKind = "profile" | "apps";
 
 function Avatar({ name }: { readonly name: string }) {
@@ -39,10 +41,12 @@ export function MenuButtons({ menu, name }: { readonly menu: AppMenuState; reado
 }
 
 /** The profile menu and the app switcher. Neither makes a network request. */
-export function AppMenus({ menu, name, links, onAddName, onOpenSettings }: {
+export function AppMenus({ menu, name, links, accountRow, onAddName, onOpenSettings }: {
   readonly menu: AppMenuState;
   readonly name: string;
   readonly links: readonly ProjectLink[];
+  /** The sign-in row. Absent while accounts are off, so there is nothing to press. */
+  readonly accountRow?: AccountRow;
   readonly onAddName?: () => void;
   readonly onOpenSettings?: () => void;
 }) {
@@ -60,7 +64,10 @@ export function AppMenus({ menu, name, links, onAddName, onOpenSettings }: {
           ? <p className="bf-shell-menu__name">{name.trim()}</p>
           : <button className="bf-shell-menu__add" onClick={leave(onAddName)} type="button">Add your name</button>}
       </div>}
-      items={[{ title: "Settings", icon: <SettingsIcon />, onChoose: leave(onOpenSettings) }]}
+      items={[
+        ...(accountRow ? [{ title: "Account", icon: <PersonIcon />, value: accountRow.value, onChoose: leave(accountRow.onOpen) }] : []),
+        { title: "Settings", icon: <SettingsIcon />, onChoose: leave(onOpenSettings) },
+      ]}
       label="Menu"
       onClose={menu.close}
       open={menu.open === "profile"}

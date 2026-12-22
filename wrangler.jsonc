@@ -2,13 +2,46 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "barefoot-planner",
   "compatibility_date": "2026-08-22",
+  // The API (worker/). It runs only for /api/*; every other path is a static asset.
+  // AUTH_ENABLED and SYNC_ENABLED switch sign-in and sync on and off (documentation/backend.md).
+  "main": "worker/index.ts",
   "assets": {
-    "directory": "./dist"
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
   },
   "routes": [
     {
       "pattern": "planner.barefootdive.app",
       "custom_domain": true
     }
-  ]
+  ],
+  // The one database of the three Barefoot apps. Choptima's repository owns its account tables;
+  // this one owns planner_versions, with a migration history of its own.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "barefoot-choptima",
+      "database_id": "85a9bc35-2c17-4f69-8441-604c10aab9e2",
+      "migrations_dir": "migrations",
+      "migrations_table": "planner_migrations"
+    }
+  ],
+  "ratelimits": [
+    // Per client IP, on sign-in starts and callbacks.
+    { "name": "AUTH_LIMITER", "namespace_id": "1005", "simple": { "limit": 20, "period": 60 } },
+    // Per account, on sync calls.
+    { "name": "SYNC_LIMITER", "namespace_id": "1006", "simple": { "limit": 60, "period": 60 } }
+  ],
+  // Public configuration only. The Google client secret is set with `wrangler secret put`.
+  // GOOGLE_CLIENT_ID joins these once the owner has created the web client for this app.
+  "vars": {
+    "APP_ORIGIN": "https://planner.barefootdive.app",
+    "AUTH_ENABLED": "false",
+    "SYNC_ENABLED": "false",
+    "APPLE_SERVICES_ID": "com.trimixblender.barefootplanner.web"
+  },
+  // Invocation logs are off: they would record request URLs, and a Google callback URL carries
+  // the sign-in code and state. Only the Worker's own log lines (error messages only) are kept.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
 }

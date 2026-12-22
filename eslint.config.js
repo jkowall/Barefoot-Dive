@@ -18,6 +18,15 @@ export default tseslint.config(
     rules: { ...reactHooks.configs.recommended.rules, "@typescript-eslint/explicit-function-return-type": "off" }
   },
   {
+    // The Cloudflare Worker; its tests and test helpers run in Node.
+    files: ["worker/**/*.ts"],
+    languageOptions: { globals: { ...globals.serviceworker, ...globals.es2023 } }
+  },
+  {
+    files: ["worker/**/*.test.ts", "worker/testing/**/*.ts"],
+    languageOptions: { globals: { ...globals.node } }
+  },
+  {
     files: ["vite.config.ts", "capacitor.config.ts", "scripts/**/*.mjs"],
     languageOptions: { globals: { ...globals.node, ...globals.es2023 } }
   }

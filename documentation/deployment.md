@@ -1,10 +1,10 @@
 # Web deployment
 
-Barefoot Planner is deployed as an assets-only Cloudflare Worker. It remains a client-only application: calculations, Tank Bank records, and saved plans stay in the browser, and Cloudflare serves only the generated `dist/` bundle.
+Barefoot Planner is deployed as a Cloudflare Worker that serves the generated `dist/` bundle and answers `/api/*`. Calculations, Tank Bank records, and saved plans stay in the browser: the API is for sign-in and sync, which are switched off ([backend.md](backend.md)).
 
 ## Repository configuration
 
-- `wrangler.jsonc` names the `barefoot-planner` Worker, serves `dist/`, and declares `planner.barefootdive.app` as its only Custom Domain. `barefootdive.app` and `www.barefootdive.app` belong to the Barefoot family site, which has its own repository and Worker.
+- `wrangler.jsonc` names the `barefoot-planner` Worker, serves `dist/`, runs `worker/index.ts` for `/api/*` only, binds the shared D1 database and two rate limits, holds the two switches, and declares `planner.barefootdive.app` as its only Custom Domain. `barefootdive.app` and `www.barefootdive.app` belong to the Barefoot family site, which has its own repository and Worker.
 - `public/_headers` applies the same security-header baseline as Barefoot Blender, plus the two Cloudflare Web Analytics hosts described below.
 - Wrangler is pinned in `package.json`; `npm run check:deploy` validates the built upload without publishing it.
 - `.github/workflows/ci.yml` runs `npm ci`, a high-severity `npm audit --omit=dev` gate, `npm run check`, the scientific `verify:*` suites, the Wrangler dry run, browser smoke, the macOS phone/tablet/desktop visual suite (uploading diffs on failure), and unsigned Android and iOS compile gates for pull requests and `main` pushes. It does not deploy or hold Cloudflare credentials.

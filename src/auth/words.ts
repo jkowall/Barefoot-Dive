@@ -1,0 +1,98 @@
+/**
+ * The Account dialog's words. One Barefoot account serves Planner, Choptima, and Blender, so what
+ * they say of the account covers all three, and what they say of this device covers Planner only.
+ * `words.test.ts` holds that nothing here says signing in copies, backs up, or syncs a record.
+ */
+import type { MessageTone } from "barefoot-design";
+import type { AccountFailure, AccountOutcome, Provider } from "./types";
+
+export const PROVIDER_NAMES: Readonly<Record<Provider, string>> = { google: "Google", apple: "Apple" };
+
+export const ACCOUNT = {
+  title: "Account",
+  close: "Close",
+  /** The state in the profile menu's row. */
+  valueSignedIn: "Signed in",
+  valueSignedOut: "Not signed in",
+  checking: "Checking whether accounts are available.",
+  /** While the account is read again after an action. */
+  rereading: "Reading the account from the server again.",
+  unavailable: "Accounts are not available yet. The app works fully without one.",
+  /** What an account is, shown whenever sign-in is offered. */
+  intro: "An account is optional. One account works in all three Barefoot apps: Planner, Choptima, and Blender. You sign in once in each app.",
+  holds: "The account holds a random identifier, the ID each linked provider gives you, your sessions, and any records you choose to sync from one of the apps. It holds no name and no email address.",
+  recordsStay: "Signing in here does not copy, back up, or sync anything from Planner. Your saved plans and cylinders stay in this browser only, as they do without an account.",
+  signIn: (provider: string) => `Sign in with ${provider}`,
+  signInHint: "Opens the provider's sign-in page, then brings you back here.",
+  signedIn: "Signed in to Planner on this browser.",
+  methodsTitle: "Sign-in methods",
+  linked: "Linked",
+  notLinked: "Not linked",
+  link: (provider: string) => `Link ${provider}`,
+  unlink: (provider: string) => `Unlink ${provider}`,
+  methodsNote: "Linking or unlinking a method changes how you sign in to all three Barefoot apps.",
+  unlinkHint: "The last sign-in method cannot be unlinked. Deleting the account is the way to remove it.",
+  sessionsTitle: "Sessions",
+  sessionsIntro: "Every sign-in to this account, in Planner, Choptima, and Blender. Each app has its own, also in one browser, and the list cannot tell which app a session is from. A session ends by itself 90 days after its sign-in.",
+  sessionsFailed: "The list of sessions could not be read.",
+  thisBrowser: "Planner, this browser",
+  otherSession: "Another sign-in",
+  signedInAt: "Signed in",
+  lastUsed: "Last used",
+  endsAt: "Ends",
+  endSession: "End this session",
+  signOut: "Sign out",
+  signOutNote: "Signing out ends the session in Planner on this browser. The other Barefoot apps stay signed in.",
+  deleteIntro: "Deleting the account deletes it for all three Barefoot apps. What is saved on your devices stays.",
+  deleteButton: "Delete the account",
+  confirmTitle: "Delete the account for all three apps?",
+  confirmBody: "This deletes your Barefoot account for Planner, Choptima, and Blender: its sign-in methods, all its sessions, and every record that any of the three apps synced to it. It cannot be undone. Records on this device stay as they are.",
+  confirmLabel: "Delete for all three apps",
+  tryAgain: "Try again",
+  unreachableTitle: "No answer from the account server",
+  unreachableBody: "The account could not be read just now. The app works fully without an account.",
+  /** The two reads of the account came back under different sessions, so neither is shown. */
+  changedTitle: "The sign-in changed while the account was being read",
+  changedBody: "This browser may have signed in or out in another tab. No account is shown until it is read again.",
+} as const;
+
+/** One message after a sign-in or link comes back to the app, with its tone. Never green: nothing here is a check. */
+export const OUTCOME_MESSAGES: Readonly<Record<AccountOutcome, { readonly tone: MessageTone; readonly text: string }>> = {
+  "signed-in": { tone: "info", text: "Signed in." },
+  linked: { tone: "info", text: "The sign-in method is linked to the account that started the link." },
+  cancelled: { tone: "info", text: "Sign-in cancelled. Nothing changed." },
+  expired: { tone: "caution", text: "The sign-in took longer than 10 minutes or was started in another browser. Nothing changed. Try again from here." },
+  failed: { tone: "caution", text: "The sign-in did not complete. Nothing changed." },
+  uncertain: { tone: "caution", text: "The server had a problem before it could confirm the sign-in, so whether it was completed is not known. Check the account below, and try again if it is not as you expect." },
+  "identity-in-use": { tone: "caution", text: "That sign-in belongs to another account, so it was not linked. Nothing changed." },
+  "provider-already-linked": { tone: "caution", text: "This account already has a sign-in from that provider, so it was not linked. Nothing changed." },
+  "signed-out": { tone: "caution", text: "This browser was signed out before the link finished, so nothing was linked." },
+  "session-changed": { tone: "caution", text: "This browser signed in or out in another tab since the account was shown, so nothing was linked. Check the account below and choose again." },
+  "rate-limited": { tone: "caution", text: "Too many sign-in attempts from this connection. Nothing changed. Wait a minute and try again." },
+  unavailable: { tone: "caution", text: "Sign-in with that provider is not available right now. Nothing changed." },
+};
+
+/** After an action, what happened. */
+export const ACTION_MESSAGES = {
+  signedOut: "Signed out of Planner. Records on this device stay.",
+  sessionEnded: "The session is ended.",
+  unlinked: (provider: string) => `${provider} is unlinked.`,
+  deleted: "The account is deleted for all three Barefoot apps. Records on this device stay.",
+} as const;
+
+/**
+ * Why an action was not done. Each says that nothing changed, or, where the answer was lost or
+ * could not be read, that whether it was done is unconfirmed: the server may have done it before
+ * the answer was lost.
+ */
+export const FAILURE_MESSAGES: Readonly<Record<AccountFailure, string>> = {
+  offline: "The account server did not answer, so whether this was done is unconfirmed. Check the account below before trying again.",
+  unavailable: "Accounts are not available right now. Nothing changed.",
+  "signed-out": "This browser is no longer signed in. Nothing changed.",
+  "last-identity": "The last sign-in method cannot be unlinked. Nothing changed.",
+  "session-changed": "This browser signed in or out in another tab since the account was shown, so nothing was done. Check the account below and choose again.",
+  "not-found": "That is no longer on the account. The list shows what is.",
+  refused: "The server refused the request. Nothing changed.",
+  "rate-limited": "Too many requests. Wait a minute and try again. Nothing changed.",
+  server: "The account server gave an answer the app could not read, so whether this was done is unconfirmed. Check the account below before trying again.",
+};

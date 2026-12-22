@@ -22,7 +22,12 @@ export default defineConfig({
     VitePWA({
       injectRegister: null,
       registerType: "autoUpdate",
-      workbox: { globPatterns: ["**/*.{js,css,html,ico,png,webp,svg,woff,woff2}"] },
+      workbox: {
+        globPatterns: ["**/*.{js,css,html,ico,png,webp,svg,woff,woff2}"],
+        // The Worker answers /api/. Without this a returning visitor's service worker would answer
+        // a sign-in's way back with the app shell, and the sign-in would never finish.
+        navigateFallbackDenylist: [/^\/api(\/|$)/],
+      },
       includeAssets: [
         "logo.png",
         "logo-32.png",

@@ -1,0 +1,78 @@
+/**
+ * What the sync client and the Worker agree on (documentation/backend.md, Sync transport): the
+ * kinds, the limits, and the shape of a call. No imports, so both sides can take it.
+ */
+
+/**
+ * The record kinds that sync. A saved plan is two records with one id: the calculated plan, which
+ * never changes and is large, and its state, the title and whether it is archived, which can change
+ * without sending the plan again.
+ */
+export const SYNC_KINDS = ["settings", "cylinder", "savedPlan", "savedPlanState"] as const;
+export type SyncKind = (typeof SYNC_KINDS)[number];
+/** The kinds whose records are deleted by a tombstone. A saved plan's takes its state along. */
+export const TOMBSTONE_KINDS = ["cylinder", "savedPlan"] as const;
+export type TombstoneKind = (typeof TOMBSTONE_KINDS)[number];
+
+export const MAX_CHANGES_PER_PUSH = 200;
+export const PULL_PAGE = 100;
+/** A page stops before it passes this many bytes of bodies, but always holds at least one version. */
+export const PULL_PAGE_BYTES = 4_000_000;
+/**
+ * A saved plan travels compressed. The largest plan measured takes about
+ * 580,000 bytes that way. D1 holds at most 2,000,000 bytes in one row or one bound value, and the
+ * Worker binds a whole push as one value, so a request stays under that too.
+ */
+const MAX_SAVED_PLAN_BYTES = 1_000_000;
+const MAX_BODY_BYTES = 65_536;
+export const MAX_REQUEST_BYTES = 1_500_000;
+
+/** The largest body of a kind, in UTF-8 bytes. */
+export function maxBodyBytes(kind: SyncKind): number {
+  return kind === "savedPlan" ? MAX_SAVED_PLAN_BYTES : MAX_BODY_BYTES;
+}
+
+/** The header that names the account a call is for. */
+export const ACCOUNT_HEADER = "X-Planner-Account";
+
+/** One record version as it is sent: the body is the text the device made of it, and a tombstone has none. */
+export interface PushedChange {
+  readonly kind: SyncKind;
+  readonly id: string;
+  readonly hlc: string;
+  readonly deleted: boolean;
+  readonly body: string | null;
+}
+
+/** One record version of a page. A newer build can have pushed a kind this one does not know. */
+export interface PulledChange {
+  readonly seq: number;
+  readonly kind: string;
+  readonly id: string;
+  readonly hlc: string;
+  /** The device that pushed it, which need not be the one that made it. */
+  readonly deviceId: string;
+  readonly deleted: boolean;
+  readonly body: string | null;
+}
+
+export interface SyncRequest {
+  readonly deviceId: string;
+  readonly cursor: number;
+  readonly changes: readonly PushedChange[];
+}
+
+/** Every answer to a call, a push's included. */
+export interface SyncPage {
+  readonly accepted: number;
+  readonly cursor: number;
+  readonly more: boolean;
+  readonly changes: readonly PulledChange[];
+}
+
+/** Names one version of a record in an answer that refuses it. */
+export interface VersionKey {
+  readonly kind: string;
+  readonly id: string;
+  readonly hlc: string;
+}

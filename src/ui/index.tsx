@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useId, useState } from "react";
 import { AlertIcon, Button, CautionIcon, ConfirmDialog as SharedConfirmDialog, DeleteIcon, DialogFrame, StatusBadge, TextField, toneIcon, type MessageTone, type StatusTone } from "barefoot-design";
-import { AppMenus, MenuButtons, useAppMenu } from "./AppMenu";
+import { AppMenus, MenuButtons, useAppMenu, type AccountRow } from "./AppMenu";
 import { CaveIcon, PlanIcon, PlansIcon, TankIcon, ToolsIcon } from "./icons";
 
 export { EmptyState } from "barefoot-design";
@@ -42,7 +42,8 @@ const projectLinks = [
   { label: "Report an issue", href: "https://github.com/jkowall/Barefoot-Planner/issues/new" },
 ] as const;
 
-export function AppShell({ children, activeRoute, appVersion, engineVersion, diverName = "", navigation = defaultNavigation, onAddName, onNavigate, onOpenSettings, title = "Barefoot Planner" }: {
+export function AppShell({ accountRow, children, activeRoute, appVersion, engineVersion, diverName = "", navigation = defaultNavigation, onAddName, onNavigate, onOpenSettings, title = "Barefoot Planner" }: {
+  readonly accountRow?: AccountRow;
   readonly children: ReactNode;
   readonly activeRoute: RouteKey;
   readonly appVersion: string;
@@ -65,7 +66,7 @@ export function AppShell({ children, activeRoute, appVersion, engineVersion, div
   );
   return <div className="bf-app-shell">
     {/* First, so that a menu has closed and given the focus back before the Settings it leads to opens. */}
-    <AppMenus links={projectLinks} menu={menu} name={diverName} onAddName={onAddName} onOpenSettings={onOpenSettings} />
+    <AppMenus accountRow={accountRow} links={projectLinks} menu={menu} name={diverName} onAddName={onAddName} onOpenSettings={onOpenSettings} />
     <aside className="bf-rail">
       <div className="bf-brand"><img alt="" aria-hidden="true" className="bf-brand__mark" src="/logo-64.png" /><strong>{title}</strong></div>
       {navigationButtons("rail")}

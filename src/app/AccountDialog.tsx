@@ -1,0 +1,351 @@
+import { Button, Callout, CloseIcon, ConfirmDialog, DeleteIcon, DialogFrame, IconButton, type MessageTone } from "barefoot-design";
+import { Capacitor } from "@capacitor/core";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  ACCOUNT,
+  ACTION_MESSAGES,
+  FAILURE_MESSAGES,
+  OUTCOME_MESSAGES,
+  PROVIDER_NAMES,
+  PROVIDERS,
+  captureAccountReturn,
+  clearAccountOutcome,
+  createAccountClient,
+  listIsFor,
+  peekAccountOutcome,
+  startUrl,
+  type AccountClient,
+  type AccountFailure,
+  type AccountResult,
+  type AccountSession,
+  type Provider,
+} from "../auth";
+import { hasSeenAccounts, type AccountStatus } from "./accountStatus";
+
+// A return from a provider lands on /?account=<outcome>. Read it as the app loads, before the first
+// render, so the address is clean and the app opens this dialog with the outcome waiting for it.
+captureAccountReturn();
+
+/** Whether this page load came back from a sign-in, whose result the Account dialog has yet to show. */
+export function cameBackFromSignIn(): boolean {
+  return peekAccountOutcome() !== undefined;
+}
+
+const client: AccountClient = createAccountClient();
+
+const dateTime = (time: number) => new Date(time).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+type View =
+  | { readonly kind: "checking"; readonly again: boolean }
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "unreachable" }
+  /** The sign-in changed between the two reads, so what they say cannot be put together. */
+  | { readonly kind: "changed" }
+  | { readonly kind: "signed-out" }
+  | {
+    readonly kind: "signed-in";
+    /** The session this view shows. Every write names it, so it cannot act on another account. */
+    readonly sessionId: string;
+    readonly providers: readonly Provider[];
+    readonly sessions: readonly AccountSession[] | "failed";
+  };
+
+interface Notice {
+  readonly tone: MessageTone;
+  readonly text: string;
+}
+
+/**
+ * What the account server says now. Accounts off reads as not available, as does the native app
+ * (sign-in is on the website only). No answer to the health check reads as not available too,
+ * unless this page or this device has heard that accounts are on: then it is a server that did not
+ * answer, which can be asked again. `seenOn` remembers it for the page. Coming back from a provider is hearing it too: only a
+ * server with accounts on sends anyone there, and says how it went.
+ */
+async function readView(seenOn: { current: boolean }): Promise<View> {
+  if (Capacitor.isNativePlatform()) return { kind: "unavailable" };
+  const { accounts } = await client.health();
+  if (accounts === "off") return { kind: "unavailable" };
+  if (accounts === "no-answer") return seenOn.current || hasSeenAccounts() ? { kind: "unreachable" } : { kind: "unavailable" };
+  seenOn.current = true;
+  const session = await client.session();
+  if (!session.ok) return session.failure === "unavailable" ? { kind: "unavailable" } : { kind: "unreachable" };
+  if (!session.value.signedIn) return { kind: "signed-out" };
+  const sessions = await client.sessions();
+  // The session can end between the two requests: then this browser is signed out, not signed in
+  // with a list that failed.
+  if (!sessions.ok && sessions.failure === "signed-out") return { kind: "signed-out" };
+  if (!sessions.ok && sessions.failure === "unavailable") return { kind: "unavailable" };
+  // Another tab can replace the shared cookie between the two requests: the list is then another
+  // session's, and is never shown beside this one's sign-in methods.
+  if (sessions.ok && !listIsFor(sessions.value, session.value.sessionId)) return { kind: "changed" };
+  return { kind: "signed-in", sessionId: session.value.sessionId, providers: session.value.providers, sessions: sessions.ok ? sessions.value : "failed" };
+}
+
+/** What a view says to the profile menu. */
+function statusOf(view: View): AccountStatus {
+  return view.kind === "signed-in" || view.kind === "signed-out" ? view.kind : view.kind === "unavailable" ? "off" : "unknown";
+}
+
+function failureNotice(failure: AccountFailure): Notice {
+  return { tone: "caution", text: FAILURE_MESSAGES[failure] };
+}
+
+/**
+ * Reads the account each time the dialog opens, and again after every action. Sign-in is a
+ * full-page navigation to the Worker; every other action is a request that changes the account on
+ * the server and nothing on this device.
+ */
+function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, headingRef: RefObject<HTMLHeadingElement | null>) {
+  const [view, setView] = useState<View>({ kind: "checking", again: false });
+  const [busy, setBusy] = useState(false);
+  /** The session the delete confirmation was opened for. It closes if the view shows another. */
+  const [confirmingFor, setConfirmingFor] = useState<string | undefined>(undefined);
+  // Each notice has its own key, so a result that reads the same as the last still mounts a new
+  // alert and is announced.
+  const noticeCount = useRef(0);
+  const [notice, setNotice] = useState<(Notice & { readonly key: number }) | undefined>(() => {
+    const outcome = peekAccountOutcome();
+    return outcome === undefined ? undefined : { ...OUTCOME_MESSAGES[outcome], key: 0 };
+  });
+  const [cameBack] = useState(() => { const outcome = peekAccountOutcome(); return outcome !== undefined && outcome !== "unavailable"; });
+  const seenOn = useRef(cameBack);
+  /** The latest read: an older one that answers late is dropped. */
+  const readCount = useRef(0);
+  /** Whether the dialog is open: what answers after it closed is not shown. */
+  const showing = useRef(false);
+
+  /** Reads the account and shows it, unless a newer read started meanwhile. */
+  const refresh = useCallback(async () => {
+    const ticket = ++readCount.current;
+    const next = await readView(seenOn);
+    if (ticket !== readCount.current) return;
+    onStatus(statusOf(next));
+    if (!showing.current) return;
+    setView(next);
+    // A delete confirmation stays open only while the view still shows the session it was opened for.
+    setConfirmingFor((shown) => (next.kind === "signed-in" && next.sessionId === shown ? shown : undefined));
+  }, [onStatus]);
+
+  useEffect(() => {
+    if (!open) return;
+    showing.current = true;
+    // Coming back from a provider: the message is on screen, so forget it.
+    clearAccountOutcome();
+    void refresh();
+    return () => { showing.current = false; };
+  }, [open, refresh]);
+
+  // Back from a provider's page can restore this page from the browser's cache as it was left, with
+  // the sign-in buttons held. What it shows may be long out of date, so its controls and any open
+  // confirmation give way to a fresh read of the account.
+  useEffect(() => {
+    if (!open) return;
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setConfirmingFor(undefined);
+      setView({ kind: "checking", again: true });
+      void refresh().then(() => setBusy(false));
+    };
+    window.addEventListener("pageshow", restored);
+    return () => window.removeEventListener("pageshow", restored);
+  }, [open, refresh]);
+
+  const tryAgain = () => {
+    headingRef.current?.focus();
+    setView({ kind: "checking", again: true });
+    void refresh();
+  };
+
+  /**
+   * Runs one request; on success shows `done`, on failure says why. Either way the old view, whose
+   * controls may no longer apply, gives way to a fresh read of the account, with the focus on the
+   * heading and the result under it in view.
+   */
+  const act = async <T,>(run: () => Promise<AccountResult<T>>, done: (value: T) => Notice) => {
+    setBusy(true);
+    setNotice(undefined);
+    const result = await run();
+    headingRef.current?.focus();
+    noticeCount.current += 1;
+    setNotice({ ...(result.ok ? done(result.value) : failureNotice(result.failure)), key: noticeCount.current });
+    setView({ kind: "checking", again: true });
+    await refresh();
+    setBusy(false);
+  };
+
+  /** With `linkTo`, the session this view shows, links the provider to its account and to no other. */
+  const signIn = (provider: Provider, linkTo?: string) => {
+    setBusy(true);
+    window.location.assign(startUrl(provider, linkTo));
+  };
+
+  /** Leaves nothing of this visit for the next. */
+  const reset = () => {
+    setNotice(undefined);
+    setConfirmingFor(undefined);
+    setView({ kind: "checking", again: false });
+  };
+
+  return { view, busy, notice, confirmingFor, setConfirmingFor, act, signIn, tryAgain, reset };
+}
+type Account = ReturnType<typeof useAccount>;
+
+/**
+ * The account, over the page. While accounts are off it says so and offers nothing to press but
+ * Close; when the server does not answer, or the sign-in changes while the account is read, it
+ * offers to ask again.
+ */
+export function AccountDialog({ open, onClose, onStatus }: {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly onStatus: (status: AccountStatus) => void;
+}) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const account = useAccount(open, onStatus, headingRef);
+  const { view, confirmingFor, setConfirmingFor, act } = account;
+  const close = () => {
+    account.reset();
+    onClose();
+  };
+  return <>
+    <DialogFrame focusSelector="#account-title" onCancel={close} open={open} presentation="modal" titleId="account-title">
+      <div className="bf-dialog__panel">
+        <header className="bf-dialog__header">
+          <h2 className="bf-dialog__title" id="account-title" ref={headingRef} tabIndex={-1}>{ACCOUNT.title}</h2>
+          <IconButton icon={<CloseIcon />} label={ACCOUNT.close} onClick={close} variant="quiet" />
+        </header>
+        <AccountPanel account={account} />
+      </div>
+    </DialogFrame>
+    {/* Beside the dialog and not in it, so that Escape here closes only the question. */}
+    <ConfirmDialog
+      body={ACCOUNT.confirmBody}
+      confirmIcon={<DeleteIcon />}
+      confirmLabel={ACCOUNT.confirmLabel}
+      confirmTone="irreversible"
+      onCancel={() => setConfirmingFor(undefined)}
+      onConfirm={() => {
+        if (view.kind !== "signed-in") return;
+        const shown = view.sessionId;
+        setConfirmingFor(undefined);
+        void act(() => client.deleteAccount(shown), () => ({ tone: "info", text: ACTION_MESSAGES.deleted }));
+      }}
+      open={open && view.kind === "signed-in" && confirmingFor === view.sessionId}
+      title={ACCOUNT.confirmTitle}
+    />
+  </>;
+}
+
+function AccountPanel({ account }: { readonly account: Account }) {
+  const { view, busy, notice, setConfirmingFor, act, signIn, tryAgain } = account;
+  return (
+    <>
+      {notice !== undefined && <Callout announce key={notice.key} title={notice.text} tone={notice.tone} />}
+      {view.kind === "checking" && <p className="bf-field__hint" role="status">{view.again ? ACCOUNT.rereading : ACCOUNT.checking}</p>}
+      {view.kind === "unavailable" && <p>{ACCOUNT.unavailable}</p>}
+      {view.kind === "unreachable" && (
+        <Callout
+          actions={<Button disabled={busy} onClick={tryAgain} variant="secondary">{ACCOUNT.tryAgain}</Button>}
+          title={ACCOUNT.unreachableTitle}
+          tone="caution"
+        >
+          <p>{ACCOUNT.unreachableBody}</p>
+        </Callout>
+      )}
+      {view.kind === "changed" && (
+        <Callout
+          actions={<Button disabled={busy} onClick={tryAgain} variant="secondary">{ACCOUNT.tryAgain}</Button>}
+          title={ACCOUNT.changedTitle}
+          tone="caution"
+        >
+          <p>{ACCOUNT.changedBody}</p>
+        </Callout>
+      )}
+      {view.kind === "signed-out" && (
+        <>
+          <p>{ACCOUNT.intro}</p>
+          <p>{ACCOUNT.recordsStay}</p>
+          <div className="bf-account__buttons">
+            {PROVIDERS.map((provider) => (
+              <Button disabled={busy} key={provider} onClick={() => signIn(provider)} variant="secondary">{ACCOUNT.signIn(PROVIDER_NAMES[provider])}</Button>
+            ))}
+          </div>
+          <p className="bf-field__hint">{ACCOUNT.signInHint}</p>
+          <p className="bf-field__hint">{ACCOUNT.holds}</p>
+        </>
+      )}
+      {view.kind === "signed-in" && (
+        <>
+          <p>{ACCOUNT.signedIn}</p>
+          <p>{ACCOUNT.recordsStay}</p>
+
+          <div className="bf-account__part">
+            <h3 className="bf-account__heading">{ACCOUNT.methodsTitle}</h3>
+            <ul className="bf-account__list">
+              {PROVIDERS.map((provider) => {
+                const linked = view.providers.includes(provider);
+                const name = PROVIDER_NAMES[provider];
+                return (
+                  <li className="bf-account__item" key={provider}>
+                    <span className="bf-account__name">{name}</span>
+                    <span className="bf-account__state">{linked ? ACCOUNT.linked : ACCOUNT.notLinked}</span>
+                    {!linked && <Button disabled={busy} onClick={() => signIn(provider, view.sessionId)} variant="secondary">{ACCOUNT.link(name)}</Button>}
+                    {linked && view.providers.length > 1 && (
+                      <Button
+                        disabled={busy}
+                        onClick={() => void act(() => client.unlink(provider, view.sessionId), () => ({ tone: "info", text: ACTION_MESSAGES.unlinked(name) }))}
+                        variant="secondary"
+                      >
+                        {ACCOUNT.unlink(name)}
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="bf-field__hint">{ACCOUNT.methodsNote}</p>
+            {view.providers.length === 1 && <p className="bf-field__hint">{ACCOUNT.unlinkHint}</p>}
+          </div>
+
+          <div className="bf-account__part">
+            <h3 className="bf-account__heading">{ACCOUNT.sessionsTitle}</h3>
+            {view.sessions === "failed" ? <p className="bf-field__hint">{ACCOUNT.sessionsFailed}</p> : (
+              <ul className="bf-account__list">
+                {view.sessions.map((session) => (
+                  <li className="bf-account__item" key={session.id}>
+                    <div className="bf-account__session">
+                      <span className="bf-account__name">{session.current ? ACCOUNT.thisBrowser : ACCOUNT.otherSession}</span>
+                      <dl className="bf-account__times">
+                        <div><dt>{ACCOUNT.signedInAt}</dt><dd>{dateTime(session.createdAt)}</dd></div>
+                        <div><dt>{ACCOUNT.lastUsed}</dt><dd>{dateTime(session.lastSeenAt)}</dd></div>
+                        <div><dt>{ACCOUNT.endsAt}</dt><dd>{dateTime(session.expiresAt)}</dd></div>
+                      </dl>
+                    </div>
+                    {!session.current && (
+                      <Button
+                        disabled={busy}
+                        onClick={() => void act(() => client.endSession(session.id, view.sessionId), () => ({ tone: "info", text: ACTION_MESSAGES.sessionEnded }))}
+                        variant="secondary"
+                      >
+                        {ACCOUNT.endSession}
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="bf-field__hint">{ACCOUNT.sessionsIntro}</p>
+          </div>
+
+          <div className="bf-account__buttons">
+            <Button disabled={busy} onClick={() => void act(() => client.signOut(view.sessionId), () => ({ tone: "info", text: ACTION_MESSAGES.signedOut }))} variant="secondary">{ACCOUNT.signOut}</Button>
+            <Button disabled={busy} icon={<DeleteIcon />} onClick={() => setConfirmingFor(view.sessionId)} variant="destructive">{ACCOUNT.deleteButton}</Button>
+          </div>
+          <p className="bf-field__hint">{ACCOUNT.signOutNote}</p>
+          <p className="bf-field__hint">{ACCOUNT.deleteIntro}</p>
+        </>
+      )}
+    </>
+  );
+}
