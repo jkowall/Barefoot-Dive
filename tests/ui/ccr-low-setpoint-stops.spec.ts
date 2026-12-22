@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { choose } from "./choose";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
@@ -6,7 +7,7 @@ test.beforeEach(async ({ page }) => {
 
 test("new CCR plans hold ambient-limited high on shallow stops instead of warning about the low setpoint", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   await page.getByRole("button", { name: "Calculate plan" }).click();
   const results = page.getByRole("region", { name: "Calculated plan" });
   await expect(results).toBeVisible();

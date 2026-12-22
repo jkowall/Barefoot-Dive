@@ -1,19 +1,21 @@
 import type { ReactNode, SVGProps } from "react";
 
+/* Planner's own places, which the shared set has no icon for, and the partly set mark. */
 type IconProps = Omit<SVGProps<SVGSVGElement>, "children">;
 
 function Icon({ children, ...props }: IconProps & { readonly children: ReactNode }) {
   return <svg
     aria-hidden="true"
+    className="bf-icon"
     fill="none"
     focusable="false"
-    height="20"
+    height="24"
     stroke="currentColor"
     strokeLinecap="round"
     strokeLinejoin="round"
     strokeWidth="1.5"
     viewBox="0 0 20 20"
-    width="20"
+    width="24"
     {...props}
   >{children}</svg>;
 }
@@ -43,7 +45,7 @@ export function PlansIcon(props: IconProps) {
   return <Icon {...props}><rect height="11" rx="1.5" width="11" x="3" y="6" /><path d="M6.5 3.5h9a1.5 1.5 0 0 1 1.5 1.5v9" strokeOpacity=".6" /><path d="M6 10h5M6 13h3" /></Icon>;
 }
 
-/** Settings: a gear. */
-export function SettingsIcon(props: IconProps) {
-  return <Icon {...props}><circle cx="10" cy="10" r="2.5" /><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4" /></Icon>;
+/** A checkbox that is partly set. */
+export function MixedIcon(props: IconProps) {
+  return <Icon {...props}><path d="M5 10h10" /></Icon>;
 }

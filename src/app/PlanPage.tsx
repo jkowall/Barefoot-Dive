@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react";
+import { Callout, type StatusTone } from "barefoot-design";
 import { calculateDivePlan } from "../engine/planner";
 import type { Diagnostic, GasRole, PlannerConventionId, StopGridId } from "../domain/types";
 import type { SavedPlansStore, TankBankStore, TankRecord } from "../storage";
 import {
+  CheckInput,
   CompletionNotice,
   FieldGroup,
   GasChip,
@@ -10,7 +12,9 @@ import {
   Panel,
   SavePlanDialog,
   SegmentedControl,
+  SelectInput,
   WarningList,
+  WorkspaceStatusBadge,
   type WarningItem,
 } from "../ui";
 import { ActionButton, DepthField, NumberField, OptionalNumberField, SelectField, TextField, ToggleField } from "./controls";
@@ -104,13 +108,17 @@ function UnavailableSourceNotice({ source, preferences, reserveKind, onDetach }:
     [policyFraction === undefined ? "Cylinder minimum" : "Cylinder minimum (reserve policy)", formatPressure(minimumBar, preferences.pressure)],
     ["Cylinder max PPO₂", `${cylinder.maximumPPO2.toFixed(2)} bar`],
   ];
-  return <div className="bf-source-unavailable" role="alert">
-    <p><strong>Tank Bank source unavailable.</strong> {tankSourceUnavailableText(source)} This gas is not calculated until you choose another cylinder or detach it to these ad hoc values:</p>
+  return <Callout
+    actions={<ActionButton onClick={onDetach} quiet small>Detach to ad hoc values</ActionButton>}
+    announce
+    title="Tank Bank source unavailable."
+    tone="alert"
+  >
+    <p>{tankSourceUnavailableText(source)} This gas is not calculated until you choose another cylinder or detach it to these ad hoc values:</p>
     <dl className="bf-source-unavailable__values">
       {values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
-    <ActionButton onClick={onDetach} quiet small>Detach to ad hoc values</ActionButton>
-  </div>;
+  </Callout>;
 }
 
 function GasEditor({
@@ -197,10 +205,7 @@ function GasEditor({
         </div>}
       </div>
       <div className="bf-row-header__actions">
-        {switchable && <label className="bf-check bf-gas-editor__switch">
-          <input aria-label={`Include ${gas?.name ?? value.name} in plan`} checked={included} onChange={(event) => change("enabled", event.currentTarget.checked)} type="checkbox" />
-          <span>Include in plan</span>
-        </label>}
+        {switchable && <CheckInput aria-label={`Include ${gas?.name ?? value.name} in plan`} checked={included} label="Include in plan" onChange={(next) => change("enabled", next)} />}
         {onRemove && <ActionButton danger onClick={onRemove} quiet small>Remove</ActionButton>}
       </div>
     </header>
@@ -224,7 +229,7 @@ function GasEditor({
     </div>}
     {included && !gasOnly && <div className="bf-form-grid bf-form-grid--gas">
       <FieldGroup error={sharedError} errorId={sharedErrorId} label="Cylinder source">
-        <select
+        <SelectInput
           aria-describedby={sharedError ? sharedErrorId : undefined}
           aria-invalid={sharedError ? true : undefined}
           aria-label={`${value.name} cylinder source`}
@@ -238,7 +243,7 @@ function GasEditor({
             const others = otherGases(tank.id);
             return <option disabled={others.length > 0} key={tank.id} value={tank.id}>{tankSourceOptionLabel(tank, others)}</option>;
           })}
-        </select>
+        </SelectInput>
       </FieldGroup>
       {selected || unavailable ? null : <>
         <TextField label="Gas name" onChange={(next) => change("name", next)} value={value.name} />
@@ -331,10 +336,12 @@ function ReserveEditor({ value, preferences, onChange, gasOnly = false }: {
       ]}
       value={value.kind}
     />
-    {value.kind === "fixed" && gasOnly && <div className="bf-inline-fix" role="alert">
-      <p>A fixed minimum pressure needs cylinder sizes. Gas-only planning needs a volume-based reserve.</p>
-      <ActionButton onClick={() => onChange({ kind: "thirds" })} quiet small>Use thirds</ActionButton>
-    </div>}
+    {value.kind === "fixed" && gasOnly && <Callout
+      actions={<ActionButton onClick={() => onChange({ kind: "thirds" })} quiet small>Use thirds</ActionButton>}
+      announce
+      title="A fixed minimum pressure needs cylinder sizes."
+      tone="alert"
+    >Gas-only planning needs a volume-based reserve.</Callout>}
     {value.kind === "fixed" && !gasOnly && <NumberField
       label={`Minimum pressure (${pressureUnit(preferences.pressure)})`}
       min={0}
@@ -648,6 +655,16 @@ const statusLabel: Record<PlanWorkspaceStatus, string> = {
   "cylinder-shared": "Cylinder shared",
 };
 
+const statusTone: Record<PlanWorkspaceStatus, StatusTone> = {
+  draft: "pending",
+  updating: "pending",
+  current: "neutral",
+  "needs-attention": "alert",
+  "source-changed": "caution",
+  "source-unavailable": "alert",
+  "cylinder-shared": "alert",
+};
+
 const statusDescription: Record<PlanWorkspaceStatus, string> = {
   draft: "No calculation yet. Review the setup, then calculate once.",
   updating: "Inputs changed. Recalculating automatically; previous results are hidden.",
@@ -834,6 +851,7 @@ export default function PlanPage({
     />
     <section aria-label="Current plan" className="bf-plan-context">
       <SegmentedControl
+        hideLabel
         label="Plan workspace"
         onChange={selectView}
         options={[
@@ -848,10 +866,7 @@ export default function PlanPage({
         <small>{description}</small>
       </div>
       <div className="bf-plan-context__actions">
-        <span aria-atomic="true" aria-live="polite" className="bf-plan-status" data-state={status} role="status">
-          <span aria-hidden="true" className="bf-plan-status__dot" />
-          {statusLabel[status]}
-        </span>
+        <WorkspaceStatusBadge className="bf-plan-status" state={status} tone={statusTone[status]}>{statusLabel[status]}</WorkspaceStatusBadge>
         {action}
       </div>
     </section>

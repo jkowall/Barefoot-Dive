@@ -1,6 +1,7 @@
-/* Barefoot Planner global visual system. Sections live in src/styles; this file only orders them. */
+/* Barefoot Planner's own styles: the shell, page layouts, results, profile, and cave route. The shared look (colors,
+   type, spacing, buttons, fields, dialogs, warnings) comes from the barefoot-design package, which main.tsx loads
+   first. Sections live in src/styles; this file only orders them. */
 @import "./styles/tokens.css";
-@import "./styles/base.css";
 @import "./styles/shell.css";
 @import "./styles/controls.css";
 @import "./styles/layout.css";

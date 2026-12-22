@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { choose } from "./choose";
 
 async function acceptSafety(page: Page) {
   await page.getByRole("button", { name: /understand and accept/i }).click();
@@ -26,7 +27,7 @@ test("switches Oxygen off and on from Plan Review without leaving Review", async
   await expect(results.getByRole("heading", { name: "Gases in this plan" })).toBeVisible();
   await includeOxygen.uncheck();
 
-  await expect(page.getByRole("radiogroup", { name: "Plan workspace" }).getByRole("radio", { name: "Review" })).toBeChecked();
+  await expect(page.getByRole("group", { name: "Plan workspace" }).getByRole("radio", { name: "Review" })).toBeChecked();
   await expect(page.getByRole("status").filter({ hasText: /^Updating$/ })).toBeVisible();
   await expect(results.getByText("Inputs changed. Recalculating automatically; previous results are hidden.")).toBeVisible();
   await expect(results.locator(".bf-metric").filter({ hasText: "Runtime" })).toHaveCount(0);
@@ -59,7 +60,7 @@ test("switches Oxygen off and on from Plan Review without leaving Review", async
 test("toggles a CCR bailout gas from the Bailout gas ledger and recovers when all are off", async ({ page }) => {
   await page.goto("/");
   await acceptSafety(page);
-  await page.getByRole("radiogroup", { name: "Mode" }).getByText("CCR", { exact: true }).click();
+  await choose(page.getByRole("group", { name: "Mode" }), "CCR");
   const results = await calculateAndOpenReview(page);
 
   await expect(results.getByRole("heading", { name: "Gases in this plan" })).toBeVisible();
@@ -77,7 +78,7 @@ test("toggles a CCR bailout gas from the Bailout gas ledger and recovers when al
   await includeEan50.check();
   await includeBottom.uncheck();
   await includeEan50.uncheck();
-  await expect(page.getByRole("radiogroup", { name: "Plan workspace" }).getByRole("radio", { name: "Review" })).toBeChecked();
+  await expect(page.getByRole("group", { name: "Plan workspace" }).getByRole("radio", { name: "Review" })).toBeChecked();
   await expect(page.getByRole("status").filter({ hasText: /^Needs attention$/ })).toBeVisible();
   await expect(results.getByRole("heading", { name: "Calculation diagnostics" })).toBeVisible();
   await expect(includeBottom).toBeVisible();

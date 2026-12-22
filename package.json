@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@capacitor/core": "8.7.1",
+    "barefoot-design": "0.1.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -37,8 +38,6 @@
     "@capacitor/cli": "8.7.1",
     "@capacitor/ios": "8.7.1",
     "@eslint/js": "^10.0.1",
-    "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@fontsource/ibm-plex-sans": "^5.3.1",
     "@playwright/test": "^1.66.1",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

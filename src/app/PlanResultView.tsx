@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { DivePlan, DivePlanInput, GasLedgerEntry } from "../domain/types";
 import {
+  CheckInput,
   GasLedger,
   Panel,
   ProfileChart,
@@ -152,15 +153,12 @@ function ReviewGasIncludes({
   if (gases.length === 0) return null;
   return <ul className="bf-review-gas-includes">
     {gases.map((gas) => <li key={gas.key}>
-      <label className="bf-check bf-gas-editor__switch">
-        <input
-          aria-label={`Include ${gas.name} in plan`}
-          checked={gas.included}
-          onChange={(event) => onToggle(gas.key, event.currentTarget.checked)}
-          type="checkbox"
-        />
-        <span>Include in plan</span>
-      </label>
+      <CheckInput
+        aria-label={`Include ${gas.name} in plan`}
+        checked={gas.included}
+        label="Include in plan"
+        onChange={(included) => onToggle(gas.key, included)}
+      />
       <span className="bf-review-gas-includes__name">{gas.name}</span>
       {!gas.included && <span className="bf-review-gas-includes__excluded">Not in plan</span>}
     </li>)}

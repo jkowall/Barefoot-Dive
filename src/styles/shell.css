@@ -17,26 +17,9 @@
 }
 .bf-topbar__title {
   color: var(--bf-text-muted);
-  font-family: var(--bf-font-mono);
   font-size: var(--bf-text-xs);
   font-weight: 500;
-  letter-spacing: .1em;
-  text-transform: uppercase;
 }
-
-.bf-icon-button {
-  display: grid;
-  width: 40px;
-  height: 40px;
-  place-items: center;
-  border: 1px solid var(--bf-line-strong);
-  border-radius: var(--bf-radius);
-  color: var(--bf-text-muted);
-  background: transparent;
-  transition: color var(--bf-motion-fast) ease, background-color var(--bf-motion-fast) ease, border-color var(--bf-motion-fast) ease;
-}
-.bf-icon-button svg { width: 20px; height: 20px; }
-.bf-icon-button:hover { color: var(--bf-text); background: var(--bf-surface-2); }
 
 .bf-content {
   width: min(100%, 1160px);
@@ -55,13 +38,13 @@
   margin: 0 auto;
   padding: var(--bf-space-3) var(--bf-content-pad) calc(var(--bf-nav-h) + env(safe-area-inset-bottom) + var(--bf-space-4));
   border-top: 1px solid var(--bf-line);
-  color: var(--bf-text-faint);
+  color: var(--bf-text-muted);
   font-size: var(--bf-text-xs);
 }
 .bf-app-footer__versions { display: flex; min-width: 0; flex-wrap: wrap; gap: var(--bf-space-2) var(--bf-space-4); margin: 0; }
 .bf-app-footer__versions > div { display: inline-flex; min-width: 0; align-items: baseline; gap: var(--bf-space-1); }
-.bf-app-footer__versions dt { color: var(--bf-text-faint); }
-.bf-app-footer__versions dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--bf-text-muted); font-family: var(--bf-font-mono); }
+.bf-app-footer__versions dt { color: var(--bf-text-muted); }
+.bf-app-footer__versions dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--bf-text-muted); }
 .bf-app-footer__links { display: flex; max-width: 100%; flex-wrap: wrap; align-items: center; gap: 0 var(--bf-space-4); margin: 0; padding: 0; list-style: none; }
 .bf-app-footer__links a {
   display: inline-flex;
@@ -72,71 +55,23 @@
   text-decoration: none;
   transition: color var(--bf-motion-fast) ease;
 }
-.bf-app-footer__links a:hover { color: var(--bf-accent); text-decoration: underline; text-underline-offset: .2em; }
+.bf-app-footer__links a:hover { color: var(--bf-text); text-decoration: underline; text-underline-offset: .2em; }
 .bf-app-footer__links a:focus-visible { border-radius: 2px; }
 
-/* Navigation items are shared by the bottom bar and the desktop rail. */
-.bf-nav--bottom {
-  position: fixed;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 20;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding: var(--bf-space-1) max(var(--bf-space-1), env(safe-area-inset-right)) calc(var(--bf-space-1) + env(safe-area-inset-bottom)) max(var(--bf-space-1), env(safe-area-inset-left));
-  border-top: 1px solid var(--bf-line);
-  background: var(--bf-surface-1);
-}
-.bf-nav__item {
-  position: relative;
-  display: grid;
-  min-height: 48px;
-  place-items: center;
-  align-content: center;
-  gap: 2px;
-  padding: var(--bf-space-1);
-  border: 0;
-  border-radius: var(--bf-radius);
-  color: var(--bf-text-muted);
-  background: transparent;
-  font-size: var(--bf-text-xs);
-  font-weight: 500;
-  line-height: 1.1;
-  text-align: center;
-  transition: color var(--bf-motion-fast) ease, background-color var(--bf-motion-fast) ease;
-}
-.bf-nav__item svg { width: 20px; height: 20px; }
-.bf-nav__item::after {
-  position: absolute;
-  right: 30%;
-  bottom: 0;
-  left: 30%;
-  height: 2px;
-  background: var(--bf-accent);
-  content: "";
-  opacity: 0;
-  transition: opacity var(--bf-motion-fast) ease;
-}
-.bf-nav__item[data-active] { color: var(--bf-accent); }
-.bf-nav__item[data-active]::after { opacity: 1; }
+/* The bottom bar is the package's; Planner's places are buttons, since they have no address of their own. */
+.bf-nav--bottom .bf-nav__item { border: 0; background: transparent; }
 .bf-nav__badge {
   position: absolute;
-  top: 4px;
-  left: calc(50% + 6px);
-  min-width: 16px;
+  top: 6px;
+  left: calc(50% + 8px);
+  min-width: 18px;
   padding: 0 4px;
-  border-radius: var(--bf-radius);
-  color: var(--bf-accent-ink);
-  background: var(--bf-accent);
-  font-family: var(--bf-font-mono);
-  font-size: 10px;
+  border-radius: var(--bf-radius-pill);
+  color: var(--bf-bg);
+  background: var(--bf-text);
+  font-size: var(--bf-text-xs);
   font-weight: 600;
-  line-height: 16px;
-}
-
-@media (hover: hover) {
-  .bf-nav__item:not([data-active]):hover { color: var(--bf-text); background: var(--bf-surface-2); }
+  line-height: 18px;
 }
 
 @media (min-width: 900px) {
@@ -156,20 +91,28 @@
   .bf-brand { display: flex; gap: var(--bf-space-2); align-items: center; min-height: 40px; margin-bottom: var(--bf-space-3); padding: 0 var(--bf-space-2); }
   .bf-brand__mark { width: 28px; height: 28px; flex: 0 0 auto; border-radius: 50%; object-fit: cover; }
   .bf-brand strong { font-size: var(--bf-text-md); font-weight: 600; line-height: 1.1; }
-  .bf-nav--rail { display: grid; gap: 2px; }
-  .bf-nav--rail .bf-nav__item {
+  .bf-rail-nav { display: grid; gap: 2px; }
+  .bf-rail-nav__item {
+    position: relative;
+    display: grid;
+    min-height: var(--bf-target-min);
     grid-template-columns: auto minmax(0, 1fr) auto;
-    justify-items: start;
     align-items: center;
     gap: var(--bf-space-3);
-    min-height: 40px;
-    padding: 0 var(--bf-space-2);
-    font-size: var(--bf-text-base);
+    padding: 0 var(--bf-space-3);
+    border: 0;
+    border-radius: var(--bf-radius-lg);
+    color: var(--bf-text-muted);
+    background: transparent;
+    font-weight: 500;
     text-align: left;
+    transition: color var(--bf-motion-fast) ease, background-color var(--bf-motion-fast) ease;
   }
-  .bf-nav--rail .bf-nav__item::after { top: 8px; right: auto; bottom: 8px; left: 0; width: 2px; height: auto; }
-  .bf-nav--rail .bf-nav__item[data-active] { background: var(--bf-surface-2); }
-  .bf-nav--rail .bf-nav__badge { position: static; }
+  .bf-rail-nav__item::after { position: absolute; top: 8px; bottom: 8px; left: 0; width: 3px; background: var(--bf-text); content: ""; opacity: 0; }
+  .bf-rail-nav__item[data-active] { color: var(--bf-text); background: var(--bf-surface-2); font-weight: 600; }
+  .bf-rail-nav__item[data-active]::after { opacity: 1; }
+  .bf-rail-nav__item:hover { color: var(--bf-text); background: var(--bf-surface-2); }
+  .bf-rail-nav .bf-nav__badge { position: static; text-align: center; }
   .bf-rail__footer { margin-top: auto; display: grid; }
   .bf-nav--bottom { display: none; }
   .bf-workspace { grid-column: 2; }

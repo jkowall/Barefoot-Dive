@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { InlineFlag, PendingIcon } from "barefoot-design";
 import * as calc from "../calculations";
 import { DEFAULT_ENVIRONMENT } from "../domain/defaults";
 import type { CalculationResult, Diagnostic, Fraction } from "../domain/types";
 import { barAbsolute, barGauge, fraction, liters, litersPerMinute, meters, seconds } from "../domain/units";
-import { PageHeader, Panel, ResultMetric, SegmentedControl, WarningList } from "../ui";
+import { PageHeader, Panel, ResultMetric, SegmentedControl, WarningList, WorkspaceStatusBadge } from "../ui";
 import { ActionButton, DepthField, NumberField, SelectField } from "./controls";
 import type { TankRecord } from "../storage/types";
 import type { TankBankStore } from "../storage/tankBank";
@@ -122,12 +123,12 @@ function bindingConstraintLabel(value: Record<string, unknown>) {
 }
 
 function ResultDetails({ id, result, units, emergencySnapshot, pending = false }: { id: ToolId; result?: StoredToolResult; units: UnitPreferences; emergencySnapshot?: EmergencyInputSnapshot; pending?: boolean }) {
-  if (pending) return <div className="bf-tool-updating" role="status"><span aria-hidden="true" className="bf-tool-status__dot" />Updating for the current inputs…</div>;
+  if (pending) return <div className="bf-tool-updating" role="status"><PendingIcon />Updating for the current inputs…</div>;
   if (!result) return <p className="bf-tool-result__empty">Enter complete inputs to see the result.</p>;
   const value = result.value as Record<string, unknown> | undefined;
   const emergencySegments = value && id === "emergency-gas" ? value.segments as readonly { readonly gasUsedL: number; readonly averageAmbientPressureBar: number }[] : [];
   return <>
-    {!value && result.errors?.length && <p className="bf-tool-invalid" role="status">Fix the highlighted inputs to restore the live result.</p>}
+    {!value && result.errors?.length && <div className="bf-tool-invalid" role="status"><InlineFlag tone="alert">Fix the highlighted inputs to restore the live result.</InlineFlag></div>}
     {value && id === "mod" && <div className="bf-metric-grid"><ResultMetric label="Maximum operating depth" value={formatDepthBound(value.depthM as number, units.depth, "upper")} tone="safe" /><ResultMetric label="Ambient pressure" value={`${(value.ambientPressureBar as number).toFixed(2)} bar absolute`} /><ResultMetric label="Gas oxygen" value={percent(value.oxygen as number)} /></div>}
     {value && id === "best-mix" && <div className="bf-metric-grid"><ResultMetric label="Recommended trimix" value={`Tx${Math.round((value.oxygen as number) * 100)}/${Math.round((value.helium as number) * 100)}`} tone="safe" /><ResultMetric label="Actual PPO₂" value={`${(value.actualPPO2Bar as number).toFixed(2)} bar`} /><ResultMetric label="Achieved END" value={formatDepthBound(value.achievedENDDepthM as number, units.depth, "lower")} /><ResultMetric kind="text" label="Binding constraint" value={bindingConstraintLabel(value)} /></div>}
     {value && id === "ppo2" && <div className="bf-metric-grid"><ResultMetric label="Oxygen partial pressure" value={`${(value.ppo2Bar as number).toFixed(2)} bar`} tone="safe" /><ResultMetric label="Ambient pressure" value={`${(value.ambientPressureBar as number).toFixed(2)} bar absolute`} /></div>}
@@ -316,7 +317,7 @@ export default function ToolsPage({ units, tanks, tankRevision, planMode = "oc",
       <Panel
         title="Result"
         className={`bf-tool-result-panel bf-tool-result-panel--${resultState}`}
-        actions={<div className="bf-tool-result-actions"><span className="bf-tool-status" data-state={resultState} role="status"><span aria-hidden="true" className="bf-tool-status__dot" />{resultStatus}</span>{hasPlanAction && <ActionButton disabled={!actionAllowed} onClick={useResult} quiet>{planActionLabel}</ActionButton>}</div>}
+        actions={<div className="bf-tool-result-actions"><WorkspaceStatusBadge className="bf-tool-status" state={resultState} tone={resultState === "updating" ? "pending" : resultState === "ready" ? "neutral" : "alert"}>{resultStatus}</WorkspaceStatusBadge>{hasPlanAction && <ActionButton disabled={!actionAllowed} onClick={useResult} quiet>{planActionLabel}</ActionButton>}</div>}
       >
         <div aria-atomic="true" aria-busy={emergencyPending} aria-live="polite" className={`bf-tool-result ${isEmergency(session.activeTool) ? "bf-tool-result--debounced" : ""}`.trim()} data-state={resultState}>
           <ResultDetails id={session.activeTool} emergencySnapshot={currentResult?.emergencyInputSnapshot} pending={emergencyPending} result={currentResult} units={units} />
