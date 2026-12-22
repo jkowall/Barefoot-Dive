@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef } from "react";
-import { CaveIcon, PlanIcon, PlansIcon, SettingsIcon, TankIcon, ToolsIcon } from "./icons";
+import { BinIcon, CaveIcon, PlanIcon, PlansIcon, SettingsIcon, TankIcon, ToolsIcon } from "./icons";
 
+export { BinIcon } from "./icons";
 export { ProfileChart, type ProfileChartProps } from "./ProfileChart";
 export type { ChartSegmentInput, ReserveCrossingInput } from "./profileChartModel";
 
@@ -99,7 +100,7 @@ export function Panel({ title, eyebrow, actions, children, className = "" }: { r
   return <section className={`bf-panel ${className}`.trim()}>{(title || eyebrow || actions) && <header className="bf-panel__header"><div>{eyebrow && <p className="bf-eyebrow">{eyebrow}</p>}{title && <h2>{title}</h2>}</div>{actions}</header>}<div className="bf-panel__body">{children}</div></section>;
 }
 
-export function ResultMetric({ label, value, detail, tone = "default", kind = "number" }: { readonly label: string; readonly value: string; readonly detail?: string; readonly tone?: "default" | "safe" | "warning" | "danger"; readonly kind?: "number" | "text" }) {
+export function ResultMetric({ label, value, detail, tone = "default", kind = "number" }: { readonly label: string; readonly value: string; readonly detail?: string; readonly tone?: "default" | "warning" | "danger"; readonly kind?: "number" | "text" }) {
   return <div className={`bf-metric bf-metric--${kind}`} data-tone={tone}><span>{label}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</div>;
 }
 
@@ -178,13 +179,13 @@ function useModalKeyboard<T extends HTMLElement>(open: boolean, onCancel: (() =>
   return onKeyDown;
 }
 
-export function ConfirmDialog({ open, title, description, confirmLabel = "Confirm", cancelLabel = "Cancel", danger, onConfirm, onCancel }: { readonly open: boolean; readonly title: string; readonly description: string; readonly confirmLabel?: string; readonly cancelLabel?: string; readonly danger?: boolean; readonly onConfirm?: () => void; readonly onCancel?: () => void }) {
+export function ConfirmDialog({ open, title, description, confirmLabel = "Confirm", cancelLabel = "Cancel", destructive = false, onConfirm, onCancel }: { readonly open: boolean; readonly title: string; readonly description: string; readonly confirmLabel?: string; readonly cancelLabel?: string; readonly destructive?: boolean; readonly onConfirm?: () => void; readonly onCancel?: () => void }) {
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   const onKeyDown = useModalKeyboard(open, onCancel, dialogRef);
   if (!open) return null;
-  return <div className="bf-dialog-backdrop" role="presentation"><section aria-describedby={descriptionId} aria-labelledby={titleId} aria-modal="true" className="bf-dialog" onKeyDown={onKeyDown} ref={dialogRef} role="dialog"><h2 id={titleId}>{title}</h2><p id={descriptionId}>{description}</p><div className="bf-dialog__actions"><button className="bf-button bf-button--quiet" data-initial-focus onClick={onCancel} type="button">{cancelLabel}</button><button className={`bf-button ${danger ? "bf-button--danger" : ""}`} onClick={onConfirm} type="button">{confirmLabel}</button></div></section></div>;
+  return <div className="bf-dialog-backdrop" role="presentation"><section aria-describedby={descriptionId} aria-labelledby={titleId} aria-modal="true" className="bf-dialog" onKeyDown={onKeyDown} ref={dialogRef} role="dialog"><h2 id={titleId}>{title}</h2><p id={descriptionId}>{description}</p><div className="bf-dialog__actions"><button className="bf-button bf-button--quiet" data-initial-focus onClick={onCancel} type="button">{cancelLabel}</button><button className={`bf-button${destructive ? " bf-button--quiet" : ""}`} onClick={onConfirm} type="button">{destructive && <BinIcon />}{confirmLabel}</button></div></section></div>;
 }
 
 export function SavePlanDialog({ open, defaultName = "", onSave, onCancel }: { readonly open: boolean; readonly defaultName?: string; readonly onSave?: (name: string) => void; readonly onCancel?: () => void }) {
@@ -209,6 +210,8 @@ export type GasLedgerRow = {
   readonly remaining?: string;
   /** Gas-only planning: minimum surface volume to carry, expected use plus the reserve policy. */
   readonly required?: string;
+  /** Shown as the status when the cylinder keeps its reserve, for example "49.3 ft³ above reserve". */
+  readonly margin?: string;
   readonly status: "ok" | "warning" | "short" | "unchecked";
 };
 const ledgerStatusLabel: Record<GasLedgerRow["status"], string> = {
@@ -220,5 +223,5 @@ const ledgerStatusLabel: Record<GasLedgerRow["status"], string> = {
 export function GasLedger({ rows }: { readonly rows: readonly GasLedgerRow[] }) {
   const showRequired = rows.some((row) => row.required !== undefined);
   const showRemaining = rows.some((row) => row.status !== "unchecked");
-  return <div className="bf-scroll-table"><table className="bf-ledger"><caption>Gas ledger</caption><thead><tr><th>Gas</th><th>Used</th><th>Reserve</th>{showRemaining && <th>Remaining</th>}{showRequired && <th>Minimum to carry</th>}<th>Status</th></tr></thead><tbody>{rows.map((row, index) => <tr data-status={row.status} key={index}><td>{row.gas}</td><td>{row.used}</td><td>{row.reserve ?? "—"}</td>{showRemaining && <td>{row.remaining ?? "—"}</td>}{showRequired && <td>{row.required ?? "—"}</td>}<td>{ledgerStatusLabel[row.status]}</td></tr>)}</tbody></table></div>;
+  return <div className="bf-scroll-table"><table className="bf-ledger"><caption>Gas ledger</caption><thead><tr><th>Gas</th><th>Used</th><th>Reserve</th>{showRemaining && <th>Remaining</th>}{showRequired && <th>Minimum to carry</th>}<th>Status</th></tr></thead><tbody>{rows.map((row, index) => <tr data-status={row.status} key={index}><td>{row.gas}</td><td>{row.used}</td><td>{row.reserve ?? "—"}</td>{showRemaining && <td>{row.remaining ?? "—"}</td>}{showRequired && <td>{row.required ?? "—"}</td>}<td>{row.margin ?? ledgerStatusLabel[row.status]}</td></tr>)}</tbody></table></div>;
 }

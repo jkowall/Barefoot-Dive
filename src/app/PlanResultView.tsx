@@ -138,6 +138,9 @@ function ledgerRow(entry: GasLedgerEntry, preferences: UnitPreferences): GasLedg
     used: volume(entry.totalUsedL),
     reserve,
     remaining,
+    margin: entry.sufficient && entry.remainingVolumeL !== undefined && entry.reserveL !== undefined
+      ? `${volume(Math.max(0, entry.remainingVolumeL - entry.reserveL))} above\u00a0reserve`
+      : undefined,
     status: entry.sufficient ? "ok" : entry.reserveCrossing ? "short" : "warning",
   };
 }
@@ -287,7 +290,7 @@ export function PlanResultView({
             detail={`${plan.metadata.conventionId} · ${plan.metadata.engineVersion}`}
             kind="text"
             label="Safety status"
-            tone={plan.safetyStatus === "unsafe" ? "danger" : "safe"}
+            tone={plan.safetyStatus === "unsafe" ? "danger" : "default"}
             value={plan.safetyStatus === "unsafe" ? "Unsafe" : "Calculated"}
           />
         </div>
@@ -302,7 +305,7 @@ export function PlanResultView({
             <ResultMetric
               kind="text"
               label="Bailout status"
-              tone={plan.bailoutPlan.safetyStatus === "unsafe" ? "danger" : "safe"}
+              tone={plan.bailoutPlan.safetyStatus === "unsafe" ? "danger" : "default"}
               value={plan.bailoutPlan.safetyStatus}
             />
           </div>

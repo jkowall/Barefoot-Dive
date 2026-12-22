@@ -3,6 +3,7 @@ import { calculateDivePlan } from "../engine/planner";
 import type { Diagnostic, GasRole, PlannerConventionId, StopGridId } from "../domain/types";
 import type { SavedPlansStore, TankBankStore, TankRecord } from "../storage";
 import {
+  BinIcon,
   CompletionNotice,
   FieldGroup,
   GasChip,
@@ -201,7 +202,7 @@ function GasEditor({
           <input aria-label={`Include ${gas?.name ?? value.name} in plan`} checked={included} onChange={(event) => change("enabled", event.currentTarget.checked)} type="checkbox" />
           <span>Include in plan</span>
         </label>}
-        {onRemove && <ActionButton danger onClick={onRemove} quiet small>Remove</ActionButton>}
+        {onRemove && <ActionButton icon={<BinIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
       </div>
     </header>
     {!included && <p className="bf-panel__note">Excluded from this calculation. The entered values are kept; switch it back on to plan with this gas.</p>}
