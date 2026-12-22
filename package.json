@@ -20,6 +20,7 @@
     "verify:exposure": "vitest run src/domain src/engine/tissues.test.ts",
     "verify:cave": "vitest run src/cave",
     "check": "npm run lint && npm run test && npm run build",
+    "check:mac": "npm run test:visual && npm run build && cap sync ios && xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build",
     "icons": "node scripts/derive-icons.mjs",
     "check:deploy": "wrangler deploy --dry-run",
     "mobile:sync": "npm run build && cap sync ios && cap sync android",
