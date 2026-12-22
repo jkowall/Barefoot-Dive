@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The app now uses the look shared by the Barefoot apps, from the `barefoot-design` package: neutral dark surfaces, a sand accent instead of cyan, Jost titles, larger number boxes with the unit beside the value, and shared buttons, fields, warnings, and dialogs. Monospace type is gone; numbers still line up. Calculations, entered values, and saved data are unchanged.
-- The pages have a new layout. On wide screens the page names run across the top instead of down the left side. Sections are open on the page instead of boxed, with fields two across on phones and four across on wide screens. Deco and bailout gases, Cave's setup sections, and Cave route legs fold to one line, and open by themselves when something in them needs an answer.
+- The pages have a new layout. On wide screens the page names run across the top instead of down the left side. Sections are open on the page instead of boxed, with fields two across on phones and four across on wide screens. Deco and bailout gases, Cave's setup sections, and Cave route legs fold to one line, and open by themselves when a Tank Bank cylinder or a leg's cylinders in them need an answer. Calculation diagnostics stay at the top of the page.
 - The bar under the page title offers Save snapshot once a plan is calculated with nothing unsafe, and Edit inputs otherwise; Setup is always one press away beside it. In Review, "Gases in this plan" comes last, and the gas ledger's Status is its second column.
 - Tank Bank and Saved Plans are plain lists. Less common actions, such as Duplicate, Archive, and Delete, are behind a "..." button on each row.
 - Settings has a Display choice: Dark, or Sunlight, a white high-contrast theme for a bright deck. The choice is kept on the device.
