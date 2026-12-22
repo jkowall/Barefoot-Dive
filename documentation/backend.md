@@ -99,7 +99,7 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 | `APP_ORIGIN` | Variable | `https://planner.barefootdive.app`; redirect URIs derive from it |
 | `AUTH_ENABLED`, `SYNC_ENABLED` | Variables | `"true"`. Any other value turns each off, and sync also needs sign-in on |
 | `GOOGLE_CLIENT_ID` | Variable | The "Choptima web" client in the `barefoot-choptima` Google Cloud project, which Planner shares with Choptima. A new secret there must be set on both Workers |
-| `APPLE_SERVICES_ID` | Variable | `com.trimixblender.barefootplanner.web`, a proposed name the owner has yet to create |
+| `APPLE_SERVICES_ID` | Variable | `com.trimixblender.barefootplanner.web`, in Choptima's developer team and grouped with its primary App ID |
 | `GOOGLE_CLIENT_SECRET` | Secret | Set by the owner: `npx wrangler secret put GOOGLE_CLIENT_SECRET` |
 
 Sign-in works on `APP_ORIGIN` only. A branch build cannot sign anyone in, but it binds the live database.
