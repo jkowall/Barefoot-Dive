@@ -385,7 +385,7 @@ export default function App({ library, libraryError }: {
   } else if (route === "tanks") {
     content = library
       ? <TankBankPage externalRevision={externalRevision} syncs={syncs} onError={reportError} onRecordsChange={refreshData} onSelectCylinder={useCylinder} store={library.tankBank} units={preferences} />
-      : <EmptyState title="Tank Bank unavailable">Local storage is unavailable, so equipment records cannot be changed.</EmptyState>;
+      : <><PageHeader title="Tank Bank" /><EmptyState title="Tank Bank unavailable">Local storage is unavailable, so equipment records cannot be changed.</EmptyState></>;
   } else {
     content = library
       ? <SavedPlansPage
@@ -399,7 +399,7 @@ export default function App({ library, libraryError }: {
           onRecordsChange={refreshData}
           store={library.savedPlans}
         />
-      : <EmptyState title="Saved plans unavailable">Local storage is unavailable, so saved plan snapshots cannot be opened.</EmptyState>;
+      : <><PageHeader title="Saved plans" /><EmptyState title="Saved plans unavailable">Local storage is unavailable, so saved plan snapshots cannot be opened.</EmptyState></>;
   }
 
   const pinnedHere = [...usedPins.values()].filter((record) => (route === "plan" && usedInPlan.has(record.id)) || (route === "cave" && usedInCave.has(record.id)));

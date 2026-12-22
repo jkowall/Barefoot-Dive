@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { moreAction } from "./choose";
 import { storedRecords } from "./records";
 
 /**
@@ -50,7 +51,7 @@ async function addCylinder(page: Page, name: string): Promise<void> {
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("textbox", { name: "Cylinder name" }).fill(name);
   await page.getByRole("button", { name: "Save cylinder" }).click();
-  await expect(page.locator(".bf-tank-card").filter({ hasText: name })).toBeVisible();
+  await expect(page.locator(".bf-record").filter({ hasText: name })).toBeVisible();
 }
 async function startSync(page: Page): Promise<void> {
   const dialog = await openAccount(page);
@@ -108,7 +109,7 @@ test("a cylinder reaches the other device, and a change to it does not change th
   await tablet.goto(page.url());
   await startSync(tablet);
   await nav(tablet, "Tank bank");
-  await tablet.locator(".bf-tank-card").getByRole("button", { name: "Use", exact: true }).click();
+  await tablet.locator(".bf-record").getByRole("button", { name: "Use", exact: true }).click();
   await tablet.getByRole("button", { name: "Calculate plan" }).click();
   const status = (text: RegExp) => tablet.getByRole("status").filter({ hasText: text });
   await expect(status(/^Current$/)).toBeVisible();
@@ -123,14 +124,14 @@ test("a cylinder reaches the other device, and a change to it does not change th
   await expect(notice).toHaveCount(0);
   await expect(status(/^Source changed$/)).toBeVisible();
   await nav(tablet, "Tank bank");
-  await expect(tablet.locator(".bf-tank-card")).toContainText("2000 psi");
-  await tablet.locator(".bf-tank-card").getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(tablet.locator(".bf-record")).toContainText("2000 psi");
+  await moreAction(tablet.locator(".bf-record"), "Delete");
   await expect(tablet.getByRole("dialog", { name: "Delete this cylinder?" })).toContainText("It is also deleted on your other devices that sync, and on the server.");
   await tablet.getByRole("button", { name: "Delete cylinder" }).click();
   await syncNow(tablet);
   await syncNow(page);
   await nav(page, "Tank bank");
-  await expect(page.locator(".bf-tank-card")).toHaveCount(0);
+  await expect(page.locator(".bf-record")).toHaveCount(0);
   await other.close();
 });
 
@@ -141,11 +142,11 @@ test("another tab shows a change at once and keeps its plan as it was", async ({
   const tab = await context.newPage();
   await tab.goto("/");
   await nav(tab, "Tank bank");
-  await tab.locator(".bf-tank-card").getByRole("button", { name: "Use", exact: true }).click();
+  await tab.locator(".bf-record").getByRole("button", { name: "Use", exact: true }).click();
   await editPressure(page, "1500");
   await expect(tab.getByText("A cylinder in this plan changed on another device or in another tab")).toBeVisible();
   await nav(tab, "Tank bank");
-  await expect(tab.locator(".bf-tank-card")).toContainText("1500 psi");
+  await expect(tab.locator(".bf-record")).toContainText("1500 psi");
 });
 
 test("signing out pauses sync, marks the menu button, and keeps the records", async ({ page, context }) => {
@@ -159,7 +160,7 @@ test("signing out pauses sync, marks the menu button, and keeps the records", as
   await expect(dialog).toContainText("Syncing is paused, because this browser is signed out.");
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("button", { name: "Menu, sync needs your attention" })).toBeVisible();
-  await expect(page.locator(".bf-tank-card")).toHaveCount(1);
+  await expect(page.locator(".bf-record")).toHaveCount(1);
 });
 
 test("offline is no error: the plan and the records work, and what changed waits", async ({ page, context }) => {

@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { openRows } from "./choose";
 
 test("Cave omits inapplicable defaults and exposes per-scenario triggers", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await expect(page.getByRole("checkbox", { name: "Scooter failure" })).toBeDisabled();
   await expect(page.getByText("Needs a scooter leg", { exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox", { name: "Stage failure" })).toBeDisabled();
@@ -17,6 +19,7 @@ test("Cave scooter trigger is keyboard-accessible", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByRole("button", { name: "Add route leg" }).click();
   const added = page.locator(".bf-route-editor").last();
   await added.getByRole("combobox", { name: "Propulsion", exact: true }).selectOption("scooter");
@@ -31,6 +34,7 @@ test("Cave assigns independent scenario triggers and repairs them after route ed
   await page.goto("/");
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Cave", exact: true }).first().click();
+  await openRows(page);
   await page.getByRole("button", { name: "Add route leg" }).click();
   const second = page.locator(".bf-route-editor").last();
   await second.getByRole("combobox", { name: "Propulsion", exact: true }).selectOption("scooter");

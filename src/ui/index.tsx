@@ -1,9 +1,11 @@
-import { type ReactNode, type RefObject, useId, useState } from "react";
-import { AlertIcon, Button, CautionIcon, ConfirmDialog as SharedConfirmDialog, DeleteIcon, DialogFrame, NavBar, StatusBadge, TankIcon, TextField, toneIcon, type MessageTone, type StatusTone } from "barefoot-design";
+import { createContext, type ReactNode, type RefObject, useContext, useId, useState } from "react";
+import { AlertIcon, Button, CautionIcon, ChevronDownIcon, ChevronUpIcon, ConfirmDialog as SharedConfirmDialog, DeleteIcon, DialogFrame, NavBar, StatusBadge, TankIcon, TextField, toneIcon, type MessageTone, type StatusTone } from "barefoot-design";
 import { AppMenus, MenuButtons, useAppMenu, type AccountRow } from "./AppMenu";
 import { CaveIcon, PlanIcon, PlansIcon, ToolsIcon } from "./icons";
 
 export { EmptyState } from "barefoot-design";
+export { MoreActions } from "./MoreActions";
+export { useFolds, type Folds } from "./folds";
 export { FieldGroup, NumberInput, SegmentedControl } from "./fields";
 
 export { ProfileChart, type ProfileChartProps } from "./ProfileChart";
@@ -45,7 +47,10 @@ const projectLinks = [
   { label: "Report an issue", href: "https://github.com/jkowall/Barefoot-Planner/issues/new" },
 ] as const;
 
-export function AppShell({ accountRow, children, activeRoute, appVersion, engineVersion, diverName = "", navigation = defaultNavigation, onAddName, onNavigate, onOpenSettings, title = "Barefoot Planner" }: {
+/** The menu buttons, for the title row that phones show them in. */
+const ShellTools = createContext<ReactNode>(null);
+
+export function AppShell({ accountRow, children, activeRoute, appVersion, engineVersion, diverName = "", navigation = defaultNavigation, onAddName, onNavigate, onOpenSettings }: {
   readonly accountRow?: AccountRow;
   readonly children: ReactNode;
   readonly activeRoute: RouteKey;
@@ -57,23 +62,19 @@ export function AppShell({ accountRow, children, activeRoute, appVersion, engine
   readonly onAddName?: () => void;
   readonly onNavigate?: (route: RouteKey) => void;
   readonly onOpenSettings?: () => void;
-  readonly title?: string;
 }) {
   const menu = useAppMenu();
-  return <div className="bf-app-shell">
+  const menuButtons = <MenuButtons attention={accountRow?.attention} menu={menu} name={diverName} />;
+  const navigate = (key: string) => onNavigate?.(key as RouteKey);
+  return <ShellTools value={menuButtons}><div className="bf-app-shell">
     {/* First, so that a menu has closed and given the focus back before the Settings it leads to opens. */}
     <AppMenus accountRow={accountRow} links={projectLinks} menu={menu} name={diverName} onAddName={onAddName} onOpenSettings={onOpenSettings} />
-    <aside className="bf-rail">
-      <div className="bf-brand"><img alt="" aria-hidden="true" className="bf-brand__mark" src="/logo-64.png" /><strong>{title}</strong></div>
-      <nav aria-label="Primary navigation" className="bf-rail-nav">
-        {navigation.map((item) => <button aria-current={item.key === activeRoute ? "page" : undefined} className="bf-rail-nav__item" data-active={item.key === activeRoute ? "" : undefined} key={item.key} onClick={() => onNavigate?.(item.key)} type="button">
-          {routeIcons[item.key]()}<span>{item.label}</span>{item.count !== undefined && item.count > 0 && <span className="bf-rail-nav__count">{item.count}</span>}
-        </button>)}
-      </nav>
-      <div className="bf-rail__footer"><MenuButtons attention={accountRow?.attention} menu={menu} name={diverName} /></div>
-    </aside>
+    {/* Wide screens: one row of words. Phones have the bottom bar instead, and the menu button in the page's title row. */}
+    <header className="bf-topbar"><div className="bf-topbar__row">
+      <NavBar active={activeRoute} items={navigation.map((item) => ({ ...item, icon: null }))} label="Primary navigation" onNavigate={navigate} placement="top" />
+      {menuButtons}
+    </div></header>
     <div className="bf-workspace">
-      <header className="bf-topbar"><div className="bf-topbar__title">{title}</div><MenuButtons attention={accountRow?.attention} menu={menu} name={diverName} /></header>
       <main className="bf-content">{children}</main>
       <footer className="bf-app-footer">
         <dl aria-label="Software versions" className="bf-app-footer__versions">
@@ -91,17 +92,65 @@ export function AppShell({ accountRow, children, activeRoute, appVersion, engine
       active={activeRoute}
       items={navigation.map(({ key, label, count }) => ({ key, label, count, icon: routeIcons[key]() }))}
       label="Primary navigation"
-      onNavigate={(key) => onNavigate?.(key as RouteKey)}
+      onNavigate={navigate}
     />
-  </div>;
+  </div></ShellTools>;
 }
 
+/** The page's title, with the menu button beside it on phones, where there is no top row to hold it. */
 export function PageHeader({ eyebrow, tone, title, description, actions }: { readonly eyebrow?: string; readonly tone?: "warning" | "danger"; readonly title: string; readonly description?: string; readonly actions?: ReactNode }) {
-  return <header className="bf-page-header"><div>{eyebrow && <p className={`bf-eyebrow${tone ? ` bf-eyebrow--${tone}` : ""}`}>{eyebrow}</p>}<h1>{title}</h1>{description && <p className="bf-page-header__description">{description}</p>}</div>{actions && <div className="bf-page-header__actions">{actions}</div>}</header>;
+  const tools = useContext(ShellTools);
+  return <header className="bf-page-header">
+    <div className="bf-page-header__title">{eyebrow && <p className={`bf-eyebrow${tone ? ` bf-eyebrow--${tone}` : ""}`}>{eyebrow}</p>}<h1>{title}</h1></div>
+    {tools && <div className="bf-page-header__tools">{tools}</div>}
+    {description && <p className="bf-page-header__description">{description}</p>}
+    {actions && <div className="bf-page-header__actions">{actions}</div>}
+  </header>;
 }
 
-export function Panel({ title, eyebrow, actions, children, className = "" }: { readonly title?: string; readonly eyebrow?: string; readonly actions?: ReactNode; readonly children: ReactNode; readonly className?: string }) {
-  return <section className={`bf-panel ${className}`.trim()}>{(title || eyebrow || actions) && <header className="bf-panel__header"><div>{eyebrow && <p className="bf-eyebrow">{eyebrow}</p>}{title && <h2>{title}</h2>}</div>{actions}</header>}<div className="bf-panel__body">{children}</div></section>;
+export type FoldProps = {
+  readonly open: boolean;
+  /** Leave it out while the row has to stay open, for example over a problem inside it. */
+  readonly onToggle?: () => void;
+  /** What the row holds, in one line, shown while it is folded. */
+  readonly summary: string;
+};
+
+/** The name of a row that folds. Its button is the whole header, under any other control there. */
+export function FoldTitle({ fold, children }: { readonly fold?: FoldProps; readonly children: ReactNode }) {
+  if (!fold?.onToggle) return children;
+  return <button aria-expanded={fold.open} className="bf-fold" onClick={fold.onToggle} type="button">{children}</button>;
+}
+
+export function FoldMark({ fold }: { readonly fold?: FoldProps }) {
+  if (!fold?.onToggle) return null;
+  return fold.open ? <ChevronUpIcon className="bf-icon bf-fold__mark" /> : <ChevronDownIcon className="bf-icon bf-fold__mark" />;
+}
+
+/** A section of a page: a heading, then its content. With `fold`, it is a row that opens. */
+export function Panel({ title, eyebrow, actions, children, className = "", fold }: { readonly title?: string; readonly eyebrow?: string; readonly actions?: ReactNode; readonly children: ReactNode; readonly className?: string; readonly fold?: FoldProps }) {
+  const Heading = fold ? "h3" : "h2";
+  const open = !fold || fold.open;
+  return <section className={`bf-panel ${className}`.trim()} data-fold={fold ? (open ? "open" : "closed") : undefined}>
+    {(title || eyebrow || actions) && <header className="bf-panel__header">
+      <div>{open && eyebrow && <p className="bf-eyebrow">{eyebrow}</p>}{title && <Heading><FoldTitle fold={fold}>{title}</FoldTitle></Heading>}{!open && <p className="bf-fold__summary">{fold?.summary}</p>}</div>
+      {open && actions}
+      <FoldMark fold={fold} />
+    </header>}
+    {open && <div className="bf-panel__body">{children}</div>}
+  </section>;
+}
+
+/** One stored record in a ruled list: its name, its facts, and its actions, in one row on a wide screen. */
+export function RecordRow({ title, eyebrow, actions, note, facts, children }: { readonly title: string; readonly eyebrow: string; readonly actions: ReactNode; readonly note?: string; readonly facts: ReactNode; readonly children?: ReactNode }) {
+  return <article className="bf-record">
+    <header className="bf-record__header">
+      <div><h2>{title}</h2><p className="bf-eyebrow">{eyebrow}</p>{note && <p className="bf-record__note">{note}</p>}</div>
+      <div className="bf-record__actions">{actions}</div>
+    </header>
+    <div className="bf-record__facts">{facts}</div>
+    {children}
+  </article>;
 }
 
 export function ResultMetric({ label, value, detail, tone = "default", kind = "number" }: { readonly label: string; readonly value: string; readonly detail?: string; readonly tone?: "default" | "warning" | "danger"; readonly kind?: "number" | "text" }) {
@@ -217,5 +266,5 @@ const ledgerStatusLabel: Record<GasLedgerRow["status"], string> = {
 export function GasLedger({ rows }: { readonly rows: readonly GasLedgerRow[] }) {
   const showRequired = rows.some((row) => row.required !== undefined);
   const showRemaining = rows.some((row) => row.status !== "unchecked");
-  return <div className="bf-scroll-table"><table className="bf-ledger"><caption>Gas ledger</caption><thead><tr><th>Gas</th><th>Used</th><th>Reserve</th>{showRemaining && <th>Remaining</th>}{showRequired && <th>Minimum to carry</th>}<th>Status</th></tr></thead><tbody>{rows.map((row, index) => <tr data-status={row.status} key={index}><td>{row.gas}</td><td>{row.used}</td><td>{row.reserve ?? "—"}</td>{showRemaining && <td>{row.remaining ?? "—"}</td>}{showRequired && <td>{row.required ?? "—"}</td>}<td><span className="bf-ledger__status">{row.status === "short" ? <AlertIcon /> : row.status === "warning" && <CautionIcon />}{row.margin ?? ledgerStatusLabel[row.status]}</span></td></tr>)}</tbody></table></div>;
+  return <div className="bf-scroll-table"><table className="bf-ledger"><caption>Gas ledger</caption><thead><tr><th>Gas</th><th>Status</th><th>Used</th><th>Reserve</th>{showRemaining && <th>Remaining</th>}{showRequired && <th>Minimum to carry</th>}</tr></thead><tbody>{rows.map((row, index) => <tr data-status={row.status} key={index}><td>{row.gas}</td><td><span className="bf-ledger__status">{row.status === "short" ? <AlertIcon /> : row.status === "warning" && <CautionIcon />}{row.margin ?? ledgerStatusLabel[row.status]}</span></td><td>{row.used}</td><td>{row.reserve ?? "—"}</td>{showRemaining && <td>{row.remaining ?? "—"}</td>}{showRequired && <td>{row.required ?? "—"}</td>}</tr>)}</tbody></table></div>;
 }
