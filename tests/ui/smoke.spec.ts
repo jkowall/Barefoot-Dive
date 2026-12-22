@@ -29,6 +29,7 @@ test("persists the safety acknowledgement and exposes every primary workspace", 
     ["Changelog", "https://github.com/jkowall/Barefoot-Planner/blob/main/CHANGELOG.md"],
     ["Roadmap", "https://github.com/jkowall/Barefoot-Planner/blob/main/ROADMAP.md"],
     ["Validation notes", "https://github.com/jkowall/Barefoot-Planner/blob/main/documentation/reference-validation.md"],
+    ["Privacy", "https://planner.barefootdive.app/privacy/"],
     ["Apache 2.0 license", "https://github.com/jkowall/Barefoot-Planner/blob/main/LICENSE"],
     ["Report an issue", "https://github.com/jkowall/Barefoot-Planner/issues/new"],
   ] as const) {

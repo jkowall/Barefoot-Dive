@@ -37,8 +37,8 @@
   // GOOGLE_CLIENT_ID joins these once the owner has created the web client for this app.
   "vars": {
     "APP_ORIGIN": "https://planner.barefootdive.app",
-    "AUTH_ENABLED": "false",
-    "SYNC_ENABLED": "false",
+    "AUTH_ENABLED": "true",
+    "SYNC_ENABLED": "true",
     "APPLE_SERVICES_ID": "com.trimixblender.barefootplanner.web"
   },
   // Invocation logs are off: they would record request URLs, and a Google callback URL carries

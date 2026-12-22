@@ -26,7 +26,8 @@ export default defineConfig({
         globPatterns: ["**/*.{js,css,html,ico,png,webp,svg,woff,woff2}"],
         // The Worker answers /api/. Without this a returning visitor's service worker would answer
         // a sign-in's way back with the app shell, and the sign-in would never finish.
-        navigateFallbackDenylist: [/^\/api(\/|$)/],
+        // The privacy page is a document of its own, not a screen of the app.
+        navigateFallbackDenylist: [/^\/(api|privacy)(\/|$)/],
       },
       includeAssets: [
         "logo.png",

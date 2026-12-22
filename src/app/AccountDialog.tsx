@@ -301,7 +301,7 @@ function AccountPanel({ account, sync, library, onAskReplace }: {
             ))}
           </div>
           <p className="bf-field__hint">{ACCOUNT.signInHint}</p>
-          <p className="bf-field__hint">{ACCOUNT.holds}</p>
+          <p className="bf-field__hint">{ACCOUNT.holds} <a href="/privacy/" rel="noopener noreferrer" target="_blank">{ACCOUNT.privacy}<span className="bf-sr-only"> (opens in a new tab)</span></a></p>
         </>
       )}
       {view.kind === "signed-in" && (

@@ -2,7 +2,7 @@
 
 The Worker in `worker/` answers `/api/*`. It holds Google sign-in and Sign in with Apple, sessions, account linking and deletion, and a sync transport that stores record versions. It is a port of Barefoot Choptima's Worker, changed where Planner differs.
 
-**Everything here is switched off.** `AUTH_ENABLED` and `SYNC_ENABLED` in `wrangler.jsonc` are `"false"`. While one is off, its endpoints answer 503, except that sign-in starts and callbacks send the browser back to the app (303). The device's side of sync is in [sync.md](sync.md). Calculations never use this Worker, and nothing here is a backup.
+`AUTH_ENABLED` and `SYNC_ENABLED` in `wrangler.jsonc` switch sign-in and sync on; `"false"` and a deploy switch one off again. While one is off, its endpoints answer 503, except that sign-in starts and callbacks send the browser back to the app (303). The device's side of sync is in [sync.md](sync.md). Calculations never use this Worker, and nothing here is a backup.
 
 The website asks `GET /api/health` once as it opens. While accounts are off, or nothing answers, the profile menu has no account row. When they are on, the row opens the Account dialog (`src/app/AccountDialog.tsx`, `src/auth/`): sign-in, linking and unlinking, sessions, sign-out, and account deletion. The app remembers in `barefoot-dive:accounts-on` that accounts were on, so the row stays while offline. The native apps have no sign-in and never ask.
 
@@ -97,7 +97,7 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 | `DB` | D1 binding | `barefoot-choptima`, shared by the three apps |
 | `AUTH_LIMITER`, `SYNC_LIMITER` | Rate-limit bindings | Namespaces 1005 and 1006, which must be unused elsewhere in the account |
 | `APP_ORIGIN` | Variable | `https://planner.barefootdive.app`; redirect URIs derive from it |
-| `AUTH_ENABLED`, `SYNC_ENABLED` | Variables | `"false"`. `"true"` turns each on, and sync also needs sign-in on |
+| `AUTH_ENABLED`, `SYNC_ENABLED` | Variables | `"true"`. Any other value turns each off, and sync also needs sign-in on |
 | `GOOGLE_CLIENT_ID` | Variable | Not set: the owner has yet to create the web client |
 | `APPLE_SERVICES_ID` | Variable | `com.trimixblender.barefootplanner.web`, a proposed name the owner has yet to create |
 | `GOOGLE_CLIENT_SECRET` | Secret | Set by the owner: `npx wrangler secret put GOOGLE_CLIENT_SECRET` |

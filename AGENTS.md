@@ -30,17 +30,17 @@ All output is decision support. Passing tests does not establish decompression s
 - Capacitor 8 iOS and Android shells
 - Vanilla mobile-first CSS: `src/index.css` imports the sectioned token, base, shell, controls, layout, results, profile, pages, and motion files in `src/styles/`
 - Versioned local persistence through `src/storage`
-- A Cloudflare Worker in `worker/` for `/api/*`, with optional sign-in and a sync transport, both switched off: read `documentation/backend.md` before changing it
-- Records in IndexedDB with fields that merge across devices, and a sync client, switched off: read `documentation/sync.md` before changing `src/storage` or `src/sync`
+- A Cloudflare Worker in `worker/` for `/api/*`, with optional sign-in and a sync transport: read `documentation/backend.md` before changing it
+- Records in IndexedDB with fields that merge across devices, and a sync client: read `documentation/sync.md` before changing `src/storage` or `src/sync`
 
-Accounts and sync are switched off, and no calculation may ever depend on them. There are no bundled analytics, subscriptions, calculation services, provider credentials, or network calculation dependencies. The hosted web domain uses Cloudflare Web Analytics, injected at the edge; keep its CSP allowance limited to the two `cloudflareinsights.com` hosts in `public/_headers`.
+Accounts and sync are optional and on the website only, and no calculation may ever depend on them. Keep `public/privacy/index.html` true whenever what is stored, synced, or sent changes. There are no bundled analytics, subscriptions, calculation services, provider credentials, or network calculation dependencies. The hosted web domain uses Cloudflare Web Analytics, injected at the edge; keep its CSP allowance limited to the two `cloudflareinsights.com` hosts in `public/_headers`.
 
 ## Repository structure
 
 ```text
 src/
 ├── app/            # Plan, Cave, Tools, Tank Bank, Saved Plans, UI orchestration
-├── auth/           # Account client, words, and the way back from a sign-in (switched off)
+├── auth/           # Account client, words, and the way back from a sign-in
 ├── calculations/   # Production functions behind all eleven Tools capabilities
 ├── cave/           # Route, access, limit, and failure-scenario layer
 ├── domain/         # Branded units, public types, defaults, and validation
