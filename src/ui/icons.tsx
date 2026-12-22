@@ -1,51 +1,27 @@
-import type { ReactNode, SVGProps } from "react";
+import type { ReactNode } from "react";
+import { Icon, type IconProps } from "barefoot-design";
 
-/* Planner's own places, which the shared set has no icon for, and the partly set mark. */
-type IconProps = Omit<SVGProps<SVGSVGElement>, "children">;
-
-function Icon({ children, ...props }: IconProps & { readonly children: ReactNode }) {
-  return <svg
-    aria-hidden="true"
-    className="bf-icon"
-    fill="none"
-    focusable="false"
-    height="24"
-    stroke="currentColor"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    strokeWidth="1.5"
-    viewBox="0 0 20 20"
-    width="24"
-    {...props}
-  >{children}</svg>;
+/* Planner's own places, which the shared set has no icon for, drawn on a 20 unit grid in its frame. */
+function PlannerIcon({ children, ...props }: IconProps & { readonly children: ReactNode }) {
+  return <Icon strokeWidth="1.5" viewBox="0 0 20 20" {...props}>{children}</Icon>;
 }
 
 /** Stepped decompression profile: descent, bottom, staged ascent. */
 export function PlanIcon(props: IconProps) {
-  return <Icon {...props}><path d="M2.5 4.5 5 15h4l1-4h2l1-4h2l2.5-2.5" /><path d="M2.5 4.5h15" strokeOpacity=".5" /></Icon>;
+  return <PlannerIcon {...props}><path d="M2.5 4.5 5 15h4l1-4h2l1-4h2l2.5-2.5" /><path d="M2.5 4.5h15" strokeOpacity=".5" /></PlannerIcon>;
 }
 
 /** Overhead environment: a cave arch with a guideline beneath it. */
 export function CaveIcon(props: IconProps) {
-  return <Icon {...props}><path d="M3 16V9a7 7 0 0 1 14 0v7" /><path d="M6.5 16v-5a3.5 3.5 0 0 1 7 0v5" /><path d="M2.5 16.5h15" strokeOpacity=".5" /></Icon>;
+  return <PlannerIcon {...props}><path d="M3 16V9a7 7 0 0 1 14 0v7" /><path d="M6.5 16v-5a3.5 3.5 0 0 1 7 0v5" /><path d="M2.5 16.5h15" strokeOpacity=".5" /></PlannerIcon>;
 }
 
 /** Calculator tools: a wrench. */
 export function ToolsIcon(props: IconProps) {
-  return <Icon {...props}><path d="M12.6 3.2a4 4 0 0 0-4.9 5L3 12.9a1.6 1.6 0 0 0 2.2 2.3l4.7-4.7a4 4 0 0 0 5-4.9l-2.2 2.2-2.1-.6-.6-2.1 2.6-2.1Z" /></Icon>;
-}
-
-/** Tank bank: a cylinder with a valve. */
-export function TankIcon(props: IconProps) {
-  return <Icon {...props}><path d="M8 2.5h4" /><path d="M10 2.5v2" /><rect height="12" rx="2.5" width="8" x="6" y="5" /><path d="M6 9h8" strokeOpacity=".5" /></Icon>;
+  return <PlannerIcon {...props}><path d="M12.6 3.2a4 4 0 0 0-4.9 5L3 12.9a1.6 1.6 0 0 0 2.2 2.3l4.7-4.7a4 4 0 0 0 5-4.9l-2.2 2.2-2.1-.6-.6-2.1 2.6-2.1Z" /></PlannerIcon>;
 }
 
 /** Saved plans: stacked snapshots. */
 export function PlansIcon(props: IconProps) {
-  return <Icon {...props}><rect height="11" rx="1.5" width="11" x="3" y="6" /><path d="M6.5 3.5h9a1.5 1.5 0 0 1 1.5 1.5v9" strokeOpacity=".6" /><path d="M6 10h5M6 13h3" /></Icon>;
-}
-
-/** A checkbox that is partly set. */
-export function MixedIcon(props: IconProps) {
-  return <Icon {...props}><path d="M5 10h10" /></Icon>;
+  return <PlannerIcon {...props}><rect height="11" rx="1.5" width="11" x="3" y="6" /><path d="M6.5 3.5h9a1.5 1.5 0 0 1 1.5 1.5v9" strokeOpacity=".6" /><path d="M6 10h5M6 13h3" /></PlannerIcon>;
 }
