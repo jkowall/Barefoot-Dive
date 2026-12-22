@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { moreAction } from "./choose";
+import { moreAction, openRows } from "./choose";
 
 async function prepareLongCapture(page: Page) {
   const mobileStyles = (page.viewportSize()?.width ?? 900) < 900
@@ -70,6 +70,7 @@ test("Tank Bank cylinder shared by two Plan gases visual baseline", async ({ pag
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
+  await openRows(page);
   await page.getByLabel("Oxygen cylinder source", { exact: true }).selectOption({ label: "New cylinder · Air" });
   const includeOxygen = page.getByRole("checkbox", { name: "Include Air in plan" });
   await includeOxygen.uncheck();
