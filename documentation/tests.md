@@ -49,6 +49,7 @@ Browser coverage includes:
 - an explicit first Plan or Cave calculation followed by debounced recalculation after direct valid edits;
 - the safety notice stays open through repeated Escape, a click outside it, and a browser closing it on its own, and stores nothing until it is accepted (`tests/ui/smoke.spec.ts`);
 - the Display setting switches to Sunlight without losing entered values and survives a reload, planned stops use the planned color, and the ceiling uses the text color (`tests/ui/display-theme.spec.ts`);
+- the page layout: one navigation at a time by width, no sideways scrolling from 320 to 1280 px with every row open, folded rows that keep their values and open by themselves over a Tank Bank problem, the plan bar's main action for safe and unsafe plans, the "More actions" group by keyboard, two-across result tiles, and gas switches that stay put while the plan above them changes (`tests/ui/layout.spec.ts`);
 - immediate suppression of superseded numeric output and Save while either workspace is updating or invalid, followed by restoration only when the result signature matches, including Plan Review include toggles that keep Review open while hiding the previous result;
 - retention of the current Plan and Cave drafts and matching results while navigating among primary workspaces during the app session;
 - Plan calculations and saved snapshots with two Tank Bank cylinders whose gases share an identifier (a cylinder and its Duplicate, and a CCR air diluent with an air bailout);
@@ -62,6 +63,7 @@ Browser coverage includes:
 - mouse, touch, and keyboard timeline scrubbing with an accessible docked current-value readout, selectable numbered event details, graph/readout non-overlap, and touch scrolling preserved;
 - the CCR readout's loop PPO₂ mid-way through the default draft's final ascent, matching the displayed depth instead of the held 1.30 bar setpoint, and "Not recorded" for a saved plan whose segments lack the held setpoint (`tests/ui/ccr-loop-ppo2.spec.ts`);
 - Settings remaining limited to display and local preferences while exposing distinct app and calculation-engine identifiers;
+- neutral, not green, calculated results in Tools, Plan, Cave, and the gas ledger, with the reserve margin in the ledger and the danger color kept for insufficient gas, and neutral Delete and Remove buttons with a bin icon (`tests/ui/color-semantics.spec.ts`);
 - the profile menu and app switcher at phone, tablet, and desktop widths: initials, the name kept on the device, closing by Escape, button, and outside press with focus returned, no request beyond the app's own badge files, links to the other apps, and badges that load offline (`tests/ui/menu.spec.ts`); and
 - Cave route-leg insertion scrolling and current scenario/result selection behavior.
 

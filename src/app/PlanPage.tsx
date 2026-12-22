@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type Ref, type SetStateAction } from "react";
-import { Callout, Checkbox, type StatusTone } from "barefoot-design";
+import { Callout, Checkbox, DeleteIcon, type StatusTone } from "barefoot-design";
 import { calculateDivePlan } from "../engine/planner";
 import type { Diagnostic, GasRole, PlannerConventionId, StopGridId } from "../domain/types";
 import type { SavedPlansStore, TankBankStore, TankRecord } from "../storage";
@@ -227,7 +227,7 @@ function GasEditor({
       </div>
       <div className="bf-row-header__actions">
         {switchable && <Checkbox spokenLabel={`Include ${gas?.name ?? value.name} in plan`} checked={included} label="Include in plan" onChange={(next) => change("enabled", next)} />}
-        {open && onRemove && <ActionButton danger onClick={onRemove} quiet small>Remove</ActionButton>}
+        {open && onRemove && <ActionButton icon={<DeleteIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
       </div>
       <FoldMark fold={fold} />
     </header>
