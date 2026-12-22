@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { Button, Checkbox, DeleteIcon, InlineFlag, SelectField as SharedSelectField, TextField as SharedTextField, type SelectFieldProps, type TextFieldProps } from "barefoot-design";
+import { Button, Checkbox, InlineFlag, SelectField as SharedSelectField, TextField as SharedTextField, type SelectFieldProps, type TextFieldProps } from "barefoot-design";
 import type { Meters } from "../domain/types";
 import { NumberInput } from "../ui";
 import { depthInputStep, depthInputValue, resolveDepthEntry, type DepthEntryBound, type UnitPreferences } from "./helpers";
@@ -8,7 +8,7 @@ export function ActionButton({
   children,
   onClick,
   quiet = false,
-  danger = false,
+  icon,
   small = false,
   disabled = false,
   type = "button",
@@ -16,7 +16,7 @@ export function ActionButton({
   readonly children: ReactNode;
   readonly onClick?: () => void;
   readonly quiet?: boolean;
-  readonly danger?: boolean;
+  readonly icon?: ReactNode;
   readonly small?: boolean;
   readonly disabled?: boolean;
   readonly type?: "button" | "submit";
@@ -24,10 +24,10 @@ export function ActionButton({
   return <Button
     className={small ? "bf-button--compact" : undefined}
     disabled={disabled}
-    icon={danger ? <DeleteIcon /> : undefined}
+    icon={icon}
     onClick={onClick}
     type={type}
-    variant={danger ? "destructive" : quiet ? "secondary" : "primary"}
+    variant={quiet ? "secondary" : "primary"}
   >{children}</Button>;
 }
 
