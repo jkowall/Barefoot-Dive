@@ -29,12 +29,12 @@ const defaultNavigation: readonly NavigationItem[] = [
 ];
 
 const projectLinks = [
-  { label: "GitHub", href: "https://github.com/jkowall/Barefoot-Dive" },
-  { label: "Changelog", href: "https://github.com/jkowall/Barefoot-Dive/blob/main/CHANGELOG.md" },
-  { label: "Roadmap", href: "https://github.com/jkowall/Barefoot-Dive/blob/main/ROADMAP.md" },
-  { label: "Validation notes", href: "https://github.com/jkowall/Barefoot-Dive/blob/main/documentation/reference-validation.md" },
-  { label: "Apache 2.0 license", href: "https://github.com/jkowall/Barefoot-Dive/blob/main/LICENSE" },
-  { label: "Report an issue", href: "https://github.com/jkowall/Barefoot-Dive/issues/new" },
+  { label: "GitHub", href: "https://github.com/jkowall/Barefoot-Planner" },
+  { label: "Changelog", href: "https://github.com/jkowall/Barefoot-Planner/blob/main/CHANGELOG.md" },
+  { label: "Roadmap", href: "https://github.com/jkowall/Barefoot-Planner/blob/main/ROADMAP.md" },
+  { label: "Validation notes", href: "https://github.com/jkowall/Barefoot-Planner/blob/main/documentation/reference-validation.md" },
+  { label: "Apache 2.0 license", href: "https://github.com/jkowall/Barefoot-Planner/blob/main/LICENSE" },
+  { label: "Report an issue", href: "https://github.com/jkowall/Barefoot-Planner/issues/new" },
 ] as const;
 
 export function AppShell({ children, activeRoute, appVersion, engineVersion, navigation = defaultNavigation, onNavigate, onOpenSettings, title = "Barefoot Planner" }: {

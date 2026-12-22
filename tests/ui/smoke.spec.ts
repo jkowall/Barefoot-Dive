@@ -18,17 +18,17 @@ test("persists the safety acknowledgement and exposes every primary workspace", 
   const footer = page.getByRole("contentinfo");
   const versions = footer.locator(".bf-app-footer__versions");
   await expect(versions.getByText("App", { exact: true })).toBeVisible();
-  await expect(versions.getByText("0.8.0", { exact: true })).toBeVisible();
+  await expect(versions.getByText("0.9.0", { exact: true })).toBeVisible();
   await expect(versions.getByText("Calculation engine", { exact: true })).toBeVisible();
   await expect(versions.getByText("barefoot-dive-engine-0.4.0", { exact: true })).toBeVisible();
   const projectLinks = footer.getByRole("navigation", { name: "Project links" });
   for (const [label, href] of [
-    ["GitHub", "https://github.com/jkowall/Barefoot-Dive"],
-    ["Changelog", "https://github.com/jkowall/Barefoot-Dive/blob/main/CHANGELOG.md"],
-    ["Roadmap", "https://github.com/jkowall/Barefoot-Dive/blob/main/ROADMAP.md"],
-    ["Validation notes", "https://github.com/jkowall/Barefoot-Dive/blob/main/documentation/reference-validation.md"],
-    ["Apache 2.0 license", "https://github.com/jkowall/Barefoot-Dive/blob/main/LICENSE"],
-    ["Report an issue", "https://github.com/jkowall/Barefoot-Dive/issues/new"],
+    ["GitHub", "https://github.com/jkowall/Barefoot-Planner"],
+    ["Changelog", "https://github.com/jkowall/Barefoot-Planner/blob/main/CHANGELOG.md"],
+    ["Roadmap", "https://github.com/jkowall/Barefoot-Planner/blob/main/ROADMAP.md"],
+    ["Validation notes", "https://github.com/jkowall/Barefoot-Planner/blob/main/documentation/reference-validation.md"],
+    ["Apache 2.0 license", "https://github.com/jkowall/Barefoot-Planner/blob/main/LICENSE"],
+    ["Report an issue", "https://github.com/jkowall/Barefoot-Planner/issues/new"],
   ] as const) {
     const link = projectLinks.getByRole("link", { name: `${label} (opens in a new tab)`, exact: true });
     await expect(link).toHaveAttribute("href", href);
@@ -85,7 +85,7 @@ test("keeps the safety-gated workspace and Settings controls accessible", async 
   await expect(settings.getByRole("heading", { name: "Settings" })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Done" })).toBeFocused();
   await expect(settings.getByRole("radiogroup", { name: "Depth and distance" })).toBeVisible();
-  await expect(settings.getByText("App 0.8.0 · Calculation engine barefoot-dive-engine-0.4.0")).toBeVisible();
+  await expect(settings.getByText("App 0.9.0 · Calculation engine barefoot-dive-engine-0.4.0")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
 
