@@ -327,22 +327,37 @@ export class RecordDatabase {
   }
 
   /**
-   * Notes a change to send. One made for no account yet, or to a record with such a change, waits for
-   * the diver. `fresh`: none waits yet. What waits of the same record goes into this one, also what
-   * was given out before and may have arrived: this one has all of it, or something later. Sent one
-   * after the other, a connection that fails in between would leave the other devices with a pressure
-   * from before. So of each record one change waits at most, and all of it for the diver if any of it does.
+   * Notes a change to send. One made while another account is signed in waits for the diver. `fresh`:
+   * none waits yet. What waits of the same record goes into this one, also what was given out before and
+   * may have arrived: this one has all of it, or something later. Sent one after the other, a connection
+   * that fails in between would leave the other devices with a pressure from before.
+   *
+   * What the diver has not said a word about yet stays apart, without the values that this change sets
+   * anew: a pressure typed in the right account does not wait with them. It does when it is `whole`, so
+   * has those values too, or when the record itself began with them, since the server lacks it then. So
+   * of each record at most two changes wait, one to be sent and one for the diver.
    */
-  private async queue(tx: IDBTransaction, state: SyncState, made: OutboxEntry, fresh = false): Promise<void> {
+  private async queue(tx: IDBTransaction, state: SyncState, made: OutboxEntry, { fresh = false, whole = false } = {}): Promise<void> {
     const others = fresh ? [] : (await this.outbox(tx)).filter((other) => other.id === made.id);
-    const unclaimed = state.elsewhere !== undefined || others.some((other) => other.unclaimed === true);
+    const waits = state.elsewhere !== undefined || others.some((other) => other.unclaimed === true && (whole || other.create === true || other.deleted));
     let entry = made;
     for (const other of others) {
       if (other.kind !== made.kind || made.body === undefined || other.body === undefined || other.refused !== undefined) continue;
-      entry = joined(other, entry);
       this.unqueue(tx, other.seq!);
+      if (waits || other.unclaimed === undefined) {
+        entry = joined(other, entry);
+        continue;
+      }
+      const set = fieldsIn(made.body);
+      const left = Object.fromEntries(Object.entries(fieldsIn(other.body)).filter(([name]) => !Object.hasOwn(set, name)));
+      const { was, ...rest } = other;
+      // This one goes on from the fill that the one it replaces was made to.
+      if (was !== undefined && set.fill !== undefined && was < (entry.was ?? "")) entry = { ...entry, was };
+      if (Object.keys(left).length > 0) tx.objectStore("outbox").put({ ...rest, body: writeBody(left), ...(was === undefined || set.fill !== undefined ? {} : { was }) } satisfies OutboxEntry);
     }
-    tx.objectStore("outbox").add({ ...entry, ...(unclaimed ? { unclaimed } : {}) } satisfies OutboxEntry);
+    const { unclaimed, ...plain } = entry;
+    void unclaimed;
+    tx.objectStore("outbox").add({ ...plain, ...(waits ? { unclaimed: true } : {}) } satisfies OutboxEntry);
   }
 
   /** Stores one change with its note to send it, when this device syncs. `isRight`: the diver says that this is what is in the cylinder. */
@@ -486,8 +501,8 @@ export class RecordDatabase {
     const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
     tx.objectStore("meta").put({ ...clock, last: hlc } satisfies Clock, "clock");
     const { kind, id } = row;
-    if (row.deleted !== undefined) await this.queue(tx, state, { kind, id, hlc: row.deleted, deleted: true }, fresh);
-    else if (Object.keys(row.fields).length > 0) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(row.fields) }), ...(Object.hasOwn(row.fields, "fill") ? { was } : {}) }, fresh);
+    if (row.deleted !== undefined) await this.queue(tx, state, { kind, id, hlc: row.deleted, deleted: true }, { fresh, whole: true });
+    else if (Object.keys(row.fields).length > 0) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(row.fields) }), ...(Object.hasOwn(row.fields, "fill") ? { was } : {}) }, { fresh, whole: true });
   }
 
   public overview(): Promise<SyncOverview> {
@@ -631,9 +646,20 @@ export class RecordDatabase {
       if (state?.accountId !== accountId || state.elsewhere !== undefined) return;
       for (const entry of await this.outbox(tx)) {
         if (entry.unclaimed === undefined || !shown.some(({ seq }) => seq === entry.seq)) continue;
-        const claimed = { ...entry };
-        delete (claimed as { unclaimed?: true }).unclaimed;
-        tx.objectStore("outbox").put(claimed);
+        const { unclaimed, seq, ...claimed } = entry;
+        void unclaimed;
+        const sending = (await this.outbox(tx)).find((other) => other.kind === entry.kind && other.id === entry.id && other.unclaimed === undefined && other.refused === undefined && other.body !== undefined);
+        if (sending === undefined || claimed.body === undefined) {
+          tx.objectStore("outbox").put({ ...claimed, seq });
+          continue;
+        }
+        // One change again, with a stamp of its own: the server may know the other under the one it has.
+        const clock = await this.clock(tx);
+        const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
+        tx.objectStore("meta").put({ ...clock, last: hlc } satisfies Clock, "clock");
+        const { seq: sent, ...rest } = sending;
+        for (const one of [seq, sent]) this.unqueue(tx, one!);
+        tx.objectStore("outbox").add({ ...joined(claimed, rest), hlc } satisfies OutboxEntry);
       }
     });
   }
