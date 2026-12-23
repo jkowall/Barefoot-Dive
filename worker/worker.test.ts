@@ -1256,4 +1256,43 @@ describe("a recent sign-in", () => {
     expect(outcome(await confirmWithGoogle(browser, "g-1", shown, () => browser.write("/api/auth/signout", "POST")))).toBe("confirm-other");
     expect(count("sessions")).toBe(0);
   });
+
+  /** The database, with `first` done just before the statements that match. */
+  const racingDb = (match: RegExp, first: () => void): Env["DB"] => ({
+    prepare: (sql: string) => {
+      if (match.test(sql)) first();
+      return db.prepare(sql);
+    },
+    batch: (statements: Parameters<Env["DB"]["batch"]>[0]) => db.batch(statements),
+  }) as Env["DB"];
+
+  it("brings back no session, and links nothing, when the session is ended at the last moment", async () => {
+    const browser = new Browser();
+    await browser.signInWithGoogle("g-1");
+    browser.setEnv(makeEnv({ DB: racingDb(/INSERT INTO sessions/, () => { db.raw.exec("DELETE FROM sessions"); }) }));
+    expect(outcome(await confirmWithGoogle(browser, "g-1", await browser.sessionId()))).toBe("confirm-other");
+    expect(count("sessions")).toBe(0);
+    browser.setEnv(makeEnv());
+    await browser.signInWithGoogle("g-1");
+    browser.setEnv(makeEnv({ DB: racingDb(/INTO identities/, () => { db.raw.exec("DELETE FROM sessions"); }) }));
+    expect(outcome(await browser.signInWithApple("a-1", true))).toBe("signed-out");
+    expect(count("identities")).toBe(1);
+  });
+
+  it("leaves one session when the old one cannot be deleted, and nothing of a sign-in under way when the account is", async () => {
+    const browser = new Browser();
+    await browser.signInWithGoogle("g-1");
+    const shown = await browser.sessionId();
+    db.raw.exec("CREATE TRIGGER stuck BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(outcome(await confirmWithGoogle(browser, "g-1", shown))).toBe("uncertain");
+    logged.mockRestore();
+    expect([await browser.sessionId(), count("sessions")]).toEqual([shown, 1]);
+    db.raw.exec("DROP TRIGGER stuck");
+    await new Browser().request("/api/auth/google/start");
+    await browser.request(`/api/auth/google/start?confirm=1&session=${shown}`);
+    expect(count("oauth_transactions")).toBe(2);
+    expect((await browser.write("/api/account", "DELETE")).status).toBe(200);
+    expect(count("oauth_transactions")).toBe(1);
+  });
 });
