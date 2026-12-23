@@ -28,7 +28,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     statuses: [] as SyncStatus[],
   };
   const store = {
-    overview: () => Promise.resolve({ session: world.signingIn, unclaimedChanges: [], ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, unclaimedDeletions: [], arriving: false, held: [], refused: [] }),
+    overview: () => Promise.resolve({ session: world.signingIn, unclaimedChanges: [], unclaimedRecords: [], ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, unclaimedDeletions: [], arriving: false, held: [], refused: [] }),
     beginAccount: (accountId: string, replace: boolean, known?: string) => {
       if (world.state?.elsewhere !== undefined && world.state.accountId === accountId && world.state.elsewhere !== known) return Promise.resolve("ask-again" as const);
       if (world.state !== undefined && world.state.accountId !== accountId && !replace) {
@@ -386,6 +386,19 @@ describe("when this tab syncs", () => {
     world.answer = page;
     await service.now();
     expect(world.statuses.at(-1)).toEqual({ running: false, outcome: "done" });
+  });
+
+  it("sends nothing that was planned once the diver signs out, since that can fail", async () => {
+    const { world, service } = setUp({ state: synced });
+    await service.now();
+    world.waiting = 1;
+    service.written();
+    service.stop();
+    await pass(2 * REGULAR_MS);
+    expect(world.calls).toHaveLength(1);
+    service.returned();
+    await pass(0);
+    expect(world.calls).toHaveLength(2);
   });
 
   it("closes: a sync under way ends after its call, and none follows", async () => {

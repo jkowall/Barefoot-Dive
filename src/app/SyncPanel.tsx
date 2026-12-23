@@ -8,9 +8,10 @@ import { fillDifferences, fillWords, type UnitPreferences } from "./helpers";
 import { formatTime, isComplete, type Sync } from "./sync";
 import { HELD_WORDS, SYNC, SYNC_OUTCOMES, fullWords, heldGroup, refusedLine } from "./syncWords";
 
-export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
+export function SyncPanel({ sync, accountId, units, disabled, onAskReplace }: {
   readonly sync: Sync;
   readonly accountId: string;
+  readonly units: UnitPreferences;
   readonly disabled: boolean;
   readonly onAskReplace: () => void;
 }) {
@@ -39,6 +40,7 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
       <OutcomeLine sync={sync} />
       {(overview?.unclaimed ?? 0) > 0 && <Callout actions={<Button disabled={asks} onClick={() => sync.claim(accountId, overview!.unclaimedChanges)} variant="secondary">{SYNC.unclaimedAdd}</Button>} title={SYNC.unclaimedTitle(overview!.unclaimed)} tone="caution">
         <p>{SYNC.unclaimedBody}</p>
+        <ul className="bf-account__issues">{overview!.unclaimedRecords.map(({ kind, id, name, fill }) => <li key={id}>{SYNC.unclaimedLine(kind, name, fill === undefined ? "" : fillWords(fill, units).map(({ label, shown }) => `${label}: ${shown}`).join("; "))}</li>)}</ul>
       </Callout>}
       {deletions.length > 0 && <Callout
         actions={<>

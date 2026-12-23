@@ -37,6 +37,8 @@ export type Row = {
    * counts only when that one turns out to have been made under a clock that was ahead.
    */
   readonly rival?: Stamped;
+  /** The last fills this device gave out to be sent, as `givenMark` names them. One that comes back is no other device's. */
+  readonly given?: readonly string[];
   /** A fill made here under such a clock, not used because another device changed the cylinder too. It waits for the diver. */
   readonly aside?: unknown;
   /**

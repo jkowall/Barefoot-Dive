@@ -126,7 +126,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
   }
 
   /** The account to sync with, or why not. Undefined when there is nothing to do and nothing to say. */
-  async function accountFor(reason: Reason, consent: Consent | undefined): Promise<{ readonly accountId: string; readonly known?: string } | SyncStatus | "not-started" | undefined> {
+  async function accountFor(reason: Reason, consent: Consent | undefined): Promise<{ readonly accountId: string; readonly session: string; readonly known?: string } | SyncStatus | "not-started" | undefined> {
     let overview;
     try {
       overview = await store.overview();
@@ -145,7 +145,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     if (reason === "written" && waiting === 0) return undefined;
     if (reason === "regular" && !visible() && waiting === 0) return undefined;
     // The server refuses a call for any account but the one signed in, so one that just went well needs no question first.
-    if (reason !== "asked" && consent === undefined && state !== undefined && status.outcome === "done") return { accountId: state.accountId };
+    if (reason !== "asked" && consent === undefined && state !== undefined && status.outcome === "done") return { accountId: state.accountId, session: overview.session };
     const signedIn = await session();
     if (!signedIn.ok) {
       const { failure } = signedIn;
@@ -164,7 +164,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       }
       return { running: false, outcome: "other-account" };
     }
-    return { accountId, ...(state?.elsewhere === undefined ? {} : { known: state.elsewhere }) };
+    return { accountId, session: overview.session, ...(state?.elsewhere === undefined ? {} : { known: state.elsewhere }) };
   }
 
   async function sync(reason: Reason, given: Consent | undefined): Promise<void> {
@@ -176,7 +176,8 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     }
     const consent = agreed;
     const account = await accountFor(reason, consent);
-    if (closed) return;
+    // Signed out here meanwhile: nothing is planned, and nothing waits to be said.
+    if (closed || stops !== began) return;
     if (account === "not-started") {
       // Whatever was planned was for a sync that never began.
       nextRegularAt = undefined;
@@ -191,12 +192,13 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       // The one that runs every minute says nothing, or a screen reader would hear of it each time.
       if (reason !== "regular" || consent !== undefined) report({ ...before, running: true });
       const result = await exclusive(
-        () => runSync({ store, call, accountId: account.accountId, ...(account.known === undefined ? {} : { known: account.known }), replace: consent?.replace ?? false, changed, started, progress, stopped: () => closed || stops !== began }),
+        () => runSync({ store, call, accountId: account.accountId, session: account.session, ...(account.known === undefined ? {} : { known: account.known }), replace: consent?.replace ?? false, changed, started, progress, stopped: () => closed || stops !== began }),
         reason === "asked",
       );
       if (result === "busy") {
         // The other tab sends what waits here too, unless it had passed that point.
         if (!closed) report({ ...before, running: false });
+        if (stops !== began) return;
         schedule(BUSY_MS, "written");
         regularIn(REGULAR_MS);
         return;
@@ -301,6 +303,11 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       // Also what still waits for a connection to begin.
       agreed = undefined;
       stops += 1;
+      // Nor does what was planned go out: the sign-out can fail, and then the diver starts the next sync, or a return to the app does.
+      cancel("regular");
+      cancel("written");
+      nextRegularAt = undefined;
+      writtenMeanwhile = false;
     },
     close() {
       closed = true;
