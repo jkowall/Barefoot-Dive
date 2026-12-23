@@ -75,7 +75,7 @@ export type RefusedReason = "too-large" | "invalid";
 /** One change that waits for the diver's word, by its place in the outbox. A later change to the same record takes another. */
 export type UnclaimedChange = { readonly seq: number };
 /** What such changes are to, for the diver to tell. `fill`: what they say is in a cylinder. */
-export type UnclaimedRecord = { readonly kind: RecordKind; readonly id: string; readonly name: string; readonly fill?: Fill };
+export type UnclaimedRecord = { readonly kind: RecordKind; readonly id: string; readonly name: string; readonly fill?: Fill; readonly changes: readonly UnclaimedChange[] };
 export type SyncOverview = {
   /** Which signing-in this is. It changes when the browser signs out, in any tab. */
   readonly session: string;
@@ -327,37 +327,22 @@ export class RecordDatabase {
   }
 
   /**
-   * Notes a change to send. One made while another account is signed in waits for the diver. `fresh`:
-   * none waits yet. What waits of the same record goes into this one, also what was given out before and
-   * may have arrived: this one has all of it, or something later. Sent one after the other, a connection
-   * that fails in between would leave the other devices with a pressure from before.
-   *
-   * What the diver has not said a word about yet stays apart, without the values that this change sets
-   * anew: a pressure typed in the right account does not wait with them. It does when it is `whole`, so
-   * has those values too, or when the record itself began with them, since the server lacks it then. So
-   * of each record at most two changes wait, one to be sent and one for the diver.
+   * Notes a change to send. One made for no account yet, or to a record with such a change, waits for
+   * the diver. `fresh`: none waits yet. What waits of the same record goes into this one, also what
+   * was given out before and may have arrived: this one has all of it, or something later. Sent one
+   * after the other, a connection that fails in between would leave the other devices with a pressure
+   * from before. So of each record one change waits at most, and all of it for the diver if any of it does.
    */
-  private async queue(tx: IDBTransaction, state: SyncState, made: OutboxEntry, { fresh = false, whole = false } = {}): Promise<void> {
+  private async queue(tx: IDBTransaction, state: SyncState, made: OutboxEntry, fresh = false): Promise<void> {
     const others = fresh ? [] : (await this.outbox(tx)).filter((other) => other.id === made.id);
-    const waits = state.elsewhere !== undefined || others.some((other) => other.unclaimed === true && (whole || other.create === true || other.deleted));
+    const unclaimed = state.elsewhere !== undefined || others.some((other) => other.unclaimed === true);
     let entry = made;
     for (const other of others) {
       if (other.kind !== made.kind || made.body === undefined || other.body === undefined || other.refused !== undefined) continue;
+      entry = joined(other, entry);
       this.unqueue(tx, other.seq!);
-      if (waits || other.unclaimed === undefined) {
-        entry = joined(other, entry);
-        continue;
-      }
-      const set = fieldsIn(made.body);
-      const left = Object.fromEntries(Object.entries(fieldsIn(other.body)).filter(([name]) => !Object.hasOwn(set, name)));
-      const { was, ...rest } = other;
-      // This one goes on from the fill that the one it replaces was made to.
-      if (was !== undefined && set.fill !== undefined && was < (entry.was ?? "")) entry = { ...entry, was };
-      if (Object.keys(left).length > 0) tx.objectStore("outbox").put({ ...rest, body: writeBody(left), ...(was === undefined || set.fill !== undefined ? {} : { was }) } satisfies OutboxEntry);
     }
-    const { unclaimed, ...plain } = entry;
-    void unclaimed;
-    tx.objectStore("outbox").add({ ...plain, ...(waits ? { unclaimed: true } : {}) } satisfies OutboxEntry);
+    tx.objectStore("outbox").add({ ...entry, ...(unclaimed ? { unclaimed } : {}) } satisfies OutboxEntry);
   }
 
   /** Stores one change with its note to send it, when this device syncs. `isRight`: the diver says that this is what is in the cylinder. */
@@ -501,8 +486,8 @@ export class RecordDatabase {
     const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
     tx.objectStore("meta").put({ ...clock, last: hlc } satisfies Clock, "clock");
     const { kind, id } = row;
-    if (row.deleted !== undefined) await this.queue(tx, state, { kind, id, hlc: row.deleted, deleted: true }, { fresh, whole: true });
-    else if (Object.keys(row.fields).length > 0) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(row.fields) }), ...(Object.hasOwn(row.fields, "fill") ? { was } : {}) }, { fresh, whole: true });
+    if (row.deleted !== undefined) await this.queue(tx, state, { kind, id, hlc: row.deleted, deleted: true }, fresh);
+    else if (Object.keys(row.fields).length > 0) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(row.fields) }), ...(Object.hasOwn(row.fields, "fill") ? { was } : {}) }, fresh);
   }
 
   public overview(): Promise<SyncOverview> {
@@ -532,14 +517,14 @@ export class RecordDatabase {
 
   private async unclaimedRecords(tx: IDBTransaction, outbox: readonly OutboxEntry[]): Promise<readonly UnclaimedRecord[]> {
     const found = new Map<string, UnclaimedRecord>();
-    for (const { kind, id, body, deleted, unclaimed } of outbox) {
+    for (const { seq, kind, id, body, deleted, unclaimed } of outbox) {
       if (unclaimed === undefined || deleted) continue;
       // A plan and its title are one record to the diver.
       const named = kind === "cylinder" ? valueOf(await this.row(tx, kind, id), "name") : kind === "settings" ? "" : valueOf(await this.row(tx, "savedPlanState", id), "title");
       // A damaged one is not shown, and still named.
       const read = kind === "cylinder" && body !== undefined ? readBody(kind, body, this.now()) : undefined;
       const fill = typeof read === "object" ? read.fields.fill : undefined;
-      found.set(id, { kind, id, name: typeof named === "string" ? named : "", ...(fill === undefined ? {} : { fill: fill.x as Fill }) });
+      found.set(id, { kind, id, changes: [...found.get(id)?.changes ?? [], { seq: seq! }], name: typeof named === "string" ? named : "", ...(fill === undefined ? {} : { fill: fill.x as Fill }) });
     }
     return [...found.values()];
   }
@@ -646,20 +631,9 @@ export class RecordDatabase {
       if (state?.accountId !== accountId || state.elsewhere !== undefined) return;
       for (const entry of await this.outbox(tx)) {
         if (entry.unclaimed === undefined || !shown.some(({ seq }) => seq === entry.seq)) continue;
-        const { unclaimed, seq, ...claimed } = entry;
-        void unclaimed;
-        const sending = (await this.outbox(tx)).find((other) => other.kind === entry.kind && other.id === entry.id && other.unclaimed === undefined && other.refused === undefined && other.body !== undefined);
-        if (sending === undefined || claimed.body === undefined) {
-          tx.objectStore("outbox").put({ ...claimed, seq });
-          continue;
-        }
-        // One change again, with a stamp of its own: the server may know the other under the one it has.
-        const clock = await this.clock(tx);
-        const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
-        tx.objectStore("meta").put({ ...clock, last: hlc } satisfies Clock, "clock");
-        const { seq: sent, ...rest } = sending;
-        for (const one of [seq, sent]) this.unqueue(tx, one!);
-        tx.objectStore("outbox").add({ ...joined(claimed, rest), hlc } satisfies OutboxEntry);
+        const claimed = { ...entry };
+        delete (claimed as { unclaimed?: true }).unclaimed;
+        tx.objectStore("outbox").put(claimed);
       }
     });
   }
@@ -675,6 +649,30 @@ export class RecordDatabase {
         this.drop(tx, entry.kind, entry.id);
       }
       tx.objectStore("meta").put({ ...state, cursor: 0, incomplete: true } satisfies SyncState, "sync");
+    });
+  }
+
+  /**
+   * The diver said that these, changed under another account, do not belong to this one. The account's
+   * version comes back with the next sync, which reads it from its start. What the account never had is
+   * gone. A record changed again since the diver was asked stays. Answers with those that went.
+   */
+  public discard(accountId: string, shown: readonly UnclaimedChange[]): Promise<readonly RecordKey[]> {
+    return this.transaction("readwrite", async (tx) => {
+      const state = await this.syncState(tx);
+      if (state?.accountId !== accountId || state.elsewhere !== undefined) return [];
+      const waiting = (await this.outbox(tx)).filter((entry) => entry.unclaimed === true && !entry.deleted);
+      const asked = (id: string) => waiting.every((entry) => entry.id !== id || shown.some(({ seq }) => seq === entry.seq));
+      const gone = new Map<string, RecordKey>();
+      for (const { kind, id } of waiting) if (asked(id)) {
+        // A plan and its title go together: neither is shown without the other.
+        for (const one of kind === "savedPlan" || kind === "savedPlanState" ? ["savedPlan", "savedPlanState"] as const : [kind]) gone.set(pathOf(one, id), [one, id]);
+      }
+      if (gone.size === 0) return [];
+      for (const entry of await this.outbox(tx)) if (gone.has(pathOf(entry.kind, entry.id))) this.unqueue(tx, entry.seq!);
+      for (const [kind, id] of gone.values()) this.drop(tx, kind, id);
+      tx.objectStore("meta").put({ ...state, cursor: 0, incomplete: true } satisfies SyncState, "sync");
+      return [...gone.values()];
     });
   }
 
