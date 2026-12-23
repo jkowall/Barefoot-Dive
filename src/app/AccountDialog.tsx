@@ -248,11 +248,13 @@ type Account = ReturnType<typeof useAccount>;
  * Close; when the server does not answer, or the sign-in changes while the account is read, it
  * offers to ask again.
  */
-export function AccountDialog({ open, sync, library, units, hasUnsavedWork, onClose, onStatus }: {
+export function AccountDialog({ open, sync, library, units, editedCylinder, hasUnsavedWork, onClose, onStatus }: {
   readonly open: boolean;
   readonly sync: Sync;
   readonly library?: Library;
   readonly units: UnitPreferences;
+  /** The cylinder that Tank Bank's editor has open. */
+  readonly editedCylinder?: string;
   /** Whether leaving the page would lose something the diver entered or calculated. */
   readonly hasUnsavedWork: () => boolean;
   readonly onClose: () => void;
@@ -275,7 +277,7 @@ export function AccountDialog({ open, sync, library, units, hasUnsavedWork, onCl
           <h2 className="bf-dialog__title" id="account-title" ref={headingRef} tabIndex={-1}>{ACCOUNT.title}</h2>
           <IconButton icon={<CloseIcon />} label={ACCOUNT.close} onClick={close} variant="quiet" />
         </header>
-        <AccountPanel account={account} library={library} onAskReplace={setReplacingFor} sync={sync} units={units} />
+        <AccountPanel account={account} library={library} onAskReplace={setReplacingFor} sync={sync} units={units} editedCylinder={editedCylinder} />
       </div>
     </DialogFrame>
     {/* Beside the dialog and not in it, so that Escape here closes only the question. */}
@@ -316,11 +318,13 @@ export function AccountDialog({ open, sync, library, units, hasUnsavedWork, onCl
   </>;
 }
 
-function AccountPanel({ account, sync, library, units, onAskReplace }: {
+function AccountPanel({ account, sync, library, units, editedCylinder, onAskReplace }: {
   readonly account: Account;
   readonly sync: Sync;
   readonly library?: Library;
   readonly units: UnitPreferences;
+  /** The cylinder that Tank Bank's editor has open. */
+  readonly editedCylinder?: string;
   readonly onAskReplace: (accountId: string) => void;
 }) {
   const { view, busy, notice, setConfirmingFor, act, signIn, signInFirst, setSignInFirst, signInAgain, tryAgain } = account;
@@ -342,7 +346,7 @@ function AccountPanel({ account, sync, library, units, onAskReplace }: {
           <p>{view.providers.some((provider) => view.available.includes(provider)) ? ACCOUNT.confirmFirstBody : ACCOUNT.confirmNowhere}</p>
         </Callout>
       )}
-      <SyncIssues library={library} sync={sync} units={units} />
+      <SyncIssues library={library} sync={sync} units={units} editedCylinder={editedCylinder} />
       {view.kind === "checking" && <p className="bf-field__hint" role="status">{view.again ? ACCOUNT.rereading : ACCOUNT.checking}</p>}
       {view.kind === "unavailable" && <p>{ACCOUNT.unavailable}</p>}
       {view.kind === "unreachable" && (

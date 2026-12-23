@@ -56,6 +56,8 @@ export type Library = {
   readonly olderSeen: (older: Older) => Promise<void>;
   /** Cylinders with two fills, of which only the diver can tell the right one. */
   readonly asides: () => readonly Aside[];
+  /** Every cylinder whose values may be wrong, by id, with its name, also one that nobody can be asked about yet. */
+  readonly inDoubt: () => ReadonlyMap<string, string>;
   /** The diver chose between the two fills of one of those. A plan that uses the cylinder goes on with the choice, as after any change made here. */
   readonly settleAside: (aside: Aside, use: boolean | "correct") => Promise<void>;
   /** Records of which only a part is here, so that no screen shows them. */
@@ -124,6 +126,7 @@ function localLibrary(given: StorageOptions, notices: readonly string[] = []): L
     older: () => undefined,
     olderSeen: async () => undefined,
     asides: () => [],
+    inDoubt: () => new Map(),
     settleAside: async () => undefined,
     partial: () => 0,
     tellsOfSync: () => undefined,
@@ -640,6 +643,8 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       const inUse = row.kind !== "cylinder" || (here === undefined && !row.unsure) || (isUnread(row) && row.unread! > (row.pending?.s ?? "")) ? undefined : cylinderHeld(row);
       return inUse === undefined ? [] : [{ id: row.id, name: inUse.name, inUse, version: versionOf(row), ...(here === undefined ? {} : { here: here as Fill }), ...(row.unsure ? { unsure: true as const } : {}), ...(row.mend ? { mend: true as const } : {}) }];
     }),
+    inDoubt: () => new Map([...rows.values()].flatMap((row) => (row.kind === "cylinder" && row.deleted === undefined && (row.unsure === true || isOutdated(row))
+      ? [[row.id, cylinderHeld(row)?.name ?? "A cylinder"] as const] : []))),
     settleAside: ({ id, version }, use) => next(async () => {
       if (broken !== undefined) return;
       const keys: RecordKey[] = [["cylinder", id]];
