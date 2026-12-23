@@ -6,7 +6,7 @@
 import type { FetchLike } from "../auth/client";
 import type { Batch } from "../storage/database";
 import { ACCOUNT_HEADER } from "./transport";
-import type { PulledChange, SyncPage, SyncRequest, VersionKey } from "./transport";
+import type { Room, PulledChange, SyncPage, SyncRequest, VersionKey } from "./transport";
 
 export type CallResult =
   | { readonly kind: "page"; readonly page: SyncPage }
@@ -17,7 +17,7 @@ export type CallResult =
   /** This device made changes while its clock was ahead of the server's. */
   | { readonly kind: "clock-ahead"; readonly now: number }
   /** The account holds all it may, so nothing of the batch was stored. */
-  | { readonly kind: "full" }
+  | { readonly kind: "full"; readonly room: Room }
   | { readonly kind: "account-changed" | "signed-out" | "rate-limited" | "off" | "offline" | "server" };
 
 export type SyncCall = (batch: Batch) => Promise<CallResult>;
@@ -53,6 +53,8 @@ function pageFrom(body: unknown, batch: Batch): SyncPage | undefined {
   return { accepted: batch.changes.length, cursor: body.cursor as number, more: body.more, now: body.now as number, changes: body.changes };
 }
 
+const isRoom = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
 function resultFrom(status: number, body: unknown, batch: Batch): CallResult {
   const server = { kind: "server" } as const;
   if (status === 200) {
@@ -63,7 +65,11 @@ function resultFrom(status: number, body: unknown, batch: Batch): CallResult {
   if (status === 401) return { kind: "signed-out" };
   if (status === 429) return { kind: "rate-limited" };
   if (status === 503 && (code === "sync-disabled" || code === "accounts-disabled")) return { kind: "off" };
-  if (status === 507 && code === "storage-full") return { kind: "full" };
+  if (status === 507 && code === "storage-full" && isRecord(body) && isRecord(body.room)) {
+    const { plans, small } = body.room;
+    // Of nothing sent, nothing can be too much.
+    return isRoom(plans) && isRoom(small) && batch.changes.length > 0 ? { kind: "full", room: { plans, small } } : server;
+  }
   if (status === 409 && code === "account-changed") return { kind: "account-changed" };
   if (status === 409 && code === "clock-ahead" && isRecord(body) && Number.isSafeInteger(body.now)) return { kind: "clock-ahead", now: body.now as number };
   if (status === 409 && code === "conflicting-version" && isRecord(body) && Array.isArray(body.conflicts) && body.conflicts.every(isKey)) return { kind: "conflicting-version", conflicts: body.conflicts };

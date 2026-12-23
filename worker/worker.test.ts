@@ -1160,10 +1160,10 @@ describe("sync transport", () => {
       expect(answer.accepted).toBe(late.length);
       // The deletion reaches the sender in the same answer.
       expect(answer.changes).toEqual([expect.objectContaining({ kind: "savedPlan", id: "p", deleted: true, body: null }), expect.objectContaining({ kind: "cylinder", id: "c", deleted: true })]);
-      expect(stored().map((row) => [row.id, row.hlc, row.deleted])).toEqual([["p", "5", 1], ["c", "5", 1], ["p", "8", 1], ["fine", "9", 0]]);
+      expect(stored().map((row) => [row.id, row.hlc, row.deleted])).toEqual([["p", "5", 1], ["c", "5", 1], ["fine", "9", 0]]);
       // And again, as a retry.
       expect((await sync(browser, { deviceId: "b", cursor: answer.cursor, changes: late })).accepted).toBe(late.length);
-      expect(stored()).toHaveLength(4);
+      expect(stored()).toHaveLength(3);
     });
 
     it("of one account leaves another's records alone", async () => {
@@ -1202,7 +1202,7 @@ describe("sync transport", () => {
       const browser = await signedIn(10_000);
       await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(9000))] });
       const refused = await call(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(1000)), change("cylinder", "c", "3")] });
-      expect([refused.status, await refused.json()]).toEqual([507, { error: "storage-full" }]);
+      expect([refused.status, await refused.json()]).toEqual([507, { error: "storage-full", room: { plans: 488, small: 5_000_488 } }]);
       expect([used(), held()]).toEqual([9512, 9512]);
       await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "c", "3", body(1000))] });
       expect(used()).toBe(9512 + 1512);
@@ -1212,12 +1212,28 @@ describe("sync transport", () => {
       expect(used()).toBe(held());
     });
 
-    it("is counted again before it refuses, since a Worker from before the count can have deleted something", async () => {
+    it("is counted whatever stores or deletes, a Worker from before the count included", async () => {
       const browser = await signedIn(10_000);
       await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(9000))] });
+      db.raw.exec("INSERT INTO planner_versions (user_id, kind, record_id, hlc, device_id, deleted, body, received_at) SELECT user_id, 'savedPlan', 'x', '9', 'old', 0, 'abc', 0 FROM planner_versions");
+      expect(used()).toBe(held());
       db.raw.exec("DELETE FROM planner_versions");
-      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(9000))] });
-      expect([used(), held()]).toEqual([9512, 9512]);
+      expect(used()).toBe(0);
+    });
+
+    it("keeps one mark for a record however often it is deleted, always takes a deletion, and cannot be filled with marks", async () => {
+      const browser = await signedIn(4_000);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "c", "1", body(1000))] });
+      for (const [device, stamp] of [["d", "2"], ["e", "3"], ["e", "3"], ["f", "4"]]) await sync(browser, { deviceId: device, cursor: 0, changes: [change("cylinder", "c", stamp, null)] });
+      expect([used(), held()]).toEqual([512, 512]);
+      for (let index = 0; index < 20; index += 1) await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", `never-${index}`, "5", null)] });
+      expect([used(), held()]).toEqual([4 * 512, 4 * 512]);
+      // Over its limit, as after the limit was made smaller.
+      const full = new Browser(makeEnv(), { accountBytes: -5_000_000 });
+      await full.signInWithGoogle("g-sub");
+      await sync(full, { deviceId: "g", cursor: 0, changes: [change("cylinder", "c", "6", null), change("cylinder", "new", "7", null)] });
+      expect(used()).toBe(4 * 512);
+      expect((await call(full, { deviceId: "g", cursor: 0, changes: [change("cylinder", "new", "8")] })).status).toBe(507);
     });
 
     it("goes with the account", async () => {

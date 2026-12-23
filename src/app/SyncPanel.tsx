@@ -6,7 +6,7 @@ import { Button, Callout } from "barefoot-design";
 import type { Library } from "../storage/library";
 import { fillDifferences, fillWords, type UnitPreferences } from "./helpers";
 import { formatTime, isComplete, type Sync } from "./sync";
-import { HELD_WORDS, SYNC, SYNC_OUTCOMES, heldGroup, refusedLine } from "./syncWords";
+import { HELD_WORDS, SYNC, SYNC_OUTCOMES, fullWords, heldGroup, refusedLine } from "./syncWords";
 
 export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
   readonly sync: Sync;
@@ -58,12 +58,12 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
 }
 
 /** That a sync runs, or why the last one did not finish. Nothing after one that did: its time says so. */
-function OutcomeLine({ sync: { status } }: { readonly sync: Sync }) {
+function OutcomeLine({ sync: { status, overview } }: { readonly sync: Sync }) {
   if (status.running) return <p className="bf-field__hint" role="status">{SYNC.running}</p>;
   if (status.outcome === undefined || status.outcome === "done" || status.outcome === "stopped") return null;
   // No connection is ordinary at a dive site, so only what waits for the diver is marked.
   const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage" || status.outcome === "clock" || status.outcome === "full";
-  return <Callout announce title={SYNC_OUTCOMES[status.outcome]} tone={waits ? "caution" : "info"} />;
+  return <Callout announce title={status.outcome === "full" ? fullWords(overview?.waitingKinds ?? []) : SYNC_OUTCOMES[status.outcome]} tone={waits ? "caution" : "info"} />;
 }
 
 /** What did not come here and what did not go out. Shown signed in or not: the records are on this device. */

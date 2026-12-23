@@ -37,7 +37,7 @@ async function connect(context: BrowserContext, state: Server): Promise<void> {
     if (pathname === "/api/account/sessions") return reply({ sessions: [{ id: "s", client: "web", createdAt: 1, lastSeenAt: 1, expiresAt: 2, current: true }] });
     if (!state.signedIn) return reply({ error: "signed-out" }, 401);
     const { deviceId, cursor, changes } = request.postDataJSON() as { deviceId: string; cursor: number; changes: Omit<Server["versions"][number], "seq" | "deviceId">[] };
-    if (state.full && changes.length > 0) return reply({ error: "storage-full" }, 507);
+    if (state.full && changes.length > 0) return reply({ error: "storage-full", room: { plans: 0, small: 0 } }, 507);
     for (const change of changes) state.versions.push({ ...change, seq: state.versions.length + 1, deviceId });
     const more = state.breaksOff === true;
     if (more) Object.assign(state, { breaksOff: false, offline: true });
@@ -434,12 +434,12 @@ test("a full account says what does not go out, and marks the menu", async ({ pa
   await addCylinder(page, "Left twin");
   await syncNow(page);
   const dialog = await openAccount(page);
-  await expect(dialog.getByText(/Your account has no room for more saved plans/)).toBeVisible();
+  await expect(dialog.getByText(/Your account is full, and changes to your cylinders were not sent\. Your other devices may show earlier gases and pressures/)).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("button", { name: /^Menu.+/ })).toBeVisible();
   state.full = false;
   await syncNow(page);
   await openAccount(page);
-  await expect(dialog.getByText(/Your account has no room/)).toHaveCount(0);
+  await expect(dialog.getByText(/Your account is full/)).toHaveCount(0);
   expect(state.versions).toHaveLength(1);
 });

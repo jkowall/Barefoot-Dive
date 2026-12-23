@@ -87,6 +87,12 @@ export const SYNC = {
   pinnedUse: "Use the values in Tank Bank now",
 } as const;
 
+const MAKE_ROOM = "To make room, delete saved plans you no longer need. That deletes them on every device that syncs.";
+/** What a full account did not take. A cylinder is named first: elsewhere its old pressure can look right. */
+export const fullWords = (waiting: readonly string[]): string => (waiting.includes("cylinder")
+  ? `Your account is full, and changes to your cylinders were not sent. Your other devices may show earlier gases and pressures, so check each cylinder there before you plan with it. ${MAKE_ROOM}`
+  : waiting.includes("savedPlan") ? `Your account has no room for more saved plans, so some stay on this device only. Your cylinders were sent. ${MAKE_ROOM}` : SYNC_OUTCOMES.full);
+
 /** How the last sync ended, when it did not finish. */
 export const SYNC_OUTCOMES: Readonly<Record<Exclude<SyncOutcome, "done" | "stopped">, string>> = {
   offline: "The server did not answer. Your records stay on this device, and the app tries again by itself.",
@@ -94,7 +100,7 @@ export const SYNC_OUTCOMES: Readonly<Record<Exclude<SyncOutcome, "done" | "stopp
   "rate-limited": "The server asked for a pause. The app tries again by itself.",
   storage: "This browser could not save what the server sent. The app tries again by itself. If it keeps happening, free some space on this device.",
   clock: "This device's clock is ahead of the server's, so nothing was sent. Set the date and time on this device. The app then tries again by itself.",
-  full: "Your account has no room for more saved plans, so new ones stay on this device. Cylinders still sync while there is a little room left. To make room, delete saved plans you no longer need. That deletes them on every device that syncs.",
+  full: `Your account is full, so what waits to be sent stays on this device. ${MAKE_ROOM}`,
   "account-changed": "Another tab signed in to a different account, so syncing stopped. Nothing was sent to that account.",
   off: "Syncing is switched off on the server for now. Your records stay on this device.",
   "signed-out": "Syncing is paused, because this browser is signed out. What you change waits on this device until you sign in again.",

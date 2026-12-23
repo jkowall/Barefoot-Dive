@@ -1063,5 +1063,29 @@ describe("a full account", () => {
     world.accountBytes = undefined;
     expect(await phone.sync()).toBe("done");
   });
+  it("sends a pressure before anything else that would take its room", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    phone.library.savePreferences({ depth: "imperial", pressure: "psi", cylinderCapacity: "imperial" }, { depth: "metric", pressure: "bar", cylinderCapacity: "metric" });
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    // Room for either, and not for both.
+    world.accountBytes = held() + 900 - 5_000_000;
+    expect(await phone.sync()).toBe("full");
+    expect((await phone.library.database!.overview()).waitingKinds).toEqual(["settings"]);
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(65);
+  });
+
+  it("takes a deletion together with those of cylinders it had refused", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    world.accountBytes = -5_000_000;
+    const refused = ["One", "Two"].map((name) => value(phone.library.tankBank.create(tank(name))));
+    expect(await phone.sync()).toBe("full");
+    for (const one of [id, ...refused.map((record) => record.id)]) value(phone.library.tankBank.delete(one));
+    expect(await phone.sync()).toBe("done");
+    await tablet.sync();
+    expect(tablet.shown().cylinders).toEqual([]);
+  });
   const held = () => world.rows().reduce((sum, row) => sum + 512 + (row.body?.length ?? 0), 0);
 });
