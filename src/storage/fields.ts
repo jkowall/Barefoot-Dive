@@ -33,14 +33,14 @@ export type Row = {
   /** Which row with this name this is. One that was taken away and came back counts from the start again, and is another. */
   readonly born?: string;
   /**
-   * The latest fill from another device that lost against one made here that is not sent yet. It
-   * counts only when that one turns out to have been made under a clock that was ahead.
+   * The latest fill the server is known to have, whichever device made it. It counts only when one
+   * made here turns out to have been made under a clock that was ahead: then it may be the later one.
    */
-  readonly rival?: Stamped;
+  readonly server?: Stamped;
   /** The last fills this device gave out to be sent, as `givenMark` names them. One that comes back is no other device's. */
   readonly given?: readonly string[];
-  /** A fill made here under such a clock, not used because another device changed the cylinder too. It waits for the diver. */
-  readonly aside?: unknown;
+  /** A fill made here under such a clock, not used because another device changed the cylinder too. It waits for the diver. Its stamp is of when that was found. */
+  readonly aside?: Stamped;
   /**
    * Only the diver can say what is in this cylinder: its account changed while the rest of what that
    * one had was still to come. `pending` is the latest fill that came since the one here, with its stamp.
@@ -115,8 +115,8 @@ export function mergeRow(row: Row | undefined, version: { readonly kind: RecordK
   const fields = mergeFields(row.fields, version.fields);
   if (fields === row.fields) return row;
   const next: Row = { ...row, fields, revision: row.revision + 1 };
-  // What waited for the diver was said against a fill that is not there any more.
-  if (stampOf(next, "fill") !== stampOf(row, "fill")) delete (next as { aside?: unknown }).aside;
+  // What waits for the diver is settled by a fill made since. One from before, that only comes now, leaves the question open.
+  if (row.aside !== undefined && (stampOf(next, "fill") ?? "") > row.aside.s) delete (next as { aside?: Stamped }).aside;
   return next;
 }
 
@@ -195,7 +195,7 @@ export function askedOf(row: Row, pending: Stamped): Row {
   return next;
 }
 /** The other fill the diver has to choose from, when there is one. */
-export const otherFill = (row: Row): unknown => (row.unsure ? row.pending?.x ?? row.aside : row.aside);
+export const otherFill = (row: Row): unknown => (row.unsure ? row.pending?.x ?? row.aside?.x : row.aside?.x);
 /** A record about which the diver has said what is in it. */
 export function settled(row: Row): Row {
   const next = { ...row };

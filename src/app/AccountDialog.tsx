@@ -152,8 +152,8 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
     const next = await readView(seenOn);
     if (ticket !== readCount.current) return;
     onStatus(statusOf(next));
-    // Read signed out, a sign-in that was begun came to nothing, and the notice for it with it.
-    const noticed = (next.kind === "signed-in" || next.kind === "signed-out") && takeSyncNoticeSeen();
+    // It counts for this read alone, whatever it says: at a later one somebody else can be signed in.
+    const noticed = takeSyncNoticeSeen();
     // Nor does one the diver turned back from: somebody else can have signed in on this browser since.
     if (mayStart && noticed && arrivedWith === "signed-in" && next.kind === "signed-in" && next.sync) onSignedIn(next.accountId);
     if (!showing.current) return;
