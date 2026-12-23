@@ -69,18 +69,28 @@ export function partlyFrom(tool: ToolId, id: string, before: PartlyFrom | undefi
   return from === undefined || keys.length === 0 ? undefined : { id: from.id, keys };
 }
 
-/** Every tool that took one of these cylinders takes it again, as it is now. */
-export function withCurrentTanks(state: ToolsSessionState, cylinders: { readonly has: (id: string) => boolean }, tanks: readonly TankRecord[]): ToolsSessionState {
-  const drafts = Object.fromEntries(Object.entries(state.drafts).map(([tool, draft]) => {
-    const partly = draft.partly as PartlyFrom | undefined;
-    const from = draft.tankId || partly?.id;
-    const tank = typeof from === "string" && cylinders.has(from) ? tanks.find(({ id }) => id === from) : undefined;
-    if (tank === undefined) return [tool, draft];
-    const now = tankSnapshot(tank);
-    return [tool, { ...draft, ...(draft.tankId ? now : Object.fromEntries(Object.entries(now).filter(([key]) => partly?.keys.includes(key)))) }];
-  }));
-  return { ...state, drafts };
+/** Values of a tool that came from a cylinder and are not what Tank Bank has now. "unknown": Tank Bank cannot be read. */
+export type StaleSource = PartlyFrom & ({ readonly state: "in-doubt" | "gone" | "unknown" } | { readonly state: "changed"; readonly tank: TankRecord });
+
+/** Whether the diver has to answer before the tool calculates. Compared each time, as `staleCopies` does for a plan. */
+export function staleSource(tool: ToolId, draft: ToolDraft, tanks: readonly TankRecord[] | undefined, inDoubt: { readonly has: (id: string) => boolean }): StaleSource | undefined {
+  const source = partlyFrom(tool, typeof draft.tankId === "string" ? draft.tankId : "", draft.partly as PartlyFrom | undefined, []);
+  if (source === undefined) return undefined;
+  if (inDoubt.has(source.id)) return { ...source, state: "in-doubt" };
+  if (tanks === undefined) return { ...source, state: "unknown" };
+  const tank = tanks.find(({ id }) => id === source.id);
+  if (tank === undefined) return { ...source, state: "gone" };
+  const now: Readonly<Record<string, unknown>> = tankSnapshot(tank);
+  return source.keys.some((key) => draft[key] !== now[key]) ? { ...source, state: "changed", tank } : undefined;
 }
+
+/** The draft with these values as the cylinder has them now. One that is archived cannot be chosen, so only its values come. */
+export function withCurrentSource(draft: ToolDraft, source: PartlyFrom, tank: TankRecord): ToolDraft {
+  const now = tankSnapshot(tank);
+  if (draft.tankId && !tank.archived) return { ...draft, ...now };
+  return { ...draft, ...NO_TANK, ...Object.fromEntries(Object.entries(now).filter(([key]) => source.keys.includes(key))), partly: { id: source.id, keys: source.keys } };
+}
+export const NO_TANK = { tankId: "", tankRevision: undefined, tankName: undefined, tankGasId: undefined, tankGasName: undefined };
 
 export function updateToolsSession(state: ToolsSessionState, change: Partial<ToolsSessionState>): ToolsSessionState {
   return { ...state, ...change };
