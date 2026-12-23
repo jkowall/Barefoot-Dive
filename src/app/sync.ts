@@ -98,7 +98,8 @@ export function useSync(library: Library | undefined): Sync {
 }
 
 /** Whether nothing is missing, here or on the server, as of the last sync. */
-export const isComplete = ({ overview, asides, partial }: Sync): boolean =>
+export const isComplete = ({ overview, asides, partial, status }: Sync): boolean =>
+  status.outcome !== "storage" &&
   overview?.state?.syncedAt !== undefined && !overview.arriving && overview.held.length === 0 && overview.refused.length === 0
   && overview.unclaimed === 0 && overview.unclaimedDeletions.length === 0 && overview.waiting === 0 && asides.length === 0 && partial === 0;
 

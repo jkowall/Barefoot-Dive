@@ -490,7 +490,7 @@ export function tankSourceUnavailableText(source: Pick<UnavailableTankSource, "r
     case "quarantined":
       return `${named} failed validation and is quarantined in Tank Bank.`;
     case "missing":
-      return "The selected Tank Bank cylinder no longer exists in Tank Bank.";
+      return "The selected Tank Bank cylinder is not in Tank Bank now.";
     case "unreadable":
       return `Tank Bank could not be read, so the selected cylinder cannot be loaded${source.detail ? `: ${source.detail}` : "."}`;
   }

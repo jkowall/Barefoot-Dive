@@ -3,6 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { barGauge, liters } from "../src/domain/units";
 import { formatHlc } from "../src/storage/hlc";
+import type { LibraryEvent } from "../src/storage/library";
 import { SavedPlansStore } from "../src/storage/savedPlans";
 import { TankBankStore } from "../src/storage/tankBank";
 import { MemoryStorage, cavePlan, ccrPlan, ocPlan, seeded, tank } from "../src/storage/testing/fixtures";
@@ -182,6 +183,66 @@ describe("two devices", () => {
     value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(60) }));
     await settle(tablet, phone);
     expect(value(phone.library.tankBank.get(id))?.currentPressureBar).toBe(60);
+  });
+
+  it("note that a change was refused for its date also when the sync was stopped meanwhile", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    phone.skew = 15 * 60_000;
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(190) }));
+    let stopped = false;
+    phone.network = async (send) => { const answer = await send(); stopped = true; return answer; };
+    expect(await phone.sync({ stopped: () => stopped })).toBe("stopped");
+    phone.network = (send) => send();
+    world.now += 6 * 60_000;
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    await tablet.sync();
+    phone.skew = 0;
+    await settle(phone, tablet);
+    for (const device of [phone, tablet]) expect(value(device.library.tankBank.get(id))?.currentPressureBar).toBe(65);
+    expect(phone.library.asides()).toHaveLength(1);
+  });
+
+  it.each([["at once", false], ["after a try without the server", true]])("carry a cylinder that was not shown to another account with its latest pressure, %s", async (_name, retried) => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    world.now += 86_400_000;
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    await phone.sync();
+    tablet.skew = -36 * 3_600_000;
+    const events: LibraryEvent[] = [];
+    tablet.library.subscribe((event) => { events.push(event); });
+    expect(await tablet.sync()).toBe("done");
+    // It was here before. A plan that uses it does not go on with the old pressure.
+    expect(events.filter((event) => event.kind === "arrived")).toEqual([{ kind: "arrived", cylinders: new Map(), hidden: new Set([id]) }]);
+    tablet.skew = 0;
+    if (retried) {
+      tablet.network = offline;
+      await tablet.sync();
+      tablet.network = (send) => send();
+    }
+    world.account("account-2");
+    tablet.accountId = "account-2";
+    tablet.cookie = await world.cookie("account-2");
+    expect(await tablet.sync({ replace: true })).toBe("done");
+    await tablet.sync();
+    const fresh = await world.device("account-2");
+    await fresh.sync();
+    for (const device of [tablet, fresh]) expect(device.shown().cylinders).toMatchObject([{ currentPressureBar: 65 }]);
+  });
+
+  it("show what a tab stored that was closed before it could tell the others", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    await phone.sync();
+    const { arrived } = tablet.library;
+    Object.assign(tablet.library, { arrived: async () => undefined });
+    expect(await tablet.sync()).toBe("done");
+    Object.assign(tablet.library, { arrived });
+    expect(tablet.shown().cylinders).toMatchObject([{ currentPressureBar: 200 }]);
+    expect(await tablet.sync()).toBe("done");
+    expect(tablet.shown().cylinders).toMatchObject([{ currentPressureBar: 65 }]);
   });
 
   it("offer no cylinder while a later version of it cannot be used", async () => {

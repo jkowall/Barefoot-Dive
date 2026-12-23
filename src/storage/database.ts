@@ -230,6 +230,14 @@ export class RecordDatabase {
   private async outbox(tx: IDBTransaction): Promise<readonly OutboxEntry[]> { return await requested(tx.objectStore("outbox").getAll()) as OutboxEntry[]; }
 
   public rows(): Promise<readonly Row[]> { return this.transaction("readonly", async (tx) => await requested(tx.objectStore("rows").getAll()) as Row[]); }
+  /** How often each row changed, by `kind id`. No more than one row is in memory. */
+  public revisions(): Promise<ReadonlyMap<string, { readonly key: RecordKey; readonly revision: number }>> {
+    return this.transaction("readonly", async (tx) => {
+      const found = new Map<string, { readonly key: RecordKey; readonly revision: number }>();
+      await each<Row>(tx.objectStore("rows"), ({ kind, id, revision }) => { found.set(pathOf(kind, id), { key: [kind, id], revision }); });
+      return found;
+    });
+  }
   public read(keys: readonly RecordKey[]): Promise<readonly (Row | undefined)[]> { return this.transaction("readonly", (tx) => Promise.all(keys.map(([kind, id]) => this.row(tx, kind, id)))); }
 
   /** Differs whenever a row was written since it was last asked for. */
@@ -238,19 +246,18 @@ export class RecordDatabase {
   public generation(): Promise<string | undefined> { return this.transaction("readonly", async (tx) => await requested(tx.objectStore("meta").get("generation")) as string | undefined); }
 
   /**
-   * Begins with nothing, for the diver who chose the old copy over what is here, which is not what
+   * Leaves nothing here, for the diver who chose the old copy over what is here, which is not what
    * the records moved to. What is here is put away under its name, and nothing reads it.
    */
-  public startOver(): Promise<void> {
-    return this.transaction("readwrite", async (tx) => {
-      const meta = tx.objectStore("meta");
-      const generation = await requested(meta.get("generation")) as string | undefined;
-      const rows = await requested(tx.objectStore("rows").getAll()) as Row[];
-      for (const store of ["rows", "outbox", "bodies", "staged", "held"] as const) tx.objectStore(store).clear();
-      for (const key of ["generation", "taken", "sync"]) meta.delete(key);
-      meta.put(rows, `put away ${generation ?? ""}`);
-      meta.put(newDeviceId(), "token");
-    });
+  private async putAway(tx: IDBTransaction): Promise<void> {
+    const meta = tx.objectStore("meta");
+    const generation = await requested(meta.get("generation")) as string | undefined;
+    if (generation === undefined) return;
+    const rows = await requested(tx.objectStore("rows").getAll()) as Row[];
+    for (const store of ["rows", "outbox", "bodies", "staged", "held"] as const) tx.objectStore(store).clear();
+    for (const key of ["generation", "taken", "sync"]) meta.delete(key);
+    meta.put(rows, `put away ${generation}`);
+    meta.put(newDeviceId(), "token");
   }
 
   private unqueue(tx: IDBTransaction, seq: number): void {
@@ -311,10 +318,11 @@ export class RecordDatabase {
    * change made since comes after it. A tab still running the older version can go on writing there.
    * What it changes later is taken over as a change made now, but only where the value here is still
    * the one it started from: otherwise nobody knows which of the two is newer, and what is here
-   * stays. A record missing there is not deleted here.
+   * stays. A record missing there is not deleted here. `anew`: whatever is here is put away first.
    */
-  public takeOver(records: readonly LegacyRecord[], generation: string): Promise<TakenOver> {
+  public takeOver(records: readonly LegacyRecord[], generation: string, anew = false): Promise<TakenOver> {
     return this.transaction("readwrite", async (tx) => {
+      if (anew) await this.putAway(tx);
       const meta = tx.objectStore("meta");
       const known = await requested(meta.get("generation")) as string | undefined;
       if (known === undefined) meta.put(generation, "generation");
@@ -416,11 +424,12 @@ export class RecordDatabase {
         }
         return "other-account";
       }
-      for (const store of ["outbox", "bodies", "staged"] as const) tx.objectStore(store).clear();
-      // One that hides a cylinder here goes on hiding it: its pressure may be an old one with any account.
+      for (const store of ["outbox", "bodies"] as const) tx.objectStore(store).clear();
+      // One that hides a cylinder here stays, also when it can be used by now and waits to be: its pressure may be an old one with any account.
       const outdated = new Set<string>();
       await each<Row>(tx.objectStore("rows"), (row) => { if (isOutdated(row)) outdated.add(row.id); }, allOfKind("cylinder"));
       for (const key of await requested(tx.objectStore("held").getAllKeys()) as [string, string][]) if (key[0] !== "cylinder" || !outdated.has(key[1])) tx.objectStore("held").delete(key);
+      for (const key of await requested(tx.objectStore("staged").getAllKeys()) as [string, string][]) if (key[0] !== "cylinder" || !outdated.has(key[1])) tx.objectStore("staged").delete(key);
       meta.put({ accountId, cursor: 0, ...(state?.refusedAfter === undefined ? {} : { refusedAfter: state.refusedAfter }) } satisfies SyncState, "sync");
       await each<Row>(tx.objectStore("rows"), async (row) => {
         if (row.kind === "cylinder" && outdated.has(row.id)) return;
@@ -491,15 +500,16 @@ export class RecordDatabase {
 
   /** What to send next, or undefined when this device no longer syncs with the account. `takeOnly`: send nothing. */
   public async nextBatch(accountId: string, takeOnly = false): Promise<Batch | undefined> {
-    const read = await this.transaction("readwrite", async (tx) => ({ state: await this.syncState(tx), session: await this.session(tx), clock: await this.clock(tx), outbox: await this.outbox(tx) }));
+    const read = await this.transaction("readwrite", async (tx) => ({ state: await this.syncState(tx), session: await this.session(tx), clock: await this.clock(tx) }));
     if (read.state?.accountId !== accountId) return undefined;
     const repair = read.state.refusedAfter !== undefined;
     if (takeOnly || repair) return { accountId, session: read.session, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes: [], entries: [], ...(repair ? { repair } : {}) };
+    const outbox = await this.transaction("readonly", (tx) => this.outbox(tx));
     const changes: PushedChange[] = [];
     const entries: number[] = [];
-    const unsent = new Set(read.outbox.flatMap((entry) => (entry.kind === "savedPlan" && entry.refused !== undefined ? [entry.id] : [])));
+    const unsent = new Set(outbox.flatMap((entry) => (entry.kind === "savedPlan" && entry.refused !== undefined ? [entry.id] : [])));
     let bytes = 0;
-    for (const entry of read.outbox) {
+    for (const entry of outbox) {
       if (entry.refused !== undefined || entry.unclaimed !== undefined) continue;
       if (changes.length === MAX_CHANGES_PER_PUSH) break;
       const { seq, kind, id, hlc, deleted } = entry;
@@ -576,6 +586,8 @@ export class RecordDatabase {
   private async publish(tx: IDBTransaction): Promise<readonly RecordKey[]> {
     const changed: RecordKey[] = [];
     const was = await this.replaced(tx);
+    const hidden = new Set<string>();
+    await each<Row>(tx.objectStore("rows"), (row) => { if (isOutdated(row)) hidden.add(row.id); }, allOfKind("cylinder"));
     // In the order of their kinds, so a plan's deletion comes before its state.
     await each<Row>(tx.objectStore("staged"), async (version) => {
       const { kind, id } = version;
@@ -595,12 +607,12 @@ export class RecordDatabase {
       changed.push([kind, id]);
     });
     tx.objectStore("staged").clear();
-    await this.markUnread(tx, changed);
+    await this.markUnread(tx, changed, hidden);
     return changed;
   }
 
-  /** Notes with each cylinder the latest version of it that was kept aside, and adds those where that changed. */
-  private async markUnread(tx: IDBTransaction, changed: RecordKey[]): Promise<void> {
+  /** Notes with each cylinder the latest version of it that was kept aside, and adds those where that changed. `hidden`: those not shown until now. */
+  private async markUnread(tx: IDBTransaction, changed: RecordKey[], hidden: ReadonlySet<string>): Promise<void> {
     const latest = new Map<string, string>();
     for (const [, id, hlc] of await requested(tx.objectStore("held").getAllKeys(allOfKind("cylinder"))) as [string, string, string, string][]) {
       if (parseHlc(hlc) !== undefined) latest.set(id, laterHlc(latest.get(id), hlc));
@@ -613,7 +625,7 @@ export class RecordDatabase {
       this.put(tx, next);
       if (!changed.some(([kind, id]) => kind === row.kind && id === row.id)) changed.push([row.kind, row.id]);
       // While it was hidden, the device may have begun with another account, which then was not sent this one.
-      if (isOutdated(row) && !isOutdated(next)) await this.queueWhole(tx, next, false, stampOf(next, "fill"));
+      if (hidden.has(row.id) && !isOutdated(next)) await this.queueWhole(tx, next, false, stampOf(next, "fill"));
     }, allOfKind("cylinder"));
   }
 

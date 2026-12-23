@@ -30,7 +30,7 @@ A change and its place in the outbox are one transaction, and so are the last pa
 
 `src/storage/library.ts` holds the records in memory, so screens read them at once. Screens and calculations get only what is stored: a change shows once it is, and if it cannot be stored, the app says so. No plan is calculated from a pressure that was not saved. The answer to a change holds its record as it was stored, from the same transaction. When the browser stops answering, or another tab updated the app, a cylinder may have changed without this tab knowing it. Then no cylinder is offered or used in a plan, and no change is taken, until the page is reloaded.
 
-A `BroadcastChannel` tells the other tabs which records changed, and that syncing changed. A tab that was asleep compares the token when it comes back into view, and reads again what it missed.
+A `BroadcastChannel` tells the other tabs which records changed, and that syncing changed. A tab that was asleep compares the token when it comes back into view and at the end of each sync, and reads again what it missed.
 
 A new size, gas, or pressure is stored only over the one it was made to. When another device or tab stored a different one meanwhile, nothing is saved. With Tank Bank's editor open, it lists every value that differs, and the diver chooses which to go on with. While a cylinder is being stored, nothing else on that page can be pressed or typed.
 
@@ -42,7 +42,7 @@ The first start of this version copies `barefoot-dive:tank-bank`, `barefoot-dive
 - A cylinder or plan that fails validation stays in its key and is reported as before.
 - A key that cannot be read as a whole is reported as before, and nothing of that kind can be changed, while the database has no record of that kind. Once it has some, a key damaged later is ignored.
 - A browser that opens no database goes on with `localStorage`, without sync. If there are records, the app says where they come from and to check them, since the mark itself can be lost. It also says when there is no room to write the mark for a database that is in use. Once the records have moved, a database that does not open is an error on screen, and the old copy is not shown as current.
-- When the browser has lost the database, holds another one than the mark names, or cannot open one while the mark says `moving`, the app says so, with the time of the old copy, and opens that copy only when the diver asks. Whatever records another database held are then put away in its `meta` store, and nothing reads them. A database of a build from before the release counts as lost: it has another name and is left alone.
+- When the browser has lost the database, holds another one than the mark names, or cannot open one while the mark says `moving`, the app says so, with the time of the old copy, and opens that copy only when the diver asks. Putting them away and copying the old records is one transaction. If the database turns out to be the right one after all, it opens, and the app says so. Whatever records another database held are then put away in its `meta` store, and nothing reads them. A database of a build from before the release counts as lost: it has another name and is left alone.
 - A tab that went on with `localStorage` shows and changes nothing there once another tab has moved the records.
 - Unit choices are taken over only where they are there and can be read.
 - An older version of the app does not see changes made since the move. Going back to one shows the records as they were at the move.
@@ -54,13 +54,13 @@ The first start of this version copies `barefoot-dive:tank-bank`, `barefoot-dive
 - What was saved before the move has a stamp earlier than any change since. A unit choice equal to the default counts as never chosen.
 - A deletion is final, also against an edit made later on a device that had not heard of it, and whatever its date.
 - `revision` counts the changes to a record on this device, those from other devices included. Plan and Tools use it to tell that a cylinder changed.
-- Everything pulled is checked before it is used (`fields.ts`, `planShape.ts`). A version from a newer format, dated more than a day ahead, or unreadable is kept aside, counted in the Account dialog, and tried again once the app is newer or the date is reached. While a kept version of a cylinder is later than the size, gas, and pressures here, no screen offers that cylinder.
+- Everything pulled is checked before it is used (`fields.ts`, `planShape.ts`). A version from a newer format, dated more than a day ahead, or unreadable is kept aside, counted in the Account dialog, and tried again once the app is newer or the date is reached. While a kept version of a cylinder is later than the size, gas, and pressures here, no screen offers that cylinder, and a plan that uses it has to be given another. It goes along, still unshown, when the device moves to another account, and is sent there once it can be used.
 - A cylinder has to pass what Tank Bank's editor asks (`cylinderRules.ts`). A plan has to be whole and agree with itself: a schedule from the surface and back without a gap, with the stops and times its summary names, on gases and from cylinders of its own dive, with every gas breathed in the ledger. A cave plan has a route, and its way out is that route turned round.
 - A saved plan shows once both its records are here, and a cylinder once all its parts are. The Account dialog counts those that lack one.
 
 ## The plan on screen
 
-A cylinder that another device or tab changes does not change a Plan or Cave that uses it (`src/app/pinnedTanks.ts`). The plan keeps the values from before and says so, until the diver takes the new ones, edits the cylinder on this device, stops using it, or chooses it for another gas. A gas always chooses from the cylinders as they are now. Unit choices from another device apply when the app next opens.
+A cylinder that another device or tab changes does not change a Plan or Cave that uses it (`src/app/pinnedTanks.ts`). The plan keeps the values from before and says so, until the diver takes the new ones, edits the cylinder on this device (which counts at once, also when another tab changed its name meanwhile), stops using it, or chooses it for another gas. A gas always chooses from the cylinders as they are now. Unit choices from another device apply when the app next opens.
 
 ## When it runs
 

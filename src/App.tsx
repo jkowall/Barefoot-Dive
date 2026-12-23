@@ -260,8 +260,9 @@ export default function App({ library, libraryError, onRestore }: {
       setCavePins(untouched);
     } else if (event.kind === "arrived") {
       const { plan, cave } = used.current;
-      setPlanPins((current) => pinChanged(current, event.cylinders, plan));
-      setCavePins((current) => pinChanged(current, event.cylinders, cave));
+      const usable = (current: Pins) => withoutPins(current, (id) => event.hidden?.has(id) === true);
+      setPlanPins((current) => pinChanged(usable(current), event.cylinders, plan));
+      setCavePins((current) => pinChanged(usable(current), event.cylinders, cave));
     } else setGlobalError(event.message);
     setExternalRevision((revision) => revision + 1);
     setDataRevision((revision) => revision + 1);
