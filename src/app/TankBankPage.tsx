@@ -26,6 +26,7 @@ import {
   formatDepth,
   formatDepthBound,
   fillDifferences,
+  fillWords,
   formatPressure,
   pressureInputStep,
   pressureInputToCanonical,
@@ -288,7 +289,7 @@ export function TankBankPage({
               actions={
                 <>
                   {record.unchecked ? (
-                    <ActionButton small onClick={() => onConfirmValues?.(record)} quiet>
+                    <ActionButton disabled={editing !== undefined} small onClick={() => onConfirmValues?.(record)} quiet>
                       {SYNC.unsureRight}
                     </ActionButton>
                   ) : (
@@ -356,7 +357,9 @@ export function TankBankPage({
                   }
                 />
               </>}
-            />
+            >
+              {record.unchecked && <ul className="bf-account__issues">{fillWords(record, units).map(({ label, shown }) => <li key={label}>{`${label}: ${shown}`}</li>)}</ul>}
+            </RecordRow>
           ))}
         </div>
       )}
