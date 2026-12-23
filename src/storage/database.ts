@@ -6,7 +6,7 @@
  */
 import { MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, maxBodyBytes, type PulledChange, type PushedChange, type SyncPage, type VersionKey } from "../sync/transport";
 import { MAX_UNPACKED_BYTES, pack, unpack } from "../sync/compress";
-import { DAY_MS, cylinderHeld, cylinderOf, cylinderValues, isOutdated, isUnread, mergeRow, readBody, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
+import { DAY_MS, cylinderHeld, cylinderOf, cylinderValues, isOutdated, mergeFields, mergeRow, readBody, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Stamped, type Values } from "./fields";
 import { formatHlc, laterHlc, nextHlc, parseHlc, unknownTime } from "./hlc";
 
 /** Not "barefoot-planner": builds of this version before its release kept other fields there. */
@@ -17,9 +17,11 @@ const STORES = ["rows", "outbox", "bodies", "staged", "held", "meta"] as const;
 const BATCH_BYTES = 1_450_000;
 const OPEN_TIMEOUT_MS = 8_000;
 /** Raise it when `readBody` or the checks take what they refused before: what was unreadable is then read again. */
-const DECODER = 1;
+const DECODER = 2;
 
 export type RecordKey = readonly [kind: RecordKind, id: string];
+/** A record an older version changed in vain, and which time that was. */
+export type OlderChange = readonly [kind: RecordKind, id: string, time: string];
 
 /**
  * A change this device makes. `create` also starts a record that is not there. `was` is the fill a
@@ -35,6 +37,8 @@ export type LegacyRecord = {
   readonly kind: RecordKind;
   readonly id: string;
   readonly values: Values;
+  /** How often the older version changed it. Several changes since the last look can hide that one of them changed the fill. */
+  readonly revision?: number;
   /** Values that may never have been chosen. They are not taken over, unless they change later. */
   readonly untouched?: readonly string[];
 };
@@ -43,7 +47,7 @@ export type TakenOver = {
   readonly generation: string;
   readonly changed: readonly RecordKey[];
   /** Changed by an older version of the app after they were changed here, those of before included until the diver has seen it. The older version's change was not taken. */
-  readonly conflicts: readonly RecordKey[];
+  readonly conflicts: readonly OlderChange[];
   /** The diver chose the old copy over what was here, and no screen has shown it since. */
   readonly restored: boolean;
 };
@@ -90,14 +94,14 @@ export type Batch = { readonly accountId: string; /** Which signing-in this is f
  * read often: it is made when it is first sent, and kept, because sent again it must be the same.
  * `was` is the stamp of the fill this one replaced, and `name` what a deleted record was called.
  */
-type OutboxEntry = { readonly seq?: number; readonly kind: RecordKind; readonly id: string; readonly hlc: string; readonly deleted: boolean; readonly body?: string; readonly refused?: RefusedReason; readonly unclaimed?: true; readonly was?: string; readonly name?: string; /** Made here while nothing could be sent, so no server has the record. */ readonly local?: true };
+type OutboxEntry = { readonly seq?: number; readonly kind: RecordKind; readonly id: string; readonly hlc: string; readonly deleted: boolean; readonly body?: string; readonly refused?: RefusedReason; readonly unclaimed?: true; readonly was?: string; readonly name?: string; /** The record began with this change. */ readonly create?: true; /** It was given out to be sent, so the server may have it: sent again it must be the same. */ readonly tried?: true };
 type HeldEntry = PulledChange & { readonly reason: HeldReason; readonly decoder: number };
 type Clock = { readonly deviceId: string; readonly last?: string };
 /**
  * For each record an older version stored, a mark of each value as it was last seen there, and the
  * stamp the value had here once it was taken over.
  */
-type Taken = Readonly<Record<string, { readonly marks: Readonly<Record<string, string>>; readonly stamps: Readonly<Record<string, string>> }>>;
+type Taken = Readonly<Record<string, { readonly marks: Readonly<Record<string, string>>; readonly stamps: Readonly<Record<string, string>>; readonly revision?: number }>>;
 type Decoded = { readonly fields: Fields } | { readonly deleted: true } | { readonly reason: HeldReason };
 
 /** The change was to a record that is no longer there: another device or tab deleted it. */
@@ -137,6 +141,8 @@ const fillOf = (row: Row | undefined): string => {
   const cylinder = cylinderOf(row);
   return cylinder === undefined ? "" : JSON.stringify(cylinderValues(cylinder).fill);
 };
+/** What a body made here holds. */
+const fieldsIn = (body: string): Fields => (JSON.parse(body) as { readonly fields: Fields }).fields;
 const heldFill = (row: Row): unknown => { const cylinder = cylinderHeld(row); return cylinder === undefined ? undefined : cylinderValues(cylinder).fill; };
 const newDeviceId = (): string => [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => (byte % 36).toString(36)).join("");
 const isKind = (kind: string): kind is RecordKind => kind === "settings" || kind === "cylinder" || kind === "savedPlan" || kind === "savedPlanState";
@@ -279,10 +285,24 @@ export class RecordDatabase {
     if (kind === "savedPlan") this.drop(tx, "savedPlanState", id);
   }
 
-  /** Notes a change to send. One made for no account yet, or to a record with such a change, waits for the diver. `fresh`: none waits yet. */
-  private async queue(tx: IDBTransaction, state: SyncState, entry: OutboxEntry, fresh = false, create = false): Promise<void> {
-    const unclaimed = state.elsewhere === true || (!fresh && (await this.outbox(tx)).some((other) => other.unclaimed === true && other.id === entry.id));
-    tx.objectStore("outbox").add({ ...entry, ...(unclaimed ? { unclaimed } : {}), ...(create && state.elsewhere ? { local: true } : {}) } satisfies OutboxEntry);
+  /**
+   * Notes a change to send. One made for no account yet, or to a record with such a change, waits for
+   * the diver. `fresh`: none waits yet. What waits of the same record and was never given out goes
+   * into this one: sent one after the other, a connection that fails in between would leave the other
+   * devices with a pressure from before.
+   */
+  private async queue(tx: IDBTransaction, state: SyncState, made: OutboxEntry, fresh = false): Promise<void> {
+    const others = fresh ? [] : (await this.outbox(tx)).filter((other) => other.id === made.id);
+    const unclaimed = state.elsewhere === true || others.some((other) => other.unclaimed === true);
+    let entry = made;
+    for (const other of others) {
+      if (other.kind !== made.kind || made.body === undefined || other.body === undefined || other.tried || other.refused !== undefined || (other.unclaimed === true) !== unclaimed) continue;
+      const fields = mergeFields(fieldsIn(other.body), fieldsIn(entry.body!));
+      const was = [other.was, entry.was].filter((stamp) => stamp !== undefined).sort()[0];
+      entry = { ...entry, body: writeBody(fields), ...(was === undefined ? {} : { was }), ...(other.create ? { create: true } : {}) };
+      this.unqueue(tx, other.seq!);
+    }
+    tx.objectStore("outbox").add({ ...entry, ...(unclaimed ? { unclaimed } : {}) } satisfies OutboxEntry);
   }
 
   /** Stores one change with its note to send it, when this device syncs. */
@@ -301,15 +321,15 @@ export class RecordDatabase {
       const named = kind === "savedPlan" ? valueOf(await this.row(tx, "savedPlanState", id), "title") : valueOf(row, "name");
       this.put(tx, mergeRow(row, { kind, id, fields: {}, deleted: hlc }));
       // Asked before `forget` takes away the changes that waited for the diver.
-      // No server ever had it, so there is nothing to delete there, and nothing to bring it back from.
-      const local = (await this.outbox(tx)).some((entry) => entry.local === true && entry.kind === kind && entry.id === id);
+      // It never left this device, so there is nothing to delete elsewhere, and nothing to bring it back from.
+      const local = (await this.outbox(tx)).some((entry) => entry.create && !entry.tried && entry.kind === kind && entry.id === id);
       if (state !== undefined && !local) await this.queue(tx, state, { kind, id, hlc, deleted: true, ...(typeof named === "string" ? { name: named } : {}) });
       await this.forget(tx, kind, id);
       return;
     }
     const fields = stamped(operation.values, hlc);
     this.put(tx, mergeRow(row, { kind, id, fields }));
-    if (state !== undefined) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(fields) }), ...(Object.hasOwn(fields, "fill") ? { was: stampOf(row, "fill") ?? "" } : {}) }, false, row === undefined);
+    if (state !== undefined) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(fields) }), ...(Object.hasOwn(fields, "fill") ? { was: stampOf(row, "fill") ?? "" } : {}), ...(row === undefined ? { create: true } : {}) });
   }
 
   /** Stores changes made here together, or none of them, and answers with their records as they are stored then. */
@@ -337,8 +357,8 @@ export class RecordDatabase {
       const taken = { ...(await requested(meta.get("taken")) as Taken | undefined) };
       const { deviceId } = await this.clock(tx);
       const changed: RecordKey[] = [];
-      const conflicts: RecordKey[] = [];
-      for (const { kind, id, values, untouched = [] } of records) {
+      const conflicts: OlderChange[] = [];
+      for (const { kind, id, values, untouched = [], revision } of records) {
         const path = pathOf(kind, id);
         const marks = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, markOf(value)]));
         const before = Object.hasOwn(taken, path) ? taken[path] : undefined;
@@ -347,47 +367,50 @@ export class RecordDatabase {
         if (before === undefined) {
           const fields = stamped(Object.fromEntries(Object.entries(values).filter(([name]) => !untouched.includes(name))), unknownTime(deviceId));
           const merged = Object.keys(fields).length === 0 ? row : mergeRow(row, { kind, id, fields });
-          taken[path] = { marks, stamps: stamps(merged, Object.keys(values)) };
+          taken[path] = { marks, stamps: stamps(merged, Object.keys(values)), ...(revision === undefined ? {} : { revision }) };
           if (merged === undefined || merged === row) continue;
           this.put(tx, merged);
           changed.push([kind, id]);
           if ((await this.syncState(tx)) !== undefined) await this.queueWhole(tx, merged);
           continue;
         }
-        const newer = Object.entries(values).filter(([name]) => before.marks[name] !== marks[name]);
+        // Changed there twice or more, the fill can be back at what it was, and still be the later one.
+        const again = revision !== undefined && before.revision !== undefined && revision > before.revision + 1;
+        const newer = Object.entries(values).filter(([name]) => before.marks[name] !== marks[name] || (again && name === "fill"));
+        taken[path] = { ...before, ...(revision === undefined ? {} : { revision }) };
         if (newer.length === 0) continue;
         // A value the older copy does not name says nothing, and what was known of it stays known.
         const known = { ...before.marks, ...marks };
-        taken[path] = { ...before, marks: known };
+        taken[path] = { ...taken[path], marks: known };
         // A calculated plan never changes, and a record that is gone here stays gone.
         if (kind === "savedPlan" || (row === undefined ? kind !== "settings" : row.deleted !== undefined)) continue;
         const untold = newer.filter(([name, value]) => stampOf(row, name) === undefined || markOf(row!.fields[name].x) !== markOf(value));
         const free = untold.filter(([name]) => stampOf(row, name) === before.stamps[name]);
-        if (free.length < untold.length) conflicts.push([kind, id]);
+        if (free.length < untold.length) conflicts.push([kind, id, newDeviceId()]);
         if (free.length === 0) continue;
         await this.change(tx, { kind, id, values: Object.fromEntries(free), create: true });
-        taken[path] = { marks: known, stamps: { ...before.stamps, ...stamps(await this.row(tx, kind, id), free.map(([name]) => name)) } };
+        taken[path] = { ...taken[path], stamps: { ...before.stamps, ...stamps(await this.row(tx, kind, id), free.map(([name]) => name)) } };
         changed.push([kind, id]);
       }
       meta.put(taken, "taken");
-      const older = await requested(meta.get("older")) as readonly RecordKey[] | undefined ?? [];
-      const added = conflicts.filter(([kind, id]) => !older.some((one) => one[0] === kind && one[1] === id));
-      if (added.length > 0) {
-        meta.put([...older, ...added], "older");
+      const before = await requested(meta.get("older")) as readonly OlderChange[] | undefined ?? [];
+      const older = [...before.filter(([kind, id]) => !conflicts.some((one) => one[0] === kind && one[1] === id)), ...conflicts];
+      if (conflicts.length > 0) {
+        meta.put(older, "older");
         // For the tabs that sleep.
         meta.put(newDeviceId(), "token");
       }
-      return { generation: known ?? generation, changed, conflicts: [...older, ...added], restored: await requested(meta.get("restored")) === true };
+      return { generation: known ?? generation, changed, conflicts: older, restored: await requested(meta.get("restored")) === true };
     });
   }
 
   /** What an older version changed and was not taken, until the diver says that they know. */
-  public older(): Promise<readonly RecordKey[]> { return this.transaction("readonly", async (tx) => await requested(tx.objectStore("meta").get("older")) as readonly RecordKey[] | undefined ?? []); }
-  /** The diver knows of these. */
-  public olderSeen(keys: readonly RecordKey[]): Promise<void> {
+  public older(): Promise<readonly OlderChange[]> { return this.transaction("readonly", async (tx) => await requested(tx.objectStore("meta").get("older")) as readonly OlderChange[] | undefined ?? []); }
+  /** The diver knows of these. One that came for the same record since is another. */
+  public olderSeen(changes: readonly OlderChange[]): Promise<void> {
     return this.transaction("readwrite", async (tx) => {
-      const older = await requested(tx.objectStore("meta").get("older")) as readonly RecordKey[] | undefined ?? [];
-      tx.objectStore("meta").put(older.filter(([kind, id]) => !keys.some((one) => one[0] === kind && one[1] === id)), "older");
+      const older = await requested(tx.objectStore("meta").get("older")) as readonly OlderChange[] | undefined ?? [];
+      tx.objectStore("meta").put(older.filter(([, , time]) => !changes.some((one) => one[2] === time)), "older");
       tx.objectStore("meta").put(newDeviceId(), "token");
     });
   }
@@ -400,7 +423,8 @@ export class RecordDatabase {
   /** Notes that all of a record has to be sent. Its fields keep the stamps they have. */
   private async queueWhole(tx: IDBTransaction, row: Row, fresh = false, was = ""): Promise<void> {
     const state = await this.syncState(tx);
-    if (state === undefined) return;
+    // Nobody else gets a cylinder of which the diver has not said yet what is in it. All of it goes out then.
+    if (state === undefined || row.unsure) return;
     const clock = await this.clock(tx);
     const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
     tx.objectStore("meta").put({ ...clock, last: hlc } satisfies Clock, "clock");
@@ -456,15 +480,18 @@ export class RecordDatabase {
         return "other-account";
       }
       // What had come of the cylinders here goes into them, or this account would get a pressure from
-      // before. If the rest is still to come, it never does now. Then neither what is here nor what
-      // had come is certain to be the latest, and only the diver can look at the cylinder.
+      // before. If the rest is still to come, it never does now, and it could be about any cylinder.
+      // Then nothing here is certain to be the latest, and only the diver can look at the cylinders.
+      if (state?.cutOff) await each<Row>(tx.objectStore("rows"), (row) => {
+        if (row.deleted !== undefined || row.unsure) return;
+        const { aside, ...rest } = row;
+        this.put(tx, { ...rest, unsure: true, revision: row.revision + 1, ...(aside === undefined ? {} : { pending: { s: stampOf(row, "fill") ?? "", x: aside } }) });
+      }, allOfKind("cylinder"));
       for (const [kind, id] of await requested(tx.objectStore("staged").getAllKeys()) as [RecordKind, string][]) {
         const row = kind === "cylinder" ? await this.row(tx, kind, id) : undefined;
         if (row === undefined || row.deleted !== undefined) tx.objectStore("staged").delete([kind, id]);
-        else if (state?.cutOff && stampOf(await requested(tx.objectStore("staged").get([kind, id])) as Row, "fill") !== undefined) this.put(tx, { ...row, unsure: true });
       }
       await this.publish(tx);
-      if (state?.cutOff) await each<Row>(tx.objectStore("rows"), (row) => { if (row.deleted === undefined && isUnread(row)) this.put(tx, { ...row, unsure: true }); }, allOfKind("cylinder"));
       for (const store of ["outbox", "bodies"] as const) tx.objectStore(store).clear();
       // One that hides a cylinder here stays: its pressure may be an old one with any account.
       const outdated = new Set<string>();
@@ -491,7 +518,6 @@ export class RecordDatabase {
         if (entry.unclaimed === undefined || (what === "changes" ? entry.deleted : !entry.deleted || !what.some(({ seq }) => seq === entry.seq))) continue;
         const claimed = { ...entry };
         delete (claimed as { unclaimed?: true }).unclaimed;
-        delete (claimed as { local?: true }).local;
         tx.objectStore("outbox").put(claimed);
       }
     });
@@ -550,9 +576,15 @@ export class RecordDatabase {
     const entries: number[] = [];
     const unsent = new Set(outbox.flatMap((entry) => (entry.kind === "savedPlan" && entry.refused !== undefined ? [entry.id] : [])));
     let bytes = 0;
-    for (const entry of outbox) {
-      if (entry.refused !== undefined || entry.unclaimed !== undefined) continue;
+    const ready = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined);
+    // All that waits of one cylinder goes together, since the other devices would show what came of it.
+    const together = [...new Set(ready.map((entry) => (entry.kind === "cylinder" ? entry.id : entry)))].flatMap((one) => (typeof one === "string" ? ready.filter((entry) => entry.kind === "cylinder" && entry.id === one) : [one]));
+    for (const [index, entry] of together.entries()) {
       if (changes.length === MAX_CHANGES_PER_PUSH) break;
+      if (entry.kind === "cylinder" && together[index - 1]?.id !== entry.id && changes.length > 0) {
+        const all = together.filter((other) => other.kind === "cylinder" && other.id === entry.id);
+        if (changes.length + all.length > MAX_CHANGES_PER_PUSH || bytes + all.reduce((sum, other) => sum + byteLength(JSON.stringify(other)), 0) > BATCH_BYTES) break;
+      }
       const { seq, kind, id, hlc, deleted } = entry;
       let body: string | null = entry.body ?? null;
       if (kind === "savedPlan" && !deleted) {
@@ -573,6 +605,15 @@ export class RecordDatabase {
       changes.push(change);
       entries.push(seq!);
     }
+    const given = await this.transaction("readwrite", async (tx) => {
+      const store = tx.objectStore("outbox");
+      const now = await Promise.all(entries.map(async (seq) => await requested(store.get(seq)) as OutboxEntry | undefined));
+      if (now.some((entry) => entry === undefined)) return false;
+      for (const entry of now) if (!entry!.tried) store.put({ ...entry!, tried: true } satisfies OutboxEntry);
+      return true;
+    });
+    // Changed again in another tab meanwhile, and that is in one of its entries now.
+    if (!given) return this.nextBatch(accountId);
     return { accountId, session: read.session, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes, entries };
   }
 
@@ -656,8 +697,8 @@ export class RecordDatabase {
   private asked(row: Row, { kind, id, fields }: Row): Row {
     const { fill, ...rest } = fields;
     const merged = mergeRow(row, { kind, id, fields: rest });
-    if (fill === undefined || fill.s <= (stampOf(row, "fill") ?? "")) return merged;
-    return { ...merged, aside: fill.x, revision: row.revision + 1 };
+    if (fill === undefined || fill.s <= (row.pending?.s ?? stampOf(row, "fill") ?? "")) return merged;
+    return { ...merged, pending: fill, revision: row.revision + 1 };
   }
 
   /** Notes with each cylinder the latest version of it that was kept aside, and adds those where that changed. `hidden`: those not shown until now. */
@@ -668,13 +709,9 @@ export class RecordDatabase {
     }
     await each<Row>(tx.objectStore("rows"), async (row) => {
       const unread = latest.get(row.id);
-      if (row.deleted !== undefined) return;
-      // All that had come is here now, and says nothing else than what was here.
-      const isSure = row.unsure === true && (unread === undefined || unread <= (stampOf(row, "fill") ?? "")) && (row.aside === undefined || JSON.stringify(row.aside) === JSON.stringify(heldFill(row)));
-      if (row.unread === unread && !isSure) return;
+      if (row.deleted !== undefined || row.unread === unread) return;
       const next: Row = { ...row, revision: row.revision + 1, ...(unread === undefined ? {} : { unread }) };
       if (unread === undefined) delete (next as { unread?: string }).unread;
-      if (isSure) for (const name of ["unsure", "aside"] as const) delete (next as { unsure?: true; aside?: unknown })[name];
       this.put(tx, next);
       if (!changed.some(([kind, id]) => kind === row.kind && id === row.id)) changed.push([row.kind, row.id]);
       // While it was hidden, the device may have begun with another account, which then was not sent this one.
@@ -849,13 +886,16 @@ export class RecordDatabase {
    * The diver chose between the fill of a cylinder and the one put aside, as both were `seen`. When
    * either is another by now, the choice was not about it.
    */
-  public settleAside(id: string, use: boolean, seen: { readonly here: unknown; readonly inUse: unknown }): Promise<Row | undefined> {
+  public settleAside(id: string, use: boolean, seen: { readonly here?: unknown; readonly inUse: unknown }): Promise<Row | undefined> {
     return this.transaction("readwrite", async (tx) => {
       const row = await this.row(tx, "cylinder", id);
-      if (row?.aside === undefined || JSON.stringify(row.aside) !== JSON.stringify(seen.here) || JSON.stringify(heldFill(row)) !== JSON.stringify(seen.inUse)) throw new FillChanged();
-      const { aside, unsure, ...rest } = row;
+      const other = row?.unsure ? row.pending?.x : row?.aside;
+      if (row === undefined || (other === undefined && !row.unsure) || JSON.stringify(other) !== JSON.stringify(seen.here) || JSON.stringify(heldFill(row)) !== JSON.stringify(seen.inUse)) throw new FillChanged();
+      const { unsure } = row;
+      const rest = { ...row };
+      for (const name of ["aside", "unsure", "pending"] as const) delete (rest as { aside?: unknown; unsure?: true; pending?: Stamped })[name];
       this.put(tx, { ...rest, revision: row.revision + 1 });
-      if (use || unsure) await this.change(tx, { kind: "cylinder", id, values: { fill: use ? aside : row.fields.fill.x } });
+      if (use || unsure) await this.change(tx, { kind: "cylinder", id, values: { fill: use && other !== undefined ? other : row.fields.fill.x } });
       // While nobody could say what is in it, none of it was sent to this account.
       const settled = await this.row(tx, "cylinder", id);
       if (unsure) await this.queueWhole(tx, settled!, false, stampOf(settled, "fill"));

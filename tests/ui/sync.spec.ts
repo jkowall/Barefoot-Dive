@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
-import { moreAction } from "./choose";
+import { choose, moreAction } from "./choose";
 import { storedRecords } from "./records";
 
 /**
@@ -13,6 +13,8 @@ interface Server {
   readonly versions: { seq: number; kind: string; id: string; hlc: string; deviceId: string; deleted: boolean; body: string | null }[];
   readonly calls: string[];
   offline: boolean;
+  /** The next answer says that more is to come, and then the connection is gone. */
+  breaksOff?: boolean;
 }
 const server = (): Server => ({ sync: true, accountId: "a-1", signedIn: true, versions: [], calls: [], offline: false });
 
@@ -34,7 +36,9 @@ async function connect(context: BrowserContext, state: Server): Promise<void> {
     if (!state.signedIn) return reply({ error: "signed-out" }, 401);
     const { deviceId, cursor, changes } = request.postDataJSON() as { deviceId: string; cursor: number; changes: Omit<Server["versions"][number], "seq" | "deviceId">[] };
     for (const change of changes) state.versions.push({ ...change, seq: state.versions.length + 1, deviceId });
-    return reply({ accepted: changes.length, cursor: Math.max(cursor, state.versions.length), more: false, now: Date.now(), changes: state.versions.filter((version) => version.seq > cursor) });
+    const more = state.breaksOff === true;
+    if (more) Object.assign(state, { breaksOff: false, offline: true });
+    return reply({ accepted: changes.length, cursor: Math.max(cursor, state.versions.length) + (more ? 1 : 0), more, now: Date.now(), changes: state.versions.filter((version) => version.seq > cursor) });
   });
 }
 
@@ -134,6 +138,60 @@ test("a cylinder reaches the other device, and a change to it does not change th
   await nav(page, "Tank bank");
   await expect(page.locator(".bf-record")).toHaveCount(0);
   await other.close();
+});
+
+test("a gas-only plan takes the mix that Tank Bank has now when the diver says so", async ({ page, context }) => {
+  await connect(context, server());
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await page.locator(".bf-record").getByRole("button", { name: "Use", exact: true }).click();
+  await choose(page.getByRole("group", { name: "Gas planning" }), "Gas only");
+  const oxygen = page.getByRole("spinbutton", { name: "O₂ (%)" }).first();
+  const before = await oxygen.inputValue();
+  await page.getByRole("button", { name: "Use thirds" }).click();
+  await page.getByRole("button", { name: "Calculate plan" }).click();
+  await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toBeVisible();
+
+  await choose(page.getByRole("group", { name: "Plan workspace" }), "Setup");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await nav(other, "Tank bank");
+  await other.getByRole("button", { name: "Edit", exact: true }).click();
+  await other.getByRole("spinbutton", { name: /O₂|Oxygen/ }).first().fill("25");
+  await other.getByRole("button", { name: "Save cylinder" }).click();
+  const use = page.getByRole("button", { name: "Use the values in Tank Bank now" });
+  await expect(use).toBeVisible();
+  await expect(oxygen).toHaveValue(before);
+  await use.click();
+  await expect(use).toHaveCount(0);
+  await expect(oxygen).toHaveValue("25");
+  await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toHaveCount(0);
+});
+
+test("a cylinder is checked by the diver when the account changed before everything had come", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await startSync(page);
+  state.breaksOff = true;
+  await syncNow(page);
+  Object.assign(state, { offline: false, accountId: "a-2" });
+  state.versions.length = 0;
+  await page.reload();
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Add this device's records to this account" }).click();
+  await page.getByRole("dialog", { name: "Add this device's records to this account?" }).getByRole("button", { name: "Add them" }).click();
+  await expect(dialog.getByText("Are the values of “Left twin” right?")).toBeVisible();
+  await expect(dialog.getByText(/^Current pressure: \d+ psi$/)).toBeVisible();
+  expect(state.versions).toEqual([]);
+  await expect(page.locator(".bf-record")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "I have checked them" }).click();
+  await expect(dialog.getByText("Are the values of “Left twin” right?")).toHaveCount(0);
+  await expect.poll(() => state.versions.length).toBe(1);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await nav(page, "Tank bank");
+  await expect(page.locator(".bf-record")).toHaveCount(1);
 });
 
 test("another tab shows a change at once and keeps its plan as it was", async ({ page, context }) => {

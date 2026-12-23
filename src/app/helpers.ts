@@ -60,10 +60,10 @@ export const formatSurfaceGasRate = (litersPerMinute: number, units: UnitPrefere
 export const depthToCanonical = (value: number, units: UnitPreferences["depth"]): Meters => meters(units === "imperial" ? value / 3.280839895 : value);
 export const depthFromCanonical = (value: number, units: UnitPreferences["depth"]): number => units === "imperial" ? value * 3.280839895 : value;
 type Fill = Pick<Cylinder, "waterVolumeL" | "workingPressureBar" | "currentPressureBar" | "minimumPressureBar" | "maximumPPO2" | "gas">;
-/** Every value of what is in a cylinder in which two versions differ, in words. Two that round to the same are told apart by the stored values. */
-export function fillDifferences(first: Fill, second: Fill, units: UnitPreferences): readonly { readonly label: string; readonly a: string; readonly b: string }[] {
-  const pressure = (value: number | undefined) => ({ shown: value === undefined ? "none" : formatPressure(value, units.pressure), exact: `${value} bar` });
-  const parts = ({ waterVolumeL, workingPressureBar, currentPressureBar, minimumPressureBar = 0 as Cylinder["currentPressureBar"], maximumPPO2, gas }: Fill) => [
+/** What is in a cylinder, in words, and the stored value of each. */
+export function fillWords({ waterVolumeL, workingPressureBar, currentPressureBar, minimumPressureBar = 0 as Cylinder["currentPressureBar"], maximumPPO2, gas }: Fill, units: UnitPreferences) {
+  const pressure = (value: number) => ({ shown: formatPressure(value, units.pressure), exact: `${value} bar` });
+  return [
     { label: "Gas", shown: `${gas.name} (O₂ ${Number((gas.oxygen * 100).toFixed(1))}%, He ${Number((gas.helium * 100).toFixed(1))}%)`, exact: `O₂ ${gas.oxygen * 100}%, He ${gas.helium * 100}%` },
     { label: "Current pressure", ...pressure(currentPressureBar) },
     { label: "Minimum pressure", ...pressure(minimumPressureBar) },
@@ -72,8 +72,11 @@ export function fillDifferences(first: Fill, second: Fill, units: UnitPreference
     { label: "Maximum PPO₂", shown: `${maximumPPO2.toFixed(2)} bar`, exact: `${maximumPPO2} bar` },
     { label: "Switch depth", shown: gas.switchDepthM === undefined ? "none" : formatDepth(gas.switchDepthM, units.depth, units.depth === "metric" ? 1 : 0), exact: `${gas.switchDepthM} m` },
   ];
-  const others = parts(second);
-  return parts(first).flatMap(({ label, shown, exact }, index) => {
+}
+/** Every value of what is in a cylinder in which two versions differ, in words. Two that round to the same are told apart by the stored values. */
+export function fillDifferences(first: Fill, second: Fill, units: UnitPreferences): readonly { readonly label: string; readonly a: string; readonly b: string }[] {
+  const others = fillWords(second, units);
+  return fillWords(first, units).flatMap(({ label, shown, exact }, index) => {
     const other = others[index];
     if (exact === other.exact && shown === other.shown) return [];
     return [shown === other.shown ? { label, a: exact, b: other.exact } : { label, a: shown, b: other.shown }];

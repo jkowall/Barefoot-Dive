@@ -25,7 +25,7 @@ import { createInitialCaveWorkspaceSession, type CaveWorkspaceSession } from "./
 import { ActionButton } from "./app/controls";
 import { formatDiagnostic } from "./app/diagnosticText";
 import { DEFAULT_PREFERENCES, type UnitPreferences } from "./app/helpers";
-import { DEFAULT_PLAN_DRAFT, type PlanDraft } from "./app/planning";
+import { DEFAULT_PLAN_DRAFT, withGasPlanning, type PlanDraft } from "./app/planning";
 import { cylindersIn, NO_PINS, pinChanged, pinnedRecords, pinsInUse, withoutPins, withPins, type Pins } from "./app/pinnedTanks";
 import PlanPage from "./app/PlanPage";
 import { buildRecalculation } from "./app/recalculation";
@@ -330,6 +330,16 @@ export default function App({ library, libraryError, onRestore }: {
     setOpenedRecord(undefined);
     setRoute("plan");
   };
+  /** The diver takes the pinned cylinders as Tank Bank has them now, also where a gas-only plan holds a copy of the mix. */
+  const usePinnedNow = () => {
+    if (route !== "plan") return setCavePins(NO_PINS);
+    const listed = library?.tankBank.list();
+    if (planDraft.gasPlanning === "gas-only" && listed?.ok) {
+      const taken = listed.value.filter(({ id }) => pinnedInPlan.has(id)).map((record) => ({ ...record, archived: false }));
+      setPlanDraft(withGasPlanning(planDraft, "gas-only", taken));
+    }
+    setPlanPins(NO_PINS);
+  };
   const requestToolPatch = (patch: ToolPlanPatch) => {
     const patchError = toolPlanPatchError(planDraft, patch);
     if (patchError) {
@@ -455,7 +465,7 @@ export default function App({ library, libraryError, onRestore }: {
       label={planNotice.label}
     />}
     {pinnedHere.length > 0 && !openedRecord && <div className="bf-pinned-notice"><Callout
-      actions={<ActionButton onClick={() => (route === "plan" ? setPlanPins : setCavePins)(NO_PINS)} quiet>{SYNC.pinnedUse}</ActionButton>}
+      actions={<ActionButton onClick={usePinnedNow} quiet>{SYNC.pinnedUse}</ActionButton>}
       announce
       title={SYNC.pinnedTitle}
       tone="caution"
