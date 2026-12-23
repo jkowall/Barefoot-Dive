@@ -1321,6 +1321,98 @@ describe("a full account", () => {
     expect(phone.library.asides()).toEqual([]);
   });
 
+  const pressures = () => [phone, tablet].map((device) => value(device.library.tankBank.get(value(device.library.tankBank.list())[0].id))?.currentPressureBar);
+  /** The phone sets this an hour ahead, and is refused. */
+  const ahead = async (id: string, pressure: number) => {
+    phone.skew = 3_600_000;
+    fill(id, pressure)();
+    // Refused, and then it only takes what the server has.
+    expect(await phone.sync()).toBe("clock");
+    expect(await phone.sync()).toBe("clock");
+    phone.skew = 0;
+  };
+
+  it("keeps the diver's answer when the other device's clock is a little ahead", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    await ahead(id, 60);
+    tablet.skew = 10_000;
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(180) }));
+    expect(await tablet.sync()).toBe("done");
+    expect(await phone.sync()).toBe("done");
+    const [aside] = phone.library.asides();
+    expect(aside).toMatchObject({ here: { currentPressureBar: 60 }, inUse: { currentPressureBar: 180 } });
+    // Another change to the cylinder is no answer.
+    value(phone.library.tankBank.edit(id, { name: "Renamed" }));
+    await phone.library.settled();
+    expect(phone.library.asides()).toHaveLength(1);
+    await phone.library.settleAside(phone.library.asides()[0], true);
+    await settle(phone, tablet);
+    expect(pressures()).toEqual([60, 60]);
+    expect([...phone.library.asides(), ...tablet.library.asides()]).toEqual([]);
+  });
+
+  it("ends with one pressure when its own clock was a little ahead before it was far ahead", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    phone.skew = 10_000;
+    fill(id, 180)();
+    expect(await phone.sync()).toBe("done");
+    await ahead(id, 60);
+    await settle(phone, tablet);
+    expect(pressures()).toEqual([60, 60]);
+  });
+
+  it("asks on a device that was offline while another corrected its clock, and tells the first", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    await ahead(id, 180);
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(60) }));
+    await tablet.library.settled();
+    world.now += 1_000;
+    expect(await phone.sync()).toBe("done");
+    expect(await tablet.sync()).toBe("done");
+    expect(tablet.library.asides()).toMatchObject([{ here: { currentPressureBar: 60 }, inUse: { currentPressureBar: 180 } }]);
+    await tablet.library.settleAside(tablet.library.asides()[0], true);
+    await settle(tablet, phone);
+    expect(pressures()).toEqual([60, 60]);
+    expect([...phone.library.asides(), ...tablet.library.asides()]).toEqual([]);
+  });
+
+  it("sends the answer that the values in use are right, so that no earlier one replaces them", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(60) }));
+    expect(await tablet.sync()).toBe("done");
+    await ahead(id, 90);
+    expect(await phone.sync()).toBe("done");
+    world.now += 1_000;
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(180) }));
+    await tablet.library.settled();
+    world.now += 1_000;
+    const [aside] = phone.library.asides();
+    expect(aside).toMatchObject({ inUse: { currentPressureBar: 60 } });
+    await phone.library.settleAside(aside, false);
+    await settle(tablet, phone);
+    expect(pressures()).toEqual([60, 60]);
+  });
+
+  it("asks before a pressure from a wrong clock goes to another account, when another device had changed it", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    fill(id, 190)();
+    await phone.library.settled();
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(60) }));
+    expect(await tablet.sync()).toBe("done");
+    await ahead(id, 180);
+    world.account("account-2");
+    phone.accountId = "account-2";
+    phone.cookie = await world.cookie("account-2");
+    expect(await phone.sync({ replace: true })).toBe("done");
+    expect(phone.library.asides()).toMatchObject([{ unsure: true, inUse: { currentPressureBar: 60 }, here: { currentPressureBar: 180 } }]);
+    expect(phone.shown().cylinders).toEqual([]);
+  });
+
   it("asks when a copy of this browser's profile changed the pressure meanwhile, though it has the same id", async () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);
