@@ -547,10 +547,37 @@ test("what changed while another account was signed in waits for the diver's wor
   await expect(dialog.getByRole("listitem").filter({ hasText: /^Theirs \(Gas: .*Current pressure: / })).toBeVisible();
   await expect(dialog).not.toContainText("everything the server had");
   expect(state.versions).toEqual([]);
-  await dialog.getByRole("button", { name: "Add them to this account" }).click();
+  await dialog.getByRole("button", { name: "Add to this account" }).click();
   await expect.poll(() => state.versions.length).toBe(1);
   await expect(dialog.getByText("changed around the time")).toHaveCount(0);
   await expect(dialog).toContainText("everything the server had");
+});
+
+test("a cylinder another account changed says so in Tank Bank, and goes back to this account's version when asked", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await startSync(page);
+  await expect.poll(() => state.versions.length).toBe(1);
+  await nav(page, "Tank bank");
+  const shown = await page.locator(".bf-record").getByText(/^\d+ psi$/).first().textContent();
+  state.accountId = "a-2";
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Menu, sync needs your attention" })).toBeVisible();
+  await editPressure(page, "1500");
+  state.accountId = "a-1";
+  await page.reload();
+  await nav(page, "Tank bank");
+  await expect(page.locator(".bf-record")).toContainText("Changes to this cylinder are on this device only");
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("dialog", { name: "Discard the changes to “Left twin”?" }).getByRole("button", { name: "Discard the changes" }).click();
+  await expect(dialog.getByText("changed around the time")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".bf-record")).toContainText(shown!);
+  await expect(page.locator(".bf-record")).not.toContainText("on this device only");
+  expect(state.versions).toHaveLength(1);
 });
 
 test("signing out pauses sync, marks the menu button, and keeps the records", async ({ page, context }) => {

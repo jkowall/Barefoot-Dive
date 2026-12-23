@@ -3,17 +3,21 @@
  * this device's records go to another account.
  */
 import { Button, Callout } from "barefoot-design";
+import type { UnclaimedRecord } from "../storage/database";
 import type { Library } from "../storage/library";
 import { fillDifferences, fillWords, type UnitPreferences } from "./helpers";
 import { formatTime, isComplete, type Sync } from "./sync";
 import { HELD_WORDS, SYNC, SYNC_OUTCOMES, fullWords, heldGroup, refusedLine } from "./syncWords";
 
-export function SyncPanel({ sync, accountId, units, disabled, onAskReplace }: {
+export function SyncPanel({ sync, accountId, units, editedCylinder, disabled, onAskReplace, onAskDiscard }: {
   readonly sync: Sync;
   readonly accountId: string;
   readonly units: UnitPreferences;
   readonly disabled: boolean;
   readonly onAskReplace: () => void;
+  readonly onAskDiscard: (record: UnclaimedRecord) => void;
+  /** The cylinder that Tank Bank's editor has open. */
+  readonly editedCylinder?: string;
 }) {
   const { status, overview } = sync;
   const state = overview?.state;
@@ -38,9 +42,20 @@ export function SyncPanel({ sync, accountId, units, disabled, onAskReplace }: {
         <div><dt>{SYNC.waiting}</dt><dd>{overview?.waiting ?? 0}</dd></div>
       </dl>
       <OutcomeLine sync={sync} />
-      {(overview?.unclaimed ?? 0) > 0 && <Callout actions={<Button disabled={asks} onClick={() => sync.claim(accountId, overview!.unclaimedChanges)} variant="secondary">{SYNC.unclaimedAdd}</Button>} title={SYNC.unclaimedTitle(overview!.unclaimed)} tone="caution">
+      {(overview?.unclaimed ?? 0) > 0 && <Callout title={SYNC.unclaimedTitle(overview!.unclaimed)} tone="caution">
         <p>{SYNC.unclaimedBody}</p>
-        <ul className="bf-account__issues">{overview!.unclaimedRecords.map(({ kind, id, name, fill }) => <li key={id}>{SYNC.unclaimedLine(kind, name, fill === undefined ? "" : fillWords(fill, units).map(({ label, shown }) => `${label}: ${shown}`).join("; "))}</li>)}</ul>
+        <ul className="bf-account__waiting">{overview!.unclaimedRecords.map((record) => {
+          const { kind, id, name, fill, changes } = record;
+          const line = SYNC.unclaimedLine(kind, name, fill === undefined ? "" : fillWords(fill, units).map(({ label, shown }) => `${label}: ${shown}`).join("; "));
+          return <li key={id}>
+            <p id={`waiting-${id}`}>{line}</p>
+            {id === editedCylinder && <p>{SYNC.editingFirst}</p>}
+            <div className="bf-account__buttons">
+              <Button aria-describedby={`waiting-${id}`} disabled={asks || id === editedCylinder} onClick={() => sync.claim(accountId, changes)} variant="secondary">{SYNC.unclaimedAdd}</Button>
+              <Button aria-describedby={`waiting-${id}`} disabled={asks || id === editedCylinder} onClick={() => onAskDiscard(record)} variant="secondary">{SYNC.unclaimedDiscard}</Button>
+            </div>
+          </li>;
+        })}</ul>
       </Callout>}
       {deletions.length > 0 && <Callout
         actions={<>

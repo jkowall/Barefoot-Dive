@@ -1229,29 +1229,52 @@ describe("a full account", () => {
     expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(60);
   });
 
-  it("sends a pressure typed in the right account, though what another account left waits for the diver", async () => {
-    const { id } = value(phone.library.tankBank.create(tank()));
+  it("adds or discards what another account changed, one record at a time", async () => {
+    const mine = value(phone.library.tankBank.create(tank("Mine")));
+    const other = value(phone.library.tankBank.create(tank("Other")));
+    const plan = value(phone.library.savedPlans.create(ocPlan("Wreck")));
     await settle(phone, tablet);
     phone.accountId = "account-2";
     expect(await phone.sync()).toBe("other-account");
-    value(phone.library.tankBank.edit(id, { name: "Theirs", currentPressureBar: barGauge(120) }));
+    fill(mine.id, 120)();
+    fill(other.id, 130)();
+    value(phone.library.savedPlans.rename(plan.id, "Theirs"));
+    const made = value(phone.library.tankBank.create(tank("Made there")));
+    phone.accountId = "account-1";
+    expect(await phone.sync()).toBe("done");
+    // Typed in the right account, it waits with the rest of its cylinder.
+    fill(mine.id, 60)();
+    expect(await phone.sync()).toBe("done");
+    const database = phone.library.database!;
+    const { unclaimedRecords } = await database.overview();
+    expect(unclaimedRecords).toMatchObject([{ id: other.id, fill: { currentPressureBar: 130 } }, { id: plan.id, name: "Theirs" }, { id: made.id }, { id: mine.id, fill: { currentPressureBar: 60 } }]);
+    const changesOf = (id: string) => unclaimedRecords.find((record) => record.id === id)!.changes;
+    await database.claim("account-1", changesOf(mine.id));
+    const gone = await Promise.all([other.id, plan.id, made.id].map((id) => database.discard("account-1", changesOf(id))));
+    await phone.library.arrived(gone.flat());
+    expect(await database.overview()).toMatchObject({ waiting: 1, unclaimed: 0 });
+    await settle(phone, tablet);
+    expect(phone.shown()).toEqual(tablet.shown());
+    expect(tablet.shown().plans.map(({ title }) => title)).toEqual(["Wreck"]);
+    expect([mine.id, other.id, made.id].map((id) => value(tablet.library.tankBank.get(id))?.currentPressureBar)).toEqual([60, 200, undefined]);
+  });
+
+  it("discards nothing that changed again since the diver was asked, and nothing while another account is signed in", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    phone.accountId = "account-2";
+    await phone.sync();
+    fill(id, 120)();
     await phone.library.settled();
+    const database = phone.library.database!;
+    const { unclaimedChanges } = await database.overview();
+    expect(await database.discard("account-1", unclaimedChanges)).toEqual([]);
     phone.accountId = "account-1";
     expect(await phone.sync()).toBe("done");
     fill(id, 60)();
-    expect(await phone.sync()).toBe("done");
-    await tablet.sync();
-    expect(value(tablet.library.tankBank.get(id))).toMatchObject({ name: "Back gas", currentPressureBar: 60 });
-    const database = phone.library.database!;
-    const { unclaimedChanges, unclaimedRecords } = await database.overview();
-    expect(unclaimedRecords).toEqual([{ kind: "cylinder", id, name: "Theirs" }]);
-    // And one that still waits to be sent goes together with what the diver confirms.
-    fill(id, 50)();
     await phone.library.settled();
-    await database.claim("account-1", unclaimedChanges);
-    expect(await database.overview()).toMatchObject({ waiting: 1, unclaimed: 0 });
-    await settle(phone, tablet);
-    expect(value(tablet.library.tankBank.get(id))).toMatchObject({ name: "Theirs", currentPressureBar: 50 });
+    expect(await database.discard("account-1", unclaimedChanges)).toEqual([]);
+    expect(value(phone.library.tankBank.get(id))?.currentPressureBar).toBe(60);
   });
 
   it("claims only what the diver was shown", async () => {
