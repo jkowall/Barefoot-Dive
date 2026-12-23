@@ -506,7 +506,9 @@ describe("two devices", () => {
     await other.settled();
     phone.accountId = "account-1";
     const database = phone.library.database!;
-    await database.beginAccount("account-1", false);
+    // Only the server's word on who is signed in ends the wait.
+    expect(await database.beginAccount("account-1", false, false)).toBe("other-account");
+    expect(await database.beginAccount("account-1", false)).toBe("continued");
     await database.keepDeleted("account-1", (await database.overview()).unclaimedDeletions);
     expect(await phone.sync()).toBe("done");
     expect(phone.shown().cylinders).toMatchObject([{ currentPressureBar: 65 }]);

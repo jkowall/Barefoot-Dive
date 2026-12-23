@@ -488,13 +488,15 @@ export class RecordDatabase {
    * it. A deletion was made for the account of its time, so it is not carried to another one: there
    * it would delete a record the diver only asked to add to. On finding another account, whatever
    * is not sent yet waits for the diver: nobody knows since when that one has been signed in.
+   * `asked`: the server just said that this account is signed in. Only that ends such a wait.
    */
-  public beginAccount(accountId: string, replace: boolean): Promise<"started" | "continued" | "other-account"> {
+  public beginAccount(accountId: string, replace: boolean, asked = true): Promise<"started" | "continued" | "other-account"> {
     return this.transaction("readwrite", async (tx) => {
       const state = await this.syncState(tx);
       const meta = tx.objectStore("meta");
       if (state?.accountId === accountId) {
         if (state.elsewhere) {
+          if (!asked) return "other-account";
           const back = { ...state };
           delete (back as { elsewhere?: true }).elsewhere;
           meta.put(back, "sync");

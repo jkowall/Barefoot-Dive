@@ -28,14 +28,18 @@ describe("Tools session", () => {
     expect(staleSource("mod", same, undefined, none)?.state).toBe("unknown");
     expect(staleSource("mod", same, [tank], new Set(["left"]))?.state).toBe("in-doubt");
     expect(staleSource("mod", { oxygen: 0.32 }, [tank], none)).toBeUndefined();
-    expect(withCurrentSource({ tankId: "left", oxygen: 0.32, depthM: 20 }, { id: "left", keys: ["oxygen"] }, tank)).toMatchObject({ tankId: "left", tankRevision: 3, oxygen: 0.21, depthM: 20 });
+    expect(withCurrentSource("mod", { tankId: "left", oxygen: 0.32, depthM: 20 }, { id: "left", keys: ["oxygen"] }, tank)).toMatchObject({ tankId: "left", tankRevision: 3, oxygen: 0.21, depthM: 20 });
     // One value was typed over: the others still come from the cylinder.
     const partly = partlyFrom("gas-duration", "left", undefined, ["reservePressureBar"])!;
     const draft = { tankId: "", partly, cylinderWaterVolumeL: 12, workingPressureBar: 232, startingPressureBar: 200, reservePressureBar: 40 };
     expect(staleSource("gas-duration", draft, [tank], none)?.state).toBe("changed");
-    const taken = withCurrentSource(draft, partly, tank);
-    expect(taken).toMatchObject({ startingPressureBar: 100, reservePressureBar: 40, tankId: "" });
+    const taken = withCurrentSource("gas-duration", draft, partly, tank);
+    expect(taken).toMatchObject({ startingPressureBar: 100, reservePressureBar: 0, tankId: "" });
     expect(staleSource("gas-duration", taken, [tank], none)).toBeUndefined();
     expect(partlyFrom("mod", "left", undefined, ["oxygen"])).toBeUndefined();
+    // A typed capacity goes with the working pressure it was typed for.
+    const typed = partlyFrom("cylinder-gas", "left", undefined, ["cylinderWaterVolumeL"])!;
+    expect(withCurrentSource("cylinder-gas", { tankId: "", partly: typed, cylinderWaterVolumeL: 11, workingPressureBar: 207, startingPressureBar: 124, reservePressureBar: 0 }, typed, tank))
+      .toMatchObject({ cylinderWaterVolumeL: 12, workingPressureBar: 232, startingPressureBar: 100 });
   });
 });

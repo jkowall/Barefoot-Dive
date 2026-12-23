@@ -84,11 +84,19 @@ export function staleSource(tool: ToolId, draft: ToolDraft, tanks: readonly Tank
   return source.keys.some((key) => draft[key] !== now[key]) ? { ...source, state: "changed", tank } : undefined;
 }
 
-/** The draft with these values as the cylinder has them now. One that is archived cannot be chosen, so only its values come. */
-export function withCurrentSource(draft: ToolDraft, source: PartlyFrom, tank: TankRecord): ToolDraft {
+/** Everything a tool takes from a cylinder: what the notice names, and what `withCurrentSource` brings. */
+export const sourceKeys = (tool: ToolId): readonly string[] => TANK_KEYS[tool] ?? [];
+
+/**
+ * The draft with the values the cylinder has now: all of them, also in place of what was typed. They
+ * belong together: a capacity typed for one working pressure says another amount of gas at the next.
+ * One that is archived cannot be chosen, so only its values come.
+ */
+export function withCurrentSource(tool: ToolId, draft: ToolDraft, source: PartlyFrom, tank: TankRecord): ToolDraft {
   const now = tankSnapshot(tank);
+  const keys = sourceKeys(tool);
   if (draft.tankId && !tank.archived) return { ...draft, ...now };
-  return { ...draft, ...NO_TANK, ...Object.fromEntries(Object.entries(now).filter(([key]) => source.keys.includes(key))), partly: { id: source.id, keys: source.keys } };
+  return { ...draft, ...NO_TANK, ...Object.fromEntries(Object.entries(now).filter(([key]) => keys.includes(key))), partly: { id: source.id, keys } };
 }
 export const NO_TANK = { tankId: "", tankRevision: undefined, tankName: undefined, tankGasId: undefined, tankGasName: undefined };
 
