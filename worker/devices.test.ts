@@ -1246,12 +1246,16 @@ describe("a full account", () => {
     fill(mine.id, 60)();
     expect(await phone.sync()).toBe("done");
     const database = phone.library.database!;
-    const { unclaimedRecords } = await database.overview();
+    const { unclaimedRecords, session } = await database.overview();
     expect(unclaimedRecords).toMatchObject([{ id: other.id, fill: { currentPressureBar: 130 } }, { id: plan.id, name: "Theirs" }, { id: made.id }, { id: mine.id, fill: { currentPressureBar: 60 } }]);
     const changesOf = (id: string) => unclaimedRecords.find((record) => record.id === id)!.changes;
     await database.claim("account-1", changesOf(mine.id));
-    const gone = await Promise.all([other.id, plan.id, made.id].map((id) => database.discard("account-1", changesOf(id))));
-    await phone.library.arrived(gone.flat());
+    const gone = await Promise.all([other.id, plan.id, made.id].map((id) => database.discard("account-1", changesOf(id), session)));
+    const heard: unknown[] = [];
+    phone.library.subscribe((event) => heard.push(event));
+    await phone.library.discarded(gone.flat());
+    // No plan goes on with what was discarded, so nothing of it is given out as it was.
+    expect(heard).toEqual([{ kind: "arrived", cylinders: new Map(), hidden: new Set([other.id, plan.id, made.id]) }]);
     expect(await database.overview()).toMatchObject({ waiting: 1, unclaimed: 0 });
     await settle(phone, tablet);
     expect(phone.shown()).toEqual(tablet.shown());
@@ -1259,7 +1263,7 @@ describe("a full account", () => {
     expect([mine.id, other.id, made.id].map((id) => value(tablet.library.tankBank.get(id))?.currentPressureBar)).toEqual([60, 200, undefined]);
   });
 
-  it("discards nothing that changed again since the diver was asked, and nothing while another account is signed in", async () => {
+  it("discards nothing that changed again since the diver was asked, and nothing while another account is signed in or once signed out", async () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);
     phone.accountId = "account-2";
@@ -1267,13 +1271,16 @@ describe("a full account", () => {
     fill(id, 120)();
     await phone.library.settled();
     const database = phone.library.database!;
-    const { unclaimedChanges } = await database.overview();
-    expect(await database.discard("account-1", unclaimedChanges)).toEqual([]);
+    const { unclaimedChanges, session } = await database.overview();
+    expect(await database.discard("account-1", unclaimedChanges, session)).toEqual([]);
     phone.accountId = "account-1";
     expect(await phone.sync()).toBe("done");
     fill(id, 60)();
     await phone.library.settled();
-    expect(await database.discard("account-1", unclaimedChanges)).toEqual([]);
+    expect(await database.discard("account-1", unclaimedChanges, session)).toEqual([]);
+    const { unclaimedChanges: asked } = await database.overview();
+    await database.endSession();
+    expect(await database.discard("account-1", asked, session)).toEqual([]);
     expect(value(phone.library.tankBank.get(id))?.currentPressureBar).toBe(60);
   });
 

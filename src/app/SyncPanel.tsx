@@ -42,6 +42,7 @@ export function SyncPanel({ sync, accountId, units, editedCylinder, disabled, on
         <div><dt>{SYNC.waiting}</dt><dd>{overview?.waiting ?? 0}</dd></div>
       </dl>
       <OutcomeLine sync={sync} />
+      {overview?.arriving === true && state.syncedAt !== undefined && !status.running && <p className="bf-field__hint">{SYNC.arriving}</p>}
       {(overview?.unclaimed ?? 0) > 0 && <Callout title={SYNC.unclaimedTitle(overview!.unclaimed)} tone="caution">
         <p>{SYNC.unclaimedBody}</p>
         <ul className="bf-account__waiting">{overview!.unclaimedRecords.map((record) => {

@@ -655,12 +655,13 @@ export class RecordDatabase {
   /**
    * The diver said that these, changed under another account, do not belong to this one. The account's
    * version comes back with the next sync, which reads it from its start. What the account never had is
-   * gone. A record changed again since the diver was asked stays. Answers with those that went.
+   * gone. A record changed again since the diver was asked stays, and so does everything once a tab
+   * signed out of `session`. Answers with those that went.
    */
-  public discard(accountId: string, shown: readonly UnclaimedChange[]): Promise<readonly RecordKey[]> {
+  public discard(accountId: string, shown: readonly UnclaimedChange[], session: string): Promise<readonly RecordKey[]> {
     return this.transaction("readwrite", async (tx) => {
       const state = await this.syncState(tx);
-      if (state?.accountId !== accountId || state.elsewhere !== undefined) return [];
+      if (state?.accountId !== accountId || state.elsewhere !== undefined || await this.session(tx) !== session) return [];
       const waiting = (await this.outbox(tx)).filter((entry) => entry.unclaimed === true && !entry.deleted);
       const asked = (id: string) => waiting.every((entry) => entry.id !== id || shown.some(({ seq }) => seq === entry.seq));
       const gone = new Map<string, RecordKey>();
