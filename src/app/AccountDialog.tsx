@@ -149,11 +149,11 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
   /** Reads the account and shows it, unless a newer read started meanwhile. */
   const refresh = useCallback(async (mayStart = true) => {
     const ticket = ++readCount.current;
+    // It counts for this read alone, whatever comes of it: at a later one somebody else can be signed in.
+    const noticed = takeSyncNoticeSeen();
     const next = await readView(seenOn);
     if (ticket !== readCount.current) return;
     onStatus(statusOf(next));
-    // It counts for this read alone, whatever it says: at a later one somebody else can be signed in.
-    const noticed = takeSyncNoticeSeen();
     // Nor does one the diver turned back from: somebody else can have signed in on this browser since.
     if (mayStart && noticed && arrivedWith === "signed-in" && next.kind === "signed-in" && next.sync) onSignedIn(next.accountId);
     if (!showing.current) return;

@@ -154,6 +154,26 @@ test("a sign-in that could not be read starts no sync at a later read, when some
   expect(state.calls).not.toContain("/api/sync");
 });
 
+test("the note at the sign-in counts for one read, also when the dialog is closed before it answers", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await page.evaluate(() => sessionStorage.setItem("barefoot-planner:sync-notice-shown", "true"));
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await context.route("**/api/auth/session", async (route) => { await held; await route.fallback(); });
+  await page.goto("/?account=signed-in");
+  await account(page).getByRole("button", { name: "Close" }).click();
+  // Somebody else signs in in another tab.
+  state.accountId = "a-2";
+  const dialog = await openAccount(page);
+  release();
+  await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(state.calls).not.toContain("/api/sync");
+});
+
 test("with sync off on the server, the dialog says as before that nothing is copied", async ({ page, context }) => {
   await connect(context, { ...server(), sync: false });
   await page.goto("/");
