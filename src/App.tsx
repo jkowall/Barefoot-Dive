@@ -1,15 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
-import { Button, DialogFrame, TextField } from "barefoot-design";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button, Callout, DialogFrame, TextField } from "barefoot-design";
 import { ENGINE_VERSION } from "./engine/planner";
 import { DIVER_NAME_MAX_LENGTH, readDiverName, storeDiverName } from "./platform/diverName";
 import { applyDisplayTheme, readDisplayTheme, storeDisplayTheme, type DisplayTheme } from "./platform/displayTheme";
-import {
-  createSavedPlansStore,
-  createTankBankStore,
-  storageOptions,
-  type SavedPlanRecord,
-  type TankRecord,
-} from "./storage";
+import type { SavedPlanRecord, TankRecord } from "./storage";
+import type { Library } from "./storage/library";
 import {
   AppShell,
   CompletionNotice,
@@ -29,13 +24,16 @@ import { collectCaveDiagnostics } from "./app/caveDiagnostics";
 import { createInitialCaveWorkspaceSession, type CaveWorkspaceSession } from "./app/caveWorkspace";
 import { ActionButton } from "./app/controls";
 import { formatDiagnostic } from "./app/diagnosticText";
-import { DEFAULT_PREFERENCES, type UnitPreferences } from "./app/helpers";
-import { DEFAULT_PLAN_DRAFT, type PlanDraft } from "./app/planning";
+import { DEFAULT_PREFERENCES, fillDifferences, type UnitPreferences } from "./app/helpers";
+import { DEFAULT_PLAN_DRAFT, mixNameOf, staleCopies, withCurrentGas, withKeptCopy, type PlanDraft } from "./app/planning";
+import { cylindersIn, NO_PINS, pinChanged, pinnedRecords, pinsInUse, withoutPins, withPins, type Pins } from "./app/pinnedTanks";
 import PlanPage from "./app/PlanPage";
 import { buildRecalculation } from "./app/recalculation";
 import { PlanResultView } from "./app/PlanResultView";
 import { createInitialPlanWorkspaceSession, type PlanWorkspaceSession } from "./app/planWorkspace";
 import { SavedPlansPage } from "./app/SavedPlansPage";
+import { needsAttention, syncRowValue, useSync } from "./app/sync";
+import { SYNC } from "./app/syncWords";
 import { TankBankPage } from "./app/TankBankPage";
 import { createInitialToolsSessionState, type ToolsSessionState } from "./app/toolsSession";
 import {
@@ -48,28 +46,12 @@ import {
 import ToolsPage from "./app/ToolsPage";
 
 const SAFETY_KEY = "barefoot-dive:safety-acknowledged";
-const PREFERENCES_KEY = "barefoot-dive:preferences";
 
 function readSafetyAcknowledgement(): boolean {
   try {
     return localStorage.getItem(SAFETY_KEY) === "true";
   } catch {
     return false;
-  }
-}
-
-function readPreferences(): UnitPreferences {
-  try {
-    const stored = localStorage.getItem(PREFERENCES_KEY);
-    if (!stored) return DEFAULT_PREFERENCES;
-    const parsed = JSON.parse(stored) as Partial<UnitPreferences>;
-    return {
-      depth: parsed.depth === "metric" ? "metric" : "imperial",
-      pressure: parsed.pressure === "bar" ? "bar" : "psi",
-      cylinderCapacity: parsed.cylinderCapacity === "metric" ? "metric" : "imperial",
-    };
-  } catch {
-    return DEFAULT_PREFERENCES;
   }
 }
 
@@ -104,12 +86,16 @@ function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?:
   </DialogFrame>;
 }
 
+const mixWords = (name: string, oxygen: number, helium: number, limit: number): string =>
+  `“${name}”, O₂ ${Number(oxygen.toFixed(1))}%, He ${Number(helium.toFixed(1))}%, maximum PPO₂ ${limit.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })} bar`;
+
 function SettingsDialog({
   open,
   startAtName,
   diverName,
   preferences,
   theme,
+  syncs,
   onChange,
   onDiverNameChange,
   onThemeChange,
@@ -121,6 +107,7 @@ function SettingsDialog({
   readonly diverName: string;
   readonly preferences: UnitPreferences;
   readonly theme: DisplayTheme;
+  readonly syncs: boolean;
   readonly onChange: (next: UnitPreferences) => void;
   readonly onDiverNameChange: (next: string) => void;
   readonly onThemeChange: (next: DisplayTheme) => void;
@@ -129,7 +116,7 @@ function SettingsDialog({
   return <DialogFrame focusSelector={startAtName ? "[name='diver-name']" : "[data-settings-done]"} onCancel={onClose} open={open} presentation="modal" titleId="settings-title">
     <div className="bf-dialog__panel">
       <div>
-        <p className="bf-eyebrow">Local preferences</p>
+        <p className="bf-eyebrow">{syncs ? "Preferences" : "Local preferences"}</p>
         <h2 className="bf-dialog__title" id="settings-title">Settings</h2>
       </div>
       <div className="bf-settings-fields">
@@ -227,32 +214,22 @@ function SavedPlanDetail({
   </>;
 }
 
-export default function App() {
-  const stores = useMemo(() => {
-    try {
-      const options = storageOptions();
-      return {
-        tankBank: createTankBankStore(options),
-        savedPlans: createSavedPlansStore(options),
-        error: undefined,
-      };
-    } catch (error) {
-      return {
-        tankBank: undefined,
-        savedPlans: undefined,
-        error: error instanceof Error ? error.message : "Local storage is unavailable.",
-      };
-    }
-  }, []);
+export default function App({ library, libraryError, onRestore }: {
+  readonly library?: Library;
+  /** Why the stored records did not open. The calculations work without them. */
+  readonly libraryError?: string;
+  /** Opens the old copy of the records, when that is all that is left. */
+  readonly onRestore?: () => void;
+}) {
   const [acknowledged, setAcknowledged] = useState(readSafetyAcknowledgement);
-  const [preferences, setPreferences] = useState(readPreferences);
+  const [preferences, setPreferences] = useState<UnitPreferences>(() => library?.preferences() ?? DEFAULT_PREFERENCES);
   const [theme, setTheme] = useState(readDisplayTheme);
   const [route, setRoute] = useState<RouteKey>("plan");
   const [diverName, setDiverName] = useState(readDiverName);
   const [accountOpen, setAccountOpen] = useState(cameBackFromSignIn);
   const [accountStatus, reportAccountStatus] = useAccountStatus(accountOpen);
   const [settingsOpen, setSettingsOpen] = useState<"settings" | "name">();
-  const [globalError, setGlobalError] = useState<string>();
+  const [globalError, setGlobalError] = useState<string | undefined>(() => library?.notices.join(" ") || undefined);
   const [openedRecord, setOpenedRecord] = useState<SavedPlanRecord>();
   const [planDraft, setPlanDraft] = useState<PlanDraft>(() => structuredClone(DEFAULT_PLAN_DRAFT));
   const [planSession, setPlanSession] = useState<PlanWorkspaceSession>(createInitialPlanWorkspaceSession);
@@ -261,6 +238,52 @@ export default function App() {
   const [planNotice, setPlanNotice] = useState<{ readonly revision: number; readonly label: string; readonly description: string }>();
   const [toolsSession, setToolsSession] = useState<ToolsSessionState>(createInitialToolsSessionState);
   const [dataRevision, setDataRevision] = useState(0);
+  const [externalRevision, setExternalRevision] = useState(0);
+  // Each keeps its own: a plan started now takes a cylinder as it is now, whatever Cave still uses.
+  const [planPins, setPlanPins] = useState<Pins>(NO_PINS);
+  const [cavePins, setCavePins] = useState<Pins>(NO_PINS);
+  /** The cylinder that Tank Bank's editor has open. */
+  const [editedCylinder, setEditedCylinder] = useState<string>();
+  const sync = useSync(library);
+
+  const usedInPlan = cylindersIn(planDraft);
+  const usedInCave = cylindersIn(caveSession.draft);
+  // A cylinder the plan does not use any more is read as it is now, also when it is chosen again.
+  const usedPlanPins = pinsInUse(planPins, usedInPlan);
+  if (usedPlanPins !== planPins) setPlanPins(usedPlanPins);
+  const usedCavePins = pinsInUse(cavePins, usedInCave);
+  if (usedCavePins !== cavePins) setCavePins(usedCavePins);
+  const pinnedInPlan = useMemo(() => pinnedRecords(usedPlanPins), [usedPlanPins]);
+  const pinnedInCave = useMemo(() => pinnedRecords(usedCavePins), [usedCavePins]);
+  const used = useRef({ plan: usedInPlan, cave: usedInCave });
+  useEffect(() => { used.current = { plan: usedInPlan, cave: usedInCave }; });
+  useEffect(() => {
+    return library?.subscribe((event) => {
+      if (event.kind === "sync") return;
+      // The question shows a result from before.
+      setPendingToolPatch(undefined);
+      if (event.kind === "written") {
+        const untouched = (current: Pins) => withoutPins(current, (id) => event.keys.some(([kind, key]) => kind === "cylinder" && key === id));
+        setPlanPins(untouched);
+        setCavePins(untouched);
+      } else if (event.kind === "arrived") {
+        const { plan, cave } = used.current;
+        const usable = (current: Pins) => withoutPins(current, (id) => event.hidden?.has(id) === true);
+        setPlanPins((current) => pinChanged(usable(current), event.cylinders, plan));
+        setCavePins((current) => pinChanged(usable(current), event.cylinders, cave));
+      } else setGlobalError(event.message);
+      setExternalRevision((revision) => revision + 1);
+      setDataRevision((revision) => revision + 1);
+    });
+  }, [library]);
+
+  // Signing in or out elsewhere, or here, is what a paused sync waits for.
+  const { now: syncNow, stop: syncStop, syncs } = sync;
+  useEffect(() => {
+    if (syncs && accountStatus === "signed-out") void syncStop();
+    if (syncs && (accountStatus === "signed-in" || accountStatus === "signed-out")) syncNow();
+  }, [accountStatus, syncNow, syncStop, syncs]);
+
   // Signing in leaves the page, and none of this is stored: what differs from the start would be lost.
   const unsavedWork = () => JSON.stringify([planDraft, planSession, caveSession, toolsSession]);
   const [workAtStart] = useState(unsavedWork);
@@ -276,7 +299,7 @@ export default function App() {
   const savePreferences = (next: UnitPreferences) => {
     setPreferences(next);
     try {
-      localStorage.setItem(PREFERENCES_KEY, JSON.stringify(next));
+      library?.savePreferences(preferences, next);
     } catch (error) {
       setGlobalError(error instanceof Error ? error.message : "Preferences could not be stored.");
     }
@@ -290,7 +313,8 @@ export default function App() {
       setGlobalError(error instanceof Error ? error.message : "The display theme could not be stored.");
     }
   };
-  const savedCountResult = stores.savedPlans?.list({ archived: false });
+  const older = library?.older();
+  const savedCountResult = library?.savedPlans.list({ archived: false });
   const savedCount = savedCountResult?.ok ? savedCountResult.value.length : 0;
   const navigation: readonly NavigationItem[] = [
     { key: "plan", label: "Plan" },
@@ -308,12 +332,29 @@ export default function App() {
   }));
 
   const useCylinder = (record: TankRecord) => {
+    setPlanPins(NO_PINS);
     setPlanDraft(draftFromCylinder(record));
     setPlanSession(createInitialPlanWorkspaceSession());
     showPlanNotice("Plan started", `Started a new plan with ${record.name}.`);
     setOpenedRecord(undefined);
     setRoute("plan");
   };
+  const confirmValues = (record: TankRecord) => {
+    const asked = library?.asides().find(({ id }) => id === record.id);
+    if (!asked?.mend) return;
+    // Their word is for the values they were shown, and for no others.
+    if (asked.inUse.revision !== record.revision || fillDifferences(asked.inUse, record, preferences).length > 0) return reportError(SYNC.confirmChanged);
+    sync.settleAside(asked, false);
+  };
+  /** The diver takes the pinned cylinders as Tank Bank has them now. */
+  const usePinnedNow = () => {
+    if (route === "plan") setPlanPins(NO_PINS);
+    else setCavePins(NO_PINS);
+  };
+  // What the plan calculates with a copy of, whatever is pinned.
+  const listedNow = library?.tankBank.list();
+  const inDoubt = library?.inDoubt();
+  const stale = staleCopies(planDraft, listedNow?.ok ? listedNow.value : undefined, inDoubt ?? new Set<string>());
   const requestToolPatch = (patch: ToolPlanPatch) => {
     const patchError = toolPlanPatchError(planDraft, patch);
     if (patchError) {
@@ -322,9 +363,9 @@ export default function App() {
     }
     if (patch.kind === "best-mix") {
       const assignedId = planDraft.bottomGas.cylinderId;
-      const listed = stores.tankBank?.list({ archived: false });
+      const listed = library?.tankBank.list({ archived: false });
       const assigned = listed?.ok
-        ? listed.value.find((record) => record.id === assignedId)
+        ? withPins(listed.value, pinnedInPlan).find((record) => record.id === assignedId)
         : undefined;
       const exactMatch = assigned
         && Math.abs(assigned.gas.oxygen * 100 - patch.oxygenPercent) < 1e-9
@@ -349,6 +390,9 @@ export default function App() {
     content = <SavedPlanDetail onBack={() => setOpenedRecord(undefined)} preferences={preferences} record={openedRecord} />;
   } else if (route === "plan") {
     content = <PlanPage
+      pins={pinnedInPlan}
+      inDoubt={stale.some(({ state }) => state !== "changed")}
+      asked={stale.length > 0}
       draft={planDraft}
       onDraftChange={(next) => {
         setPlanDraft(next);
@@ -356,21 +400,22 @@ export default function App() {
       }}
       onSessionChange={setPlanSession}
       onStorageChange={refreshData}
-      plans={stores.savedPlans}
+      plans={library?.savedPlans}
       preferences={preferences}
       session={planSession}
       tankRevision={dataRevision}
-      tanks={stores.tankBank}
+      tanks={library?.tankBank}
     />;
   } else if (route === "cave") {
     content = <CavePage
+      pins={pinnedInCave}
       onSessionChange={setCaveSession}
       onStorageChange={refreshData}
-      plans={stores.savedPlans}
+      plans={library?.savedPlans}
       preferences={preferences}
       session={caveSession}
       tankRevision={dataRevision}
-      tanks={stores.tankBank}
+      tanks={library?.tankBank}
     />;
   } else if (route === "tools") {
     content = <ToolsPage
@@ -380,29 +425,33 @@ export default function App() {
       planMode={planDraft.mode}
       session={toolsSession}
       tankRevision={dataRevision}
-      tanks={stores.tankBank}
+      tanks={library?.tankBank}
+      waiting={inDoubt}
       units={preferences}
     />;
   } else if (route === "tanks") {
-    content = stores.tankBank
-      ? <TankBankPage onError={reportError} onRecordsChange={refreshData} onSelectCylinder={useCylinder} store={stores.tankBank} units={preferences} />
+    content = library
+      ? <TankBankPage onEditing={setEditedCylinder} externalRevision={externalRevision} syncs={syncs} onError={reportError} onConfirmValues={confirmValues} onRecordsChange={refreshData} onSelectCylinder={useCylinder} store={library.tankBank} units={preferences} />
       : <><PageHeader title="Tank Bank" /><EmptyState title="Tank Bank unavailable">Local storage is unavailable, so equipment records cannot be changed.</EmptyState></>;
   } else {
-    content = stores.savedPlans
+    content = library
       ? <SavedPlansPage
+          externalRevision={externalRevision}
+          syncs={syncs}
           currentEngineVersion={ENGINE_VERSION}
           depthUnits={preferences.depth}
           onError={reportError}
           onOpenPlan={(_, record) => setOpenedRecord(record)}
           onRecalculate={(record) => buildRecalculation(record, reportError)}
           onRecordsChange={refreshData}
-          store={stores.savedPlans}
+          store={library.savedPlans}
         />
       : <><PageHeader title="Saved plans" /><EmptyState title="Saved plans unavailable">Local storage is unavailable, so saved plan snapshots cannot be opened.</EmptyState></>;
   }
 
+  const pinnedHere = route === "plan" ? planDraft.gasPlanning === "gas-only" ? [] : [...pinnedInPlan.values()] : route === "cave" ? [...pinnedInCave.values()] : [];
   return <AppShell
-    accountRow={accountStatus === "off" ? undefined : { value: accountRowValue(accountStatus), onOpen: () => setAccountOpen(true) }}
+    accountRow={accountStatus === "off" ? undefined : { value: syncRowValue(sync, accountStatus) ?? accountRowValue(accountStatus), ...(needsAttention(sync) ? { attention: SYNC.attention } : {}), onOpen: () => setAccountOpen(true) }}
     activeRoute={route}
     appVersion={__APP_VERSION__}
     diverName={diverName}
@@ -416,20 +465,42 @@ export default function App() {
     onAddName={() => setSettingsOpen("name")}
     onOpenSettings={() => setSettingsOpen("settings")}
   >
-    {(stores.error || globalError) && <WarningList items={[{
+    {(libraryError || globalError) && <WarningList items={[{
       id: "application-error",
-      message: stores.error ?? globalError ?? "Unknown application error.",
+      message: libraryError ?? globalError ?? "Unknown application error.",
       severity: "error",
     }]} title="Application status" />}
+    {libraryError && onRestore && <div className="bf-inline-actions"><ActionButton onClick={onRestore}>Open the old copy</ActionButton></div>}
     {globalError && <div className="bf-inline-actions"><ActionButton onClick={() => setGlobalError(undefined)} quiet>Dismiss error</ActionButton></div>}
+    {older && <>
+      <WarningList items={[{ id: "older-tab", message: older.message, severity: "warning" }]} title="Check these values" />
+      <div className="bf-inline-actions"><ActionButton onClick={() => void library?.olderSeen(older)} quiet>I have checked them</ActionButton></div>
+    </>}
     {route === "plan" && planNotice && <CompletionNotice
       actions={<ActionButton onClick={() => setPlanNotice(undefined)} quiet>Dismiss</ActionButton>}
       description={planNotice.description}
       key={planNotice.revision}
       label={planNotice.label}
     />}
+    {pinnedHere.length > 0 && !openedRecord && <div className="bf-pinned-notice"><Callout
+      actions={<ActionButton onClick={usePinnedNow} quiet>{SYNC.pinnedUse}</ActionButton>}
+      announce
+      title={SYNC.pinnedTitle}
+      tone="caution"
+    ><p>{SYNC.pinnedBody(pinnedHere.map((record) => `“${record.name}”`).join(", "))}</p></Callout></div>}
+    {route === "plan" && !openedRecord && stale.map((copy) => <div className="bf-pinned-notice" key={copy.gas.key}><Callout
+      actions={copy.state === "in-doubt" ? undefined : <>
+        {copy.state === "changed" && <ActionButton onClick={() => setPlanDraft(withCurrentGas(planDraft, copy.gas.key, copy.tank))} quiet>{SYNC.pinnedUse}</ActionButton>}
+        <ActionButton onClick={() => setPlanDraft(withKeptCopy(planDraft, copy.gas.key))} quiet>{copy.state === "changed" ? SYNC.copyKeep : SYNC.copyMine}</ActionButton>
+      </>}
+      announce
+      title={copy.state === "changed" ? SYNC.copyTitle(copy.tank.name) : copy.state === "gone" ? SYNC.copyGoneTitle(copy.gas.name) : copy.state === "unknown" ? SYNC.unknownTitle : SYNC.waitingTitle(inDoubt?.get(copy.from) ?? copy.gas.name)}
+      tone="caution"
+    ><p>{copy.state === "changed"
+      ? SYNC.copyBody(copy.gas.role, mixWords(mixNameOf(copy.tank), copy.tank.gas.oxygen * 100, copy.tank.gas.helium * 100, copy.tank.maximumPPO2), mixWords(copy.gas.name, copy.gas.oxygenPercent, copy.gas.heliumPercent, copy.gas.maximumPPO2Bar))
+      : copy.state === "in-doubt" ? SYNC.waitingPlan : SYNC.copyGone(copy.gas.role, mixWords(copy.gas.name, copy.gas.oxygenPercent, copy.gas.heliumPercent, copy.gas.maximumPPO2Bar))}</p></Callout></div>)}
     {content}
-    <AccountDialog hasUnsavedWork={() => unsavedWork() !== workAtStart} onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
+    <AccountDialog editedCylinder={editedCylinder} units={preferences} hasUnsavedWork={() => unsavedWork() !== workAtStart} library={library} sync={sync} onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
     <SettingsDialog
       onChange={savePreferences}
       onClose={() => setSettingsOpen(undefined)}
@@ -439,6 +510,7 @@ export default function App() {
       open={settingsOpen !== undefined}
       startAtName={settingsOpen === "name"}
       preferences={preferences}
+      syncs={syncs}
       theme={theme}
     />
     <ConfirmDialog

@@ -14,6 +14,8 @@ export async function openSettings(page: Page): Promise<void> {
 
 /** Opens every folded row on the page, those inside an opened section included. */
 export async function openRows(page: Page): Promise<void> {
+  // The app draws once its database is open, which can be after the page has loaded.
+  await page.getByRole("main").waitFor();
   const closed = page.locator("[data-fold=closed] .bf-fold");
   while (await closed.count() > 0) await closed.first().click();
 }

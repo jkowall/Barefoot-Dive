@@ -4,7 +4,7 @@ import { BAREFOOT_APPS } from "./siblings";
 
 export type ProjectLink = { readonly label: string; readonly href: string };
 /** What the menu says of the account, and what opens it. */
-export type AccountRow = { readonly value?: string; readonly onOpen: () => void };
+export type AccountRow = { readonly value?: string; /** What waits for the diver, added to the menu button's name with a mark on it. */ readonly attention?: string; readonly onOpen: () => void };
 type MenuKind = "profile" | "apps";
 
 function Apps() {
@@ -22,14 +22,14 @@ export function useAppMenu() {
 type AppMenuState = ReturnType<typeof useAppMenu>;
 
 /** The app switcher's button, which wide screens show, and the round button with the initials. */
-export function MenuButtons({ menu, name }: { readonly menu: AppMenuState; readonly name: string }) {
+export function MenuButtons({ menu, name, attention }: { readonly menu: AppMenuState; readonly name: string; readonly attention?: string }) {
   const show = (kind: MenuKind) => (event: { readonly currentTarget: HTMLButtonElement }) => {
     // Safari does not focus a button that is pressed, and a dialog gives the focus back to what had it.
     event.currentTarget.focus();
     menu.show(kind);
   };
   return <div className="bf-shell-tools">
-    <AvatarButton label={name.trim() ? `Menu, ${name.trim()}` : "Menu"} name={name} onClick={show("profile")} />
+    <AvatarButton attention={attention !== undefined} label={["Menu", name.trim(), attention].filter(Boolean).join(", ")} name={name} onClick={show("profile")} />
     <button aria-haspopup="dialog" aria-label="Barefoot apps" className="bf-shell-tools__button bf-shell-tools__apps" onClick={show("apps")} title="Barefoot apps" type="button"><AppsIcon /></button>
   </div>;
 }

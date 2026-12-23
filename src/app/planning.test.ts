@@ -4,6 +4,7 @@ import type { DivePlanInput } from "../domain/types";
 import { barAbsolute, barGauge, fraction, liters, meters, seconds } from "../domain/units";
 import { compareGasPreference, isSwitchEligible } from "../domain/validation";
 import { createInitialCaveWorkspaceSession } from "./caveWorkspace";
+import { applyToolPlanPatch, draftFromCylinder } from "./toolUse";
 import type { StorageResult, TankRecord } from "../storage";
 import { switchDepthToCanonical } from "./helpers";
 import { calculateDivePlan } from "../engine/planner";
@@ -23,9 +24,15 @@ import {
   reviewGasDisplayName,
   reviewStaysOpen,
   withGasIncluded,
+  applyGasToDraft,
+  mixNameOf,
+  staleCopies,
+  withCurrentGas,
+  withKeptCopy,
   withGasPlanning,
   withStopGrid,
   withTankSourceSelection,
+  withTyped,
   type GasDraft,
   type PlanDraft,
   type ResolvedPlanInput,
@@ -299,7 +306,7 @@ describe("unavailable Tank Bank sources", () => {
 
   it.each<[string, TankBankSnapshot | readonly TankRecord[], Record<string, unknown>, RegExp]>([
     ["archived", [{ ...doubles, archived: true }], { reason: "archived", cylinderName: "Doubles 12 L" }, /“Doubles 12 L” is archived in Tank Bank\./],
-    ["deleted", [spare], { reason: "missing" }, /The selected Tank Bank cylinder no longer exists in Tank Bank\./],
+    ["deleted", [spare], { reason: "missing" }, /The selected Tank Bank cylinder is not in Tank Bank now\./],
     [
       "quarantined",
       { readable: true, records: [spare], quarantined: [{ id: doubles.id, name: "Doubles 12 L" }] },
@@ -596,6 +603,82 @@ describe("gas-planning mode and switch-depth entry", () => {
     expect(resolved.mode === "oc" && resolved.bottomGas).toMatchObject({ oxygen: 0.21, helium: 0.35, maximumPPO2: 1.2 });
     expect(next.decoGases).toEqual(draft.decoGases);
     expect(withGasPlanning(next, "cylinders", [tank])).toEqual({ ...next, gasPlanning: "cylinders" });
+  });
+
+  describe("a copy of what a cylinder had", () => {
+    const draft = withGasPlanning({ ...DEFAULT_PLAN_DRAFT, bottomGas: { ...DEFAULT_PLAN_DRAFT.bottomGas, cylinderId: "doubles" } }, "gas-only", [tank]);
+    const { key } = draft.bottomGas;
+    const now = { ...tank, gas: { ...tank.gas, name: "Tx18/45", oxygen: fraction(0.18), helium: fraction(0.45) } };
+    const lower = { ...tank, maximumPPO2: barAbsolute(1.1) };
+    const states = (of: PlanDraft, tanks: readonly TankRecord[] | undefined, doubt = new Set<string>()) => staleCopies(of, tanks, doubt).map(({ state }) => state);
+
+    it("asks when it is not what Tank Bank has now, and when nobody can tell", () => {
+      expect(states(draft, [tank])).toEqual([]);
+      expect(states(draft, [{ ...tank, gas: { ...tank.gas, name: "Other" }, currentPressureBar: barGauge(50) }])).toEqual([]);
+      expect(states(draft, [now])).toEqual(["changed"]);
+      expect(states(draft, [{ ...lower, archived: true }])).toEqual(["changed"]);
+      expect(states(draft, [])).toEqual(["gone"]);
+      expect(states(draft, undefined)).toEqual(["unknown"]);
+      expect(states(draft, [tank], new Set([tank.id]))).toEqual(["in-doubt"]);
+      expect(states(withKeptCopy(draft, key), [])).toEqual([]);
+      expect(withKeptCopy(draft, key).bottomGas.cylinderId).toBe(tank.id);
+    });
+
+    it("still asks after one value was typed, and does not keep the name of another mix", () => {
+      const typed = { ...draft, bottomGas: withTyped(draft.bottomGas, "heliumPercent", 0) };
+      expect(typed.bottomGas).toMatchObject({ name: "O₂ 21%", oxygenPercent: 21 });
+      expect(states(typed, [{ ...tank, gas: { ...tank.gas, name: "EAN36", oxygen: fraction(0.36), helium: fraction(0) } }])).toEqual(["changed"]);
+      // Back digit by digit to what it was, it has its own name again, and no name of a mix in between.
+      const through = (values: readonly number[]) => values.reduce((gas, value) => withTyped(gas, "heliumPercent", value), draft.bottomGas).name;
+      expect([through([3]), through([3, 0]), through([3, 0, 1]), through([3, 0, 1, 35])]).toEqual(["Tx21/3", "O₂ 21%", "Tx21/1", "Tx21/35"]);
+      // Also after the diver kept the plan's own values.
+      const kept = withKeptCopy({ ...draft, bottomGas: withTyped(draft.bottomGas, "heliumPercent", 0) }, key);
+      expect(states(kept, [now])).toEqual([]);
+      expect(withTyped(kept.bottomGas, "heliumPercent", 35).name).toBe("Tx21/35");
+      expect(withTyped(withTyped(kept.bottomGas, "name", "Mine"), "heliumPercent", 35).name).toBe("Mine");
+      // A typed name is the diver's.
+      const named = withTyped(withTyped(draft.bottomGas, "name", "Left twin"), "oxygenPercent", 32);
+      expect(named.name).toBe("Left twin");
+      expect(states({ ...draft, bottomGas: withTyped(withTyped(typed.bottomGas, "oxygenPercent", 32), "maximumPPO2Bar", 1.3) }, [now])).toEqual([]);
+    });
+
+    it("stays one when the plan goes back to cylinders and has one of its own", () => {
+      const cylinders = withGasPlanning(draft, "cylinders", [lower]);
+      expect(states(cylinders, [lower])).toEqual([]);
+      const adHoc = { ...cylinders, bottomGas: withTankSourceSelection(cylinders.bottomGas, undefined, [lower]) };
+      expect(states(adHoc, [lower])).toEqual(["changed"]);
+      expect(withCurrentGas(adHoc, key, lower).bottomGas).toMatchObject({ maximumPPO2Bar: 1.1, cylinderId: undefined });
+      const started = draftFromCylinder(tank);
+      expect(states({ ...started, bottomGas: withTankSourceSelection(started.bottomGas, undefined, [now]) }, [now])).toEqual(["changed"]);
+    });
+
+    it("gives way as a whole, for that gas only", () => {
+      const both = { ...draft, diluent: { ...draft.diluent, ...draft.bottomGas, key: "diluent" } };
+      const typed = { ...both, bottomGas: withTyped(draft.bottomGas, "maximumPPO2Bar", 1.45) };
+      const taken = withCurrentGas(typed, key, { ...now, maximumPPO2: barAbsolute(1.1) });
+      expect(taken.bottomGas).toMatchObject({ name: "Tx18/45", oxygenPercent: 18, heliumPercent: 45, maximumPPO2Bar: 1.1 });
+      expect(taken.diluent).toEqual(both.diluent);
+      expect(states(withCurrentGas(taken, key, lower), [now])).toEqual(["changed"]);
+    });
+
+    it("keeps the limit under question when another mix takes its place", () => {
+      const mix = { name: "Best mix", oxygenPercent: 21, heliumPercent: 35 };
+      for (const next of [applyGasToDraft(draft, mix), applyToolPlanPatch(draft, { kind: "best-mix", ...mix })]) {
+        expect(states(next, [now])).toEqual([]);
+        expect(states(next, [lower])).toEqual(["changed"]);
+        expect(states({ ...next, gasPlanning: "cylinders" }, [lower])).toEqual(["changed"]);
+      }
+    });
+
+    it("is named by its mix where the stored name states another, or there is none", () => {
+      const named = (name: string, oxygen: number, helium = 0) => mixNameOf({ gas: { ...tank.gas, name, oxygen: fraction(oxygen), helium: fraction(helium) } });
+      expect(named("EAN32", 0.21)).toBe("O₂ 21%");
+      expect(named("Tx18/45", 0.21, 0.35)).toBe("Tx21/35");
+      expect(named(" ", 0.21)).toBe("O₂ 21%");
+      expect(named("EAN32", 0.318)).toBe("EAN32");
+      expect(named("Air", 0.209)).toBe("Air");
+      expect(named("Left deco", 0.5)).toBe("Left deco");
+    });
   });
 
   it("leaves ad hoc gases and archived tanks untouched", () => {

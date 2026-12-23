@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { choose, openRows, openSettings } from "./choose";
+import { withoutDatabase } from "./records";
 
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 900 };
@@ -56,6 +57,7 @@ test("folds a gas row without losing its values, and works from the keyboard", a
 
 test("does not hide a gas whose cylinder needs an answer", async ({ page }) => {
   await open(page);
+  await withoutDatabase(page);
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
   await page.getByRole("button", { name: "Add cylinder" }).click();
   await page.getByRole("button", { name: "Save cylinder" }).click();

@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useCallback, useEffect, useState } from "react";
-import { DeleteIcon, InlineFlag } from "barefoot-design";
+import { Callout, DeleteIcon, InlineFlag } from "barefoot-design";
 import { calculateMOD } from "../calculations";
 import { DEFAULT_ENVIRONMENT } from "../domain/defaults";
 import type { CylinderRole } from "../domain/types";
@@ -25,6 +25,8 @@ import {
   depthUnit,
   formatDepth,
   formatDepthBound,
+  fillDifferences,
+  fillWords,
   formatPressure,
   pressureInputStep,
   pressureInputToCanonical,
@@ -38,6 +40,7 @@ import { PLAN_STOP_INCREMENT_M } from "./planning";
 import {
   draftStateFromRecord,
   EMPTY_TANK_BANK_DRAFT,
+  keepTyped,
   modSwitchDepthM,
   roleStoresSwitchDepth,
   TANK_BANK_ROLES,
@@ -46,7 +49,8 @@ import {
   validateTankBankDraft,
   type TankBankDraftState,
 } from "./tankBankDraft";
-import type { TankBankStore } from "../storage/tankBank";
+import { SYNC } from "./syncWords";
+import { fillConflicts, type TankBankStore } from "../storage/tankBank";
 import type {
   TankRecord,
   StorageDiagnostic,
@@ -83,31 +87,50 @@ export type TankBankPageProps = {
   readonly store: TankBankStore;
   readonly units: UnitPreferences;
   readonly onError: (message: string, error?: StorageDiagnostic) => void;
+  /** The diver says that the values of a cylinder they called wrong are right now. */
+  readonly onConfirmValues?: (record: TankRecord) => void;
+  /** The cylinder the editor has open, so that nothing else settles its values meanwhile. */
+  readonly onEditing?: (id: string | undefined) => void;
   readonly onSelectCylinder?: (record: TankRecord) => void;
   readonly onRecordsChange?: (records: readonly TankRecord[]) => void;
+  /** Rises when another device or tab changed records, so the list is read again. */
+  readonly externalRevision?: number;
+  /** Whether a deletion here reaches other devices. */
+  readonly syncs?: boolean;
 };
 
 export function TankBankPage({
   store,
   units,
   onError,
+  onConfirmValues,
+  onEditing,
   onSelectCylinder,
   onRecordsChange,
+  externalRevision = 0,
+  syncs = false,
 }: TankBankPageProps) {
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [role, setRole] = useState<CylinderRole | "">("");
   const [gas, setGas] = useState("");
   const [records, setRecords] = useState<readonly TankRecord[]>([]);
-  const [editing, setEditing] = useState<{ id?: string; draft: TankBankDraftState }>();
+  const [editing, setEditing] = useState<{ id?: string; opened?: TankRecord; draft: TankBankDraftState }>();
   const [completion, setCompletion] = useState<{ readonly revision: number; readonly label: string; readonly description: string }>();
   const [errors, setErrors] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<TankRecord>();
   const [quarantined, setQuarantined] = useState<readonly StorageDiagnostic[]>([]);
   const [readError, setReadError] = useState<StorageDiagnostic>();
+  const editedId = editing?.id;
+  useEffect(() => {
+    onEditing?.(editedId);
+    return () => onEditing?.(undefined);
+  }, [editedId, onEditing]);
   const filtered = Boolean(search.trim() || gas.trim() || role);
   const refresh = useCallback(() => {
     const result = store.list({
+      unchecked: true,
       archived,
       search,
       gas,
@@ -126,8 +149,9 @@ export function TankBankPage({
     onRecordsChange?.(result.value);
   }, [archived, gas, onError, onRecordsChange, role, search, store]);
   useEffect(() => {
+    void externalRevision;
     refresh();
-  }, [refresh]);
+  }, [externalRevision, refresh]);
   const mutate = (
     result:
       | ReturnType<TankBankStore["create"]>
@@ -145,36 +169,46 @@ export function TankBankPage({
     refresh();
     return true;
   };
-  const save = () => {
-    if (!editing) return;
+  const save = async () => {
+    if (!editing || saving) return;
     const nextErrors = validateTankBankDraft(editing.draft);
     setErrors(nextErrors);
     if (nextErrors.length) return;
-    const result = editing.id
+    // With what the editor opened with, so that a change another device made meanwhile to the rest stays.
+    const result = editing.opened
       ? store.edit(
-          editing.id,
-          toTankDraft(
-            editing.draft,
-            records.find((record) => record.id === editing.id),
-          ),
+          editing.opened.id,
+          toTankDraft(editing.draft, editing.opened),
+          { record: editing.opened, draft: toTankDraft(draftStateFromRecord(editing.opened), editing.opened) },
         )
       : store.create(toTankDraft(editing.draft));
     if (mutate(result)) {
+      // What was typed stays on screen until it is stored: the app says it when it could not be.
+      setSaving(true);
+      const isStored = await store.stored();
+      setSaving(false);
+      if (!isStored) return;
       setCompletion((current) => ({
         revision: (current?.revision ?? 0) + 1,
         label: editing.id ? "Cylinder updated locally" : "Cylinder saved locally",
         description: `${editing.draft.name.trim()} is now available in Tank Bank.`,
       }));
-      setEditing(undefined);
+      setEditing((current) => (current === editing ? undefined : current));
     }
   };
+  // Another device or tab changed the size, gas, or pressures since the editor opened, and so did the diver.
+  const stored = editing?.opened && !saving ? store.get(editing.opened.id, { unchecked: true }) : undefined;
+  const changedElsewhere = editing?.opened && stored?.ok && stored.value
+    && fillConflicts(stored.value, toTankDraft(editing.draft, editing.opened), { record: editing.opened, draft: toTankDraft(draftStateFromRecord(editing.opened), editing.opened) })
+    ? stored.value
+    : undefined;
   const formatVolume = (record: TankRecord) =>
     `${ratedCapacityFromCanonical(record.waterVolumeL, record.workingPressureBar, units.cylinderCapacity).toFixed(1)} ${capacityUnit(units.cylinderCapacity)} ${units.cylinderCapacity === "imperial" ? "rated at working pressure" : "water volume"}`;
   const beginEdit = (record?: TankRecord) => {
     setCompletion(undefined);
     setErrors([]);
     setEditing({
-      ...(record?.id ? { id: record.id } : {}),
+      ...(record?.id ? { id: record.id, opened: record } : {}),
       draft: record ? draftStateFromRecord(record) : { ...EMPTY_TANK_BANK_DRAFT },
     });
   };
@@ -201,7 +235,8 @@ export function TankBankPage({
   const switchDepthError = errors.find(isSwitchDepthError);
   const revalidateSwitchDepth = (draft: TankBankDraftState) => setErrors(validateTankBankDraft(draft));
   return (
-    <>
+    // Nothing else can be begun, or typed, while a cylinder is on its way to storage.
+    <div className="bf-tank-bank" inert={saving}>
       <PageHeader
         title="Tank Bank"
         description="Keep analyzed cylinders ready for explicit planner assignment."
@@ -257,28 +292,35 @@ export function TankBankPage({
             <RecordRow
               key={record.id}
               title={record.name}
+              note={record.unchecked ? SYNC.uncheckedNote : undefined}
               eyebrow={`${record.gas.name} · ${record.role ?? record.gas.role}`}
               actions={
                 <>
-                  <ActionButton
-                    small
-                    onClick={() => onSelectCylinder?.(record)}
-                    quiet
-                    disabled={!onSelectCylinder}
-                  >
-                    Use
-                  </ActionButton>
+                  {record.unchecked ? (
+                    <ActionButton disabled={editing !== undefined} small onClick={() => onConfirmValues?.(record)} quiet>
+                      {SYNC.unsureRight}
+                    </ActionButton>
+                  ) : (
+                    <ActionButton
+                      small
+                      onClick={() => onSelectCylinder?.(record)}
+                      quiet
+                      disabled={!onSelectCylinder}
+                    >
+                      Use
+                    </ActionButton>
+                  )}
                   <ActionButton small onClick={() => beginEdit(record)} quiet>
                     Edit
                   </ActionButton>
                   <MoreActions label={`More actions for ${record.name}`}>
-                    <ActionButton
+                    {!record.unchecked && <ActionButton
                       small
                       onClick={() => mutate(store.duplicate(record.id))}
                       quiet
                     >
                       Duplicate
-                    </ActionButton>
+                    </ActionButton>}
                     {archived ? (
                       <ActionButton
                         small
@@ -323,7 +365,9 @@ export function TankBankPage({
                   }
                 />
               </>}
-            />
+            >
+              {record.unchecked && <ul className="bf-account__issues">{fillWords(record, units).map(({ label, shown }) => <li key={label}>{`${label}: ${shown}`}</li>)}</ul>}
+            </RecordRow>
           ))}
         </div>
       )}
@@ -522,8 +566,19 @@ export function TankBankPage({
               ))}
             </ul>
           )}
+          {changedElsewhere && <div className="bf-tank-changed"><Callout
+            actions={<>
+              <ActionButton onClick={() => beginEdit(changedElsewhere)} quiet>{SYNC.editTheirs}</ActionButton>
+              <ActionButton onClick={() => setEditing({ ...editing, opened: changedElsewhere, draft: keepTyped(editing.draft, editing.opened!, changedElsewhere) })} quiet>{SYNC.editMine}</ActionButton>
+            </>}
+            announce
+            title={SYNC.editTitle}
+            tone="caution"
+          ><p>{SYNC.editBody}</p>
+            <ul className="bf-account__issues">{fillDifferences(changedElsewhere, toTankDraft(editing.draft, editing.opened), units).map(({ label, a, b }) => <li key={label}>{SYNC.editLine(label, a, b)}</li>)}</ul>
+          </Callout></div>}
           <div className="bf-inline-actions bf-inline-actions--start">
-            <ActionButton disabled={Boolean(readError)} onClick={save}>Save cylinder</ActionButton>
+            <ActionButton disabled={Boolean(readError) || changedElsewhere !== undefined} onClick={save}>Save cylinder</ActionButton>
             <ActionButton onClick={() => setEditing(undefined)} quiet>
               Cancel
             </ActionButton>
@@ -533,7 +588,7 @@ export function TankBankPage({
       <ConfirmDialog
         destructive
         confirmLabel="Delete cylinder"
-        description={`Delete “${confirm?.name ?? "this cylinder"}” permanently from the local Tank Bank.`}
+        description={`Delete “${confirm?.name ?? "this cylinder"}” permanently from the local Tank Bank.${syncs ? ` ${SYNC.deleteEverywhere}` : ""}`}
         onCancel={() => setConfirm(undefined)}
         onConfirm={() => {
           if (confirm) {
@@ -544,6 +599,6 @@ export function TankBankPage({
         open={Boolean(confirm)}
         title="Delete this cylinder?"
       />
-    </>
+    </div>
   );
 }

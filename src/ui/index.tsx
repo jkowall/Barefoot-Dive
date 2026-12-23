@@ -62,7 +62,7 @@ export function AppShell({ accountRow, children, activeRoute, appVersion, engine
   readonly onOpenSettings?: () => void;
 }) {
   const menu = useAppMenu();
-  const menuButtons = <MenuButtons menu={menu} name={diverName} />;
+  const menuButtons = <MenuButtons attention={accountRow?.attention} menu={menu} name={diverName} />;
   const navigate = (key: string) => onNavigate?.(key as RouteKey);
   return <ShellTools value={menuButtons}><div className="bf-app-shell">
     {/* First, so that a menu has closed and given the focus back before the Settings it leads to opens. */}

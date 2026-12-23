@@ -88,6 +88,7 @@ import {
   type UnitPreferences,
 } from "./helpers";
 import { PlannerEditor, readTankBank, useForcedFold } from "./PlanPage";
+import type { PinnedTanks } from "./pinnedTanks";
 import { PlanResultView } from "./PlanResultView";
 import { resolvePlanInput, tankSourceSignature, type PlanDraft } from "./planning";
 import { invalidateForUnavailableSource, workspaceStatus, type WorkspaceStatus } from "./workspaceStatus";
@@ -287,6 +288,7 @@ export default function CavePage({
   tanks,
   plans,
   session,
+  pins,
   tankRevision,
   onSessionChange,
   onStorageChange,
@@ -296,6 +298,8 @@ export default function CavePage({
   readonly plans?: SavedPlansStore;
   readonly session: CaveWorkspaceSession;
   readonly tankRevision: number;
+  /** Cylinders in use that another device or tab changed, as they were. */
+  readonly pins?: PinnedTanks;
   readonly onSessionChange: Dispatch<SetStateAction<CaveWorkspaceSession>>;
   readonly onStorageChange?: () => void;
 }) {
@@ -316,6 +320,10 @@ export default function CavePage({
   const completionRef = useRef<HTMLDivElement>(null);
   const pendingRouteRef = useRef<HTMLElement>(null);
   const tankBank = useMemo(() => {
+    void tankRevision;
+    return readTankBank(tanks, pins);
+  }, [pins, tanks, tankRevision]);
+  const tankBankNow = useMemo(() => {
     void tankRevision;
     return readTankBank(tanks);
   }, [tanks, tankRevision]);
@@ -569,7 +577,7 @@ export default function CavePage({
     if (view === "setup") setCompletion(undefined);
     onSessionChange((current) => ({ ...current, view }));
   };
-  const save = (title: string) => {
+  const save = async (title: string) => {
     if (!plans || !calculated || !calculatedIsCurrent) return;
     const saved = plans.create({
       title,
@@ -588,8 +596,9 @@ export default function CavePage({
     }));
     else {
       setSaveOpen(false);
-      showCompletion("Cave snapshot saved locally", `${title} is now available in Saved plans.`);
       onStorageChange?.();
+      // The app says it when a plan could not be stored after all.
+      if (await plans.stored()) showCompletion("Cave snapshot saved locally", `${title} is now available in Saved plans.`);
     }
   };
 
@@ -682,7 +691,7 @@ export default function CavePage({
       <WarningList items={diagnosticsToItems(routeNotices, preferences.depth)} title="Leg cylinders to confirm" />
       <div className="bf-fold-group">
         <h2>Dive and gases</h2>
-        <PlannerEditor draft={draft} environment="cave" folds={folds} onChange={changeMode} preferences={preferences} showBottomTime={false} tankBank={tankBank} unavailableSources={resolved.unavailableSources} />
+        <PlannerEditor draft={draft} environment="cave" folds={folds} onChange={changeMode} preferences={preferences} showBottomTime={false} tankBank={tankBank} tankBankNow={tankBankNow} unavailableSources={resolved.unavailableSources} />
       </div>
       <Panel actions={<ActionButton onClick={addLeg} quiet>Add route leg</ActionButton>} title="Penetration route">
         <CaveRouteTimeline model={timeline} onScenarioActivate={focusSetupScenario} onSegmentActivate={focusSetupRoute} preferences={preferences} />

@@ -8,6 +8,7 @@ import { PLAN_STOP_INCREMENT_M } from "./planning";
 import {
   draftStateFromRecord,
   EMPTY_TANK_BANK_DRAFT,
+  keepTyped,
   modSwitchDepthM,
   tankBankDraftModM,
   toTankDraft,
@@ -199,5 +200,15 @@ describe("modSwitchDepthM (Use MOD)", () => {
         expect(plannerAccepts(oxygen, maximumPPO2, filledM), `${oxygen}% at ${maximumPPO2} bar`).toBe(true);
       }
     }
+  });
+});
+
+describe("what was typed while the cylinder changed elsewhere", () => {
+  it("goes on top of the new name and role, unless those were typed here", () => {
+    const opened = record({ name: "Back gas", role: "bottom" });
+    const now = record({ name: "Left twin", role: "stage", currentPressureBar: barGauge(75) });
+    const typed = { ...draftStateFromRecord(opened), currentPressureBar: 65 };
+    expect(keepTyped(typed, opened, now)).toEqual({ ...typed, name: "Left twin", role: "stage" });
+    expect(keepTyped({ ...typed, name: "Mine" }, opened, now)).toMatchObject({ name: "Mine", role: "stage", currentPressureBar: 65 });
   });
 });

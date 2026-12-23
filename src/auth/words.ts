@@ -20,7 +20,7 @@ export const ACCOUNT = {
   unavailable: "Accounts are not available yet. The app works fully without one.",
   /** What an account is, shown whenever sign-in is offered. */
   intro: "An account is optional. One account works in all three Barefoot apps: Planner, Choptima, and Blender. You sign in once in each app.",
-  holds: "The account holds a random identifier, the ID each linked provider gives you, your sessions, and any records you choose to sync from one of the apps. It holds no name and no email address.",
+  holds: "The account holds a random identifier, the ID each linked provider gives you, your sessions, and any records synced from one of the apps. It holds no name and no email address.",
   recordsStay: "Signing in here does not copy, back up, or sync anything from Planner. Your saved plans and cylinders stay in this browser only, as they do without an account.",
   signIn: (provider: string) => `Sign in with ${provider}`,
   signInHint: "Opens the provider's sign-in page, then brings you back here. Planner starts fresh then, so save your work first.",
