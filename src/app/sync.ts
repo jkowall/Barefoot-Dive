@@ -35,7 +35,7 @@ export type Sync = {
   readonly stop: () => Promise<void>;
   /** The diver said that these, changed or deleted under another account, belong to this one. */
   readonly claim: (accountId: string, shown: readonly UnclaimedChange[]) => void;
-  /** The diver said that these, changed under another account, do not belong to this one, whose version comes back. */
+  /** The diver said that these, changed under another account, do not belong to this one, whose version comes back. Nothing happens without a connection. */
   readonly discard: (accountId: string, shown: readonly UnclaimedChange[]) => void;
   /** The diver said that these, deleted under another account, stay in this one. */
   readonly keepDeleted: (accountId: string, deletions: readonly UnclaimedDeletion[]) => void;
@@ -97,7 +97,11 @@ export function useSync(library: Library | undefined): Sync {
   }, [library]);
   const then = useCallback((done: Promise<void> | undefined) => { done?.then(() => service.current?.now(), () => undefined); }, []);
   const claim = useCallback((accountId: string, shown: readonly UnclaimedChange[]) => then(library?.database?.claim(accountId, shown)), [library, then]);
-  const discard = useCallback((accountId: string, shown: readonly UnclaimedChange[]) => then(library?.database?.discard(accountId, shown).then(library.arrived)), [library, then]);
+  const discard = useCallback((accountId: string, shown: readonly UnclaimedChange[]) => {
+    const database = library?.database;
+    if (database === undefined) return;
+    void service.current?.discard(async (session) => library!.discarded(await database.discard(accountId, shown, session)));
+  }, [library]);
   const keepDeleted = useCallback((accountId: string, deletions: readonly UnclaimedDeletion[]) => then(library?.database?.keepDeleted(accountId, deletions)), [library, then]);
   const settleAside = useCallback((aside: Aside, use: boolean | "correct") => then(library?.settleAside(aside, use)), [library, then]);
   const syncs = overview?.state !== undefined;

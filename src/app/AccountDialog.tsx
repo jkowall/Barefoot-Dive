@@ -323,7 +323,7 @@ export function AccountDialog({ open, sync, library, units, editedCylinder, hasU
       title={SYNC.otherConfirmTitle}
     />
     <ConfirmDialog
-      body={SYNC.unclaimedDiscardBody}
+      body={discarding?.kind === "settings" ? SYNC.unclaimedDiscardUnits : SYNC.unclaimedDiscardBody}
       confirmIcon={<DeleteIcon />}
       confirmLabel={SYNC.unclaimedDiscardConfirm}
       confirmTone="irreversible"
@@ -333,7 +333,7 @@ export function AccountDialog({ open, sync, library, units, editedCylinder, hasU
         setDiscarding(undefined);
       }}
       open={open && view.kind === "signed-in" && discarding !== undefined}
-      title={SYNC.unclaimedDiscardTitle(discarding?.name ?? "")}
+      title={SYNC.unclaimedDiscardTitle(discarding?.kind ?? "cylinder", discarding?.name ?? "")}
     />
     <ConfirmDialog
       body={ACCOUNT.leaveBody}

@@ -572,11 +572,35 @@ test("a cylinder another account changed says so in Tank Bank, and goes back to 
   await page.reload();
   await nav(page, "Tank bank");
   await expect(page.locator(".bf-record")).toContainText("Changes to this cylinder are on this device only");
+  // Two tabs plan with what is discarded next.
+  const tab = await context.newPage();
+  await tab.goto("/");
+  for (const one of [page, tab]) {
+    await nav(one, "Tank bank");
+    await one.locator(".bf-record").getByRole("button", { name: "Use", exact: true }).click();
+    await expect(one.getByText("Plan started")).toBeVisible();
+  }
   const dialog = await openAccount(page);
-  await dialog.getByRole("button", { name: "Discard" }).click();
-  await page.getByRole("dialog", { name: "Discard the changes to “Left twin”?" }).getByRole("button", { name: "Discard the changes" }).click();
+  const discard = async () => {
+    await dialog.getByRole("button", { name: "Discard" }).click();
+    await page.getByRole("dialog", { name: "Discard the changes to “Left twin”?" }).getByRole("button", { name: "Discard the changes" }).click();
+  };
+  // Without a connection the account's version could not come, so what is here stays.
+  await expect(dialog.getByRole("button", { name: "Discard" })).toBeEnabled();
+  state.offline = true;
+  await discard();
+  await expect(dialog.getByText("The server did not answer.")).toBeVisible();
+  await expect(dialog.getByText("changed around the time")).toBeVisible();
+  state.offline = false;
+  await discard();
   await expect(dialog.getByText("changed around the time")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).click();
+  for (const one of [page, tab]) {
+    await expect(one.getByText("Plan started")).toBeVisible();
+    await expect(one.getByText("A cylinder in this plan changed on another device or in another tab")).toHaveCount(0);
+    await expect(one.getByText("1500 psi")).toHaveCount(0);
+  }
+  await nav(page, "Tank bank");
   await expect(page.locator(".bf-record")).toContainText(shown!);
   await expect(page.locator(".bf-record")).not.toContainText("on this device only");
   expect(state.versions).toHaveLength(1);

@@ -37,8 +37,11 @@ export const SYNC = {
     `${kind === "settings" ? "Your units" : name || "A record without a name"}${fill === "" ? "" : ` (${fill})`}`,
   unclaimedAdd: "Add to this account",
   unclaimedDiscard: "Discard",
-  unclaimedDiscardTitle: (name: string) => `Discard the changes to ${name === "" ? "this record" : `“${name}”`}?`,
-  unclaimedDiscardBody: "What was changed on this device since the other account was signed in is gone then, also what you changed yourself. This account's version comes back with the next sync. If this account does not have the record, it is deleted from this device.",
+  unclaimedDiscardTitle: (kind: RecordKind, name: string) => `Discard the changes to ${kind === "settings" ? "your units" : name === "" ? "this record" : `“${name}”`}?`,
+  unclaimedDiscardBody: "What was changed on this device since the other account was signed in is gone then, also what you changed yourself. This account's version then comes from the server, so this needs a connection. Without one, nothing is discarded. If this account does not have the record, it is deleted from this device.",
+  unclaimedDiscardUnits: "This account's units then come from the server, so this needs a connection. Without one, nothing is discarded. If this account has none, the units go back to feet and PSI. Reload this page to see them.",
+  /** Where a sync broke off. */
+  arriving: "Not everything from this account is on this device yet, so a cylinder or saved plan can be missing or out of date. The next sync brings the rest.",
   unclaimedDiscardConfirm: "Discard the changes",
   /** On the cylinder in Tank Bank, where the next pressure is typed. */
   unclaimedNote: "Changes to this cylinder are on this device only, since another account was signed in. Your other devices may show another gas or pressure. Open Account to add or discard them.",
