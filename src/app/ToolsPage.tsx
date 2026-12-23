@@ -33,7 +33,7 @@ import {
 } from "./helpers";
 import { EMERGENCY_MODES, TOOL_CATEGORIES, TOOLS, toolById, type ToolId } from "./toolsCatalog";
 import { SYNC } from "./syncWords";
-import { createInitialToolsSessionState, partlyFrom, tankSnapshot, type EmergencyInputSnapshot, type PartlyFrom, type StoredToolResult, type ToolsSessionState } from "./toolsSession";
+import { createInitialToolsSessionState, NO_TANK, partlyFrom, staleSource, tankSnapshot, withCurrentSource, type EmergencyInputSnapshot, type PartlyFrom, type StoredToolResult, type ToolsSessionState } from "./toolsSession";
 import type { ToolPlanPatch } from "./toolUse";
 
 export type ToolName = ToolId;
@@ -74,6 +74,15 @@ const env = { surfacePressureBar: DEFAULT_ENVIRONMENT.surfacePressureBar, meters
 /** What a tool starts with where a cylinder gives the values. */
 const tankFieldsOf = ({ oxygen, helium, cylinderWaterVolumeL, workingPressureBar, startingPressureBar, reservePressureBar }: AnyDraft) =>
   ({ oxygen, helium, cylinderWaterVolumeL, workingPressureBar, startingPressureBar, reservePressureBar });
+/** The values a cylinder gave, in words. */
+const sourceWords = (from: Pick<SimpleDraft, "oxygen" | "helium" | "cylinderWaterVolumeL" | "workingPressureBar" | "startingPressureBar" | "reservePressureBar">, keys: readonly string[], units: UnitPreferences): string => [
+  ["oxygen", `O₂ ${percent(from.oxygen)}`],
+  ["helium", `He ${percent(from.helium)}`],
+  ["cylinderWaterVolumeL", displayCylinderCapacity(from.cylinderWaterVolumeL, from.workingPressureBar, units)],
+  ["workingPressureBar", `working pressure ${formatPressure(from.workingPressureBar, units.pressure)}`],
+  ["startingPressureBar", `current pressure ${formatPressure(from.startingPressureBar, units.pressure)}`],
+  ["reservePressureBar", `minimum pressure ${formatPressure(from.reservePressureBar, units.pressure)}`],
+].filter(([key]) => keys.includes(key!)).map(([, words]) => words).join(", ");
 const isEmergency = (id: ToolId) => id === "emergency-gas";
 const EMERGENCY_CALCULATION_DELAY_MS = 250;
 
@@ -191,8 +200,8 @@ export default function ToolsPage({ units, tanks, tankRevision, waiting, planMod
   const session = controlledSession ?? uncontrolledSession;
   const updateSession = (change: Partial<ToolsSessionState>) => { const next = { ...session, ...change }; if (!controlledSession) setUncontrolledSession(next); onSessionChange?.(next); };
   const [touched, setTouched] = useState<Record<string, boolean>>({});
-  const listedTanks = tanks?.list({ archived: false });
-  const cylinders: readonly TankRecord[] = listedTanks?.ok ? listedTanks.value : [];
+  const listedTanks = tanks?.list();
+  const cylinders: readonly TankRecord[] = listedTanks?.ok ? listedTanks.value.filter(({ archived }) => !archived) : [];
   const activeTool = toolById(session.activeTool);
   const draft = (session.drafts[session.activeTool] ?? defaults(session.activeTool)) as AnyDraft;
   const selectedTankId = typeof draft.tankId === "string" ? draft.tankId : "";
@@ -234,7 +243,7 @@ export default function ToolsPage({ units, tanks, tankRevision, waiting, planMod
   const patchDraft = (change: Partial<AnyDraft>, sourceSelection = false) => {
     const nextDraft = { ...draft, ...change };
     const sourcedKeys = ["oxygen", "helium", "cylinderWaterVolumeL", "workingPressureBar", "startingPressureBar", "reservePressureBar"];
-    if (!sourceSelection && selectedTankId && Object.keys(change).some((key) => sourcedKeys.includes(key))) { (nextDraft as Record<string, unknown>).tankId = ""; (nextDraft as Record<string, unknown>).tankRevision = undefined; (nextDraft as Record<string, unknown>).tankName = undefined; (nextDraft as Record<string, unknown>).tankGasId = undefined; (nextDraft as Record<string, unknown>).tankGasName = undefined; }
+    if (!sourceSelection && selectedTankId && Object.keys(change).some((key) => sourcedKeys.includes(key))) Object.assign(nextDraft, NO_TANK);
     if (!sourceSelection) nextDraft.partly = nextDraft.tankId ? undefined : partlyFrom(session.activeTool, selectedTankId, draft.partly, Object.keys(change));
     updateSession({ drafts: { ...session.drafts, [session.activeTool]: nextDraft } });
   };
@@ -248,12 +257,14 @@ export default function ToolsPage({ units, tanks, tankRevision, waiting, planMod
   };
   const fieldError = (field: string) => { if (!touched[`${session.activeTool}.${field}`] && !touched[session.activeTool]) return undefined; const diagnosticsForTool = isEmergency(session.activeTool) ? (emergencyPending ? undefined : result?.errors) : calculateSimple().errors; return [...(diagnosticsForTool ?? [])].find((item) => item.field === field || item.field?.endsWith(`.${field}`))?.message; };
   const showTankBankSource = activeTool.tankBank && !(session.activeTool === "sac-rmv" && draft.sacMode === "surface-volume") && !(session.activeTool === "emergency-gas" && !emergencyHasCylinder);
-  const waitingName = showTankBankSource ? waiting?.get(selectedTankId || (draft.partly?.id ?? "")) : undefined;
+  const stale = showTankBankSource ? staleSource(session.activeTool, draft, listedTanks?.ok ? listedTanks.value : undefined, waiting ?? new Set<string>()) : undefined;
+  const waitingName = stale?.state === "in-doubt" ? waiting?.get(stale.id) : undefined;
+  const takeCurrent = (tank: TankRecord) => { if (stale !== undefined) patchDraft(withCurrentSource(draft, stale, tank) as Partial<AnyDraft>, true); };
   const selectTank = (id: string) => {
     const tank = cylinders.find((item) => item.id === id);
     // The values in doubt do not stay behind as if they were typed.
     const cleared = waitingName === undefined ? {} : tankFieldsOf(defaults(session.activeTool));
-    if (!tank) { patchDraft({ ...cleared, partly: waitingName === undefined ? partlyFrom(session.activeTool, selectedTankId, draft.partly, []) : undefined, tankId: "", tankRevision: undefined, tankName: undefined, tankGasId: undefined, tankGasName: undefined }, true); return; }
+    if (!tank) { patchDraft({ ...cleared, partly: waitingName === undefined ? partlyFrom(session.activeTool, selectedTankId, draft.partly, []) : undefined, ...NO_TANK }, true); return; }
     patchDraft({ ...tankSnapshot(tank), partly: undefined }, true);
   };
   const calculateSimple = (): StoredToolResult => {
@@ -274,7 +285,7 @@ export default function ToolsPage({ units, tanks, tankRevision, waiting, planMod
     }
     return calculated.ok ? { value: calculated.value, warnings: calculated.warnings, errors: calculated.errors } : { value: undefined, warnings: calculated.warnings, errors: calculated.errors };
   };
-  const liveResult = waitingName !== undefined ? undefined : isEmergency(session.activeTool) ? (emergencyPending ? undefined : result) : calculateSimple();
+  const liveResult = stale !== undefined ? undefined : isEmergency(session.activeTool) ? (emergencyPending ? undefined : result) : calculateSimple();
   const useResult = () => {
     if (!liveResult?.value || emergencyPending) return;
     if (session.activeTool === "best-mix" && planMode === "oc") {
@@ -302,7 +313,7 @@ export default function ToolsPage({ units, tanks, tankRevision, waiting, planMod
   const planActionLabel = session.activeTool === "best-mix" ? "Copy mix to Plan" : session.activeTool === "sac-rmv" ? `Apply ${effectiveRmvTarget === "bailout-deco" ? "CCR bailout deco" : effectiveRmvTarget === "bailout" ? "CCR bailout" : effectiveRmvTarget === "deco" ? "OC deco" : "OC bottom"} SAC/RMV` : "Apply reserve assumptions";
   const hasPlanAction = (session.activeTool === "best-mix" && planMode === "oc") || session.activeTool === "sac-rmv" || (session.activeTool === "emergency-gas" && (d as EmergencyDraft).planningMode === "oc" && planMode === "oc");
   const resultState = emergencyPending ? "updating" : currentResult?.value ? "ready" : "invalid";
-  const resultStatus = resultState === "updating" ? "Updating" : resultState === "ready" ? "Live result" : "Check inputs";
+  const resultStatus = stale !== undefined ? SYNC.waitingAction : resultState === "updating" ? "Updating" : resultState === "ready" ? "Live result" : "Check inputs";
   // By its values too: a cylinder that was deleted and came back counts its revisions from the start.
   const isOlder = (tank: TankRecord) => draft.tankRevision !== undefined && (draft.tankRevision !== tank.revision || draft.oxygen !== tank.gas.oxygen || draft.helium !== tank.gas.helium
     || draft.cylinderWaterVolumeL !== tank.waterVolumeL || draft.workingPressureBar !== tank.workingPressureBar || draft.startingPressureBar !== tank.currentPressureBar || draft.reservePressureBar !== (tank.minimumPressureBar ?? 0));
@@ -324,6 +335,15 @@ export default function ToolsPage({ units, tanks, tankRevision, waiting, planMod
           <p className="bf-tool-purpose">Complete the fields below. {session.activeTool === "emergency-gas" ? "The result updates automatically after a short pause." : "The result updates as you edit."} Depth, cylinder pressure, surface gas, and SAC/RMV follow your display settings; PPO₂ and ambient pressure remain bar absolute.</p>
           {showTankBankSource && <SelectField label="Tank Bank source" options={[{ value: "", label: "Manual inputs" }, ...tankOptions]} onChange={selectTank} value={selectedTankId} />}
           {waitingName !== undefined && <Callout actions={<ActionButton onClick={() => selectTank("")} quiet>{SYNC.waitingOwn}</ActionButton>} announce title={SYNC.waitingTitle(waitingName)} tone="caution"><p>{SYNC.waitingTool}</p></Callout>}
+          {stale !== undefined && stale.state !== "in-doubt" && <Callout
+            actions={<>
+              {stale.state === "changed" && <ActionButton onClick={() => takeCurrent(stale.tank)} quiet>{SYNC.pinnedUse}</ActionButton>}
+              <ActionButton onClick={() => patchDraft({ ...NO_TANK, partly: undefined }, true)} quiet>{stale.state === "changed" ? SYNC.toolKeep : SYNC.copyMine}</ActionButton>
+            </>}
+            announce
+            title={stale.state === "changed" ? SYNC.copyTitle(stale.tank.name) : stale.state === "gone" ? SYNC.toolGoneTitle : SYNC.unknownTitle}
+            tone="caution"
+          ><p>{stale.state === "changed" ? SYNC.toolChanged(sourceWords(tankSnapshot(stale.tank), stale.keys, units), sourceWords(draft, stale.keys, units)) : SYNC.toolGone(sourceWords(draft, stale.keys, units))}</p></Callout>}
           {showTankBankSource && tankDisplayName && waitingName === undefined && <p className="bf-source-note" role="status">Snapshot from Tank Bank: {tankDisplayName}{tankDisplayGas ? ` · ${tankDisplayGas}` : ""}, revision {draft.tankRevision}. Editing sourced fields detaches to Manual.{selectedTank && isOlder(selectedTank) ? ` Tank Bank now rev ${selectedTank.revision}; reselect to refresh.` : ""}</p>}
           {session.activeTool === "emergency-gas" && <SegmentedControl label="Cylinder context" onChange={(value) => setField("cylinderMode", value)} options={(d as EmergencyDraft).planningMode === "ccr" ? [{ value: "single-cylinder", label: "Required cylinder" }] : [{ value: "single-cylinder", label: "Check cylinder" }, { value: "schedule-only", label: "Schedule only" }]} value={(d as EmergencyDraft).cylinderMode} />}
           <div inert={waitingName !== undefined}><ToolInputs draft={d} id={session.activeTool} planMode={planMode} units={units} fieldError={fieldError} setField={setField} patchDraft={patchDraft} pressureField={pressureField} /></div>
@@ -332,10 +352,10 @@ export default function ToolsPage({ units, tanks, tankRevision, waiting, planMod
       <Panel
         title="Result"
         className={`bf-tool-result-panel bf-tool-result-panel--${resultState}`}
-        actions={<div className="bf-tool-result-actions"><WorkspaceStatusBadge className="bf-tool-status" state={resultState} tone={resultState === "updating" ? "pending" : resultState === "ready" ? "neutral" : "alert"}>{resultStatus}</WorkspaceStatusBadge>{hasPlanAction && <ActionButton disabled={!actionAllowed} onClick={useResult} quiet>{planActionLabel}</ActionButton>}</div>}
+        actions={<div className="bf-tool-result-actions"><WorkspaceStatusBadge className="bf-tool-status" state={resultState} tone={resultState === "updating" ? "pending" : resultState === "ready" ? "neutral" : stale !== undefined ? "caution" : "alert"}>{resultStatus}</WorkspaceStatusBadge>{hasPlanAction && <ActionButton disabled={!actionAllowed} onClick={useResult} quiet>{planActionLabel}</ActionButton>}</div>}
       >
         <div aria-atomic="true" aria-busy={emergencyPending} aria-live="polite" className={`bf-tool-result ${isEmergency(session.activeTool) ? "bf-tool-result--debounced" : ""}`.trim()} data-state={resultState}>
-          <ResultDetails id={session.activeTool} emergencySnapshot={currentResult?.emergencyInputSnapshot} pending={emergencyPending} result={currentResult} units={units} />
+          {stale !== undefined ? <p className="bf-tool-result__empty">{SYNC.toolWaits}</p> : <ResultDetails id={session.activeTool} emergencySnapshot={currentResult?.emergencyInputSnapshot} pending={emergencyPending} result={currentResult} units={units} />}
         </div>
         <details className="bf-tool-details"><summary>Method and assumptions</summary><p>Method ID: {String((currentResult?.value as { methodId?: unknown } | undefined)?.methodId ?? "local deterministic calculation")}. {(session.activeTool === "best-mix" || session.activeTool === "end") && (d as AnyDraft).narcoticGasPolicy ? `Narcotic policy: ${(d as AnyDraft).narcoticGasPolicy}. ` : ""}Canonical calculations use the configured surface pressure, 10 m/bar, gauge bar for cylinders, absolute bar for PPO₂ and ambient pressure, surface liters, and L/min. Display conversions do not rewrite those values. Final analyzer readings remain authoritative.</p>{session.activeTool === "emergency-gas" && <p>Simplified bailout is a bounded entered-schedule, single-cylinder check. It is not a bailout or decompression plan.</p>}</details>
       </Panel>
