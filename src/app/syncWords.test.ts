@@ -8,7 +8,8 @@ function strings(value: unknown): string[] {
 }
 
 describe("the words about sync", () => {
-  const all = strings(words);
+  const { fullWords, ...rest } = words;
+  const all = [...strings(rest), ...[["cylinder"], ["savedPlan"], []].map(fullWords)];
   it("hold no dash and no verdict", () => {
     expect(all.filter((text) => /[\u2013\u2014]/.test(text))).toEqual([]);
     expect(all.filter((text) => /\b(safe|ready|pass(ed)?|good|all clear|secure)\b/i.test(text))).toEqual([]);

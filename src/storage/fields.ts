@@ -45,7 +45,7 @@ export type Row = {
    */
   readonly unsure?: true;
   readonly pending?: Stamped;
-  /** The diver said that it is wrong, and corrects it in Tank Bank. It shows again, and nobody else gets it before that. */
+  /** The diver said that it is wrong. It shows in Tank Bank to be corrected, and nothing else gets it before they say that it is right. */
   readonly mend?: true;
   /** The stamp of the latest version of this cylinder that this app has and cannot use. */
   readonly unread?: string;
@@ -186,6 +186,12 @@ export function cylinderValues(record: TankRecord): Values {
 export const isUnread = (row: Row): boolean => row.unread !== undefined && row.unread > (stampOf(row, "fill") ?? "");
 /** Whether another device may have changed what is in this cylinder, and nobody knows to what. */
 export const isOutdated = (row: Row): boolean => (row.unsure === true && row.mend !== true) || isUnread(row);
+/** An unsure cylinder with another fill to choose from. What the diver said before was not about this one. */
+export function askedOf(row: Row, pending: Stamped): Row {
+  const next = { ...row, pending, revision: row.revision + 1 };
+  delete (next as { mend?: true }).mend;
+  return next;
+}
 /** The other fill the diver has to choose from, when there is one. */
 export const otherFill = (row: Row): unknown => (row.unsure ? row.pending?.x ?? row.aside : row.aside);
 /** A record about which the diver has said what is in it. */
@@ -197,7 +203,9 @@ export function settled(row: Row): Row {
 
 /** The cylinder a record holds, or undefined while it is deleted, a part of it has not arrived, or its pressure may be an old one. */
 export function cylinderOf(row: Row | undefined): TankRecord | undefined {
-  return row === undefined || isOutdated(row) ? undefined : cylinderHeld(row);
+  if (row === undefined || isOutdated(row)) return undefined;
+  const held = cylinderHeld(row);
+  return held !== undefined && row.mend ? { ...held, unchecked: true } : held;
 }
 /** The same though its pressure may be an old one, to ask the diver about it. */
 export function cylinderHeld(row: Row): TankRecord | undefined {

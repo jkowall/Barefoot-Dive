@@ -3,7 +3,7 @@
  * after another. Each answer is applied in one transaction, so a sync can stop at any point and the
  * next one goes on from there.
  */
-import type { RecordDatabase, RecordKey, Sending } from "../storage/database";
+import { sizeOf, type RecordDatabase, type RecordKey, type Sending } from "../storage/database";
 import type { SyncCall } from "./call";
 
 export type SyncResult = {
@@ -62,9 +62,10 @@ async function run({ store, call, accountId, replace = false, changed, started =
   let session: string | undefined;
   let renewed = false;
   let repaired = false;
-  // A refusal of a full account leaves less to send, and pages still come. Once deletions went, all of it is tried again.
+  // A full account says how much it still takes, and what fits goes. Once deletions went, all of it is tried again.
   let sending: Sending = "all";
   let freed = false;
+  let refusals = 0;
   for (;;) {
     if (stopped()) return { kind: "stopped" };
     const batch = await store.nextBatch(accountId, sending);
@@ -97,19 +98,26 @@ async function run({ store, call, accountId, replace = false, changed, started =
           break;
         }
         progress();
-        freed ||= sending !== "all" && batch.changes.some((change) => change.deleted);
+        if (typeof sending === "object") {
+          const taken = batch.changes.reduce((sum, change) => sum + (change.deleted ? 0 : sizeOf(change)), 0);
+          sending = { plans: sending.plans - taken, small: sending.small - taken };
+          freed ||= batch.changes.some((change) => change.deleted);
+        }
         if (result.page.more) break;
         if ((await store.overview()).waiting > 0) {
           if (sending === "all" || batch.changes.length > 0) break;
           if (!freed) return { kind: "full" };
           sending = "all";
           freed = false;
+          refusals = 0;
           break;
         }
         return { kind: await store.finished(batch) ? "done" : "stopped" };
       }
       case "full":
-        sending = sending === "all" ? "small" : sending === "small" ? "deletions" : "nothing";
+        // Refused what should fit: another device keeps taking the room, so the rest waits for the next sync.
+        refusals += 1;
+        sending = refusals > 5 ? "nothing" : result.room;
         break;
       case "entry-refused":
         await store.refuse(accountId, result.entry, result.reason);

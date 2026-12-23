@@ -162,7 +162,7 @@ describe("two devices", () => {
     phone.library.subscribe((event) => { events.push(event); });
     // Filled again elsewhere since the question was shown: the choice was not about that.
     world.now += 5;
-    await phone.library.settleAside({ ...aside, inUse: { ...aside.inUse, currentPressureBar: barGauge(70) } }, true);
+    await phone.library.settleAside({ ...aside, version: "x" }, true);
     expect(events).toMatchObject([{ kind: "failed" }]);
     expect(phone.library.asides()).toHaveLength(1);
     // A change made here, so that a plan does not keep the fill the diver turned down.
@@ -408,7 +408,7 @@ describe("two devices", () => {
     expect(tablet.shown().cylinders).toMatchObject([{ name: "Name 19", currentPressureBar: 65 }]);
   });
 
-  it("send a cylinder the diver says is wrong only once it is corrected", async () => {
+  it("send and plan with a cylinder the diver says is wrong only once they say that it is right", async () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);
     for (const pressure of [100, 90]) {
@@ -416,14 +416,25 @@ describe("two devices", () => {
       await phone.sync();
     }
     await cutOff();
-    await tablet.library.settleAside(tablet.library.asides()[0], "correct");
-    expect(tablet.shown().cylinders).toMatchObject([{ currentPressureBar: 200 }]);
+    const [asked] = tablet.library.asides();
+    await tablet.library.settleAside(asked, "correct");
+    // Another tab that has not heard of it says the opposite.
+    await tablet.library.settleAside(asked, false);
+    expect(tablet.shown().cylinders).toEqual([]);
+    expect(value(tablet.library.tankBank.list({ unchecked: true }))).toMatchObject([{ unchecked: true, currentPressureBar: 200 }]);
+    expect(tablet.library.tankBank.duplicate(id).ok).toBe(false);
     expect(tablet.library.asides()).toMatchObject([{ mend: true }]);
     const before = world.rows().length;
     value(tablet.library.tankBank.edit(id, { name: "Renamed" }));
+    // A role is stored with the gas, so this changes the values too, but not the pressure.
+    const held = value(tablet.library.tankBank.get(id, { unchecked: true }))!;
+    value(tablet.library.tankBank.edit(id, { role: "deco", gas: { ...held.gas, role: "deco" } }));
     await tablet.sync();
     expect(world.rows()).toHaveLength(before);
     value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    await tablet.sync();
+    expect(world.rows()).toHaveLength(before);
+    await tablet.library.settleAside(tablet.library.asides()[0], false);
     const fresh = await world.device("account-2");
     await settle(tablet, fresh);
     expect(tablet.library.asides()).toEqual([]);
@@ -1051,6 +1062,30 @@ describe("a full account", () => {
     expect(tablet.shown().cylinders).toEqual([]);
     world.accountBytes = undefined;
     expect(await phone.sync()).toBe("done");
+  });
+  it("sends a pressure before anything else that would take its room", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    phone.library.savePreferences({ depth: "imperial", pressure: "psi", cylinderCapacity: "imperial" }, { depth: "metric", pressure: "bar", cylinderCapacity: "metric" });
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    // Room for either, and not for both.
+    world.accountBytes = held() + 900 - 5_000_000;
+    expect(await phone.sync()).toBe("full");
+    expect((await phone.library.database!.overview()).waitingKinds).toEqual(["settings"]);
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(65);
+  });
+
+  it("takes a deletion together with those of cylinders it had refused", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    world.accountBytes = -5_000_000;
+    const refused = ["One", "Two"].map((name) => value(phone.library.tankBank.create(tank(name))));
+    expect(await phone.sync()).toBe("full");
+    for (const one of [id, ...refused.map((record) => record.id)]) value(phone.library.tankBank.delete(one));
+    expect(await phone.sync()).toBe("done");
+    await tablet.sync();
+    expect(tablet.shown().cylinders).toEqual([]);
   });
   const held = () => world.rows().reduce((sum, row) => sum + 512 + (row.body?.length ?? 0), 0);
 });

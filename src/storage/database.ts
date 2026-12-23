@@ -4,9 +4,9 @@
  * other, and a page from the server is applied whole or not at all. `localStorage` promises that
  * only within one key, and holds about 5 MB, which a few long plans fill.
  */
-import { MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, maxBodyBytes, type PulledChange, type PushedChange, type SyncPage, type VersionKey } from "../sync/transport";
+import { MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, VERSION_BYTES, maxBodyBytes, type PulledChange, type PushedChange, type Room, type SyncPage, type VersionKey } from "../sync/transport";
 import { MAX_UNPACKED_BYTES, pack, unpack } from "../sync/compress";
-import { DAY_MS, cylinderHeld, cylinderOf, cylinderValues, isOutdated, mergeFields, mergeRow, otherFill, readBody, settled, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
+import { DAY_MS, askedOf, cylinderOf, cylinderValues, isOutdated, mergeFields, mergeRow, otherFill, readBody, settled, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
 import { formatHlc, laterHlc, nextHlc, parseHlc, unknownTime } from "./hlc";
 
 /** Not "barefoot-planner": builds of this version before its release kept other fields there. */
@@ -84,11 +84,15 @@ export type SyncOverview = {
   readonly arriving: boolean;
   /** Records too large or otherwise not taken by the server. They stay on this device. */
   readonly refused: readonly { readonly kind: RecordKind; readonly id: string; readonly reason: RefusedReason }[];
+  /** The kinds of what waits to be sent. */
+  readonly waitingKinds: readonly RecordKind[];
   /** Why each version from another device was kept aside. */
   readonly held: readonly HeldReason[];
 };
-/** What a batch may hold: a full account takes no plan, and then only deletions, which make room. */
-export type Sending = "all" | "small" | "deletions" | "nothing";
+/** What a batch may hold: with a room, what still fits in a full account. */
+export type Sending = "all" | Room | "nothing";
+/** What a version takes up in an account. */
+export const sizeOf = ({ body }: { readonly body?: string | null }): number => VERSION_BYTES + (typeof body === "string" ? byteLength(body) : 0);
 export type Batch = { readonly accountId: string; /** Which signing-in this is for: a sign-out in any tab begins the next. */ readonly session: string; readonly deviceId: string; readonly cursor: number; readonly changes: readonly PushedChange[]; readonly entries: readonly number[]; /** Nothing is sent before what the server refused for its date is dated again. */ readonly repair?: true };
 
 /**
@@ -145,7 +149,6 @@ const fillOf = (row: Row | undefined): string => {
 };
 /** What a body made here holds. */
 const fieldsIn = (body: string): Fields => (JSON.parse(body) as { readonly fields: Fields }).fields;
-const heldFill = (row: Row): unknown => { const cylinder = cylinderHeld(row); return cylinder === undefined ? undefined : cylinderValues(cylinder).fill; };
 const newDeviceId = (): string => [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => (byte % 36).toString(36)).join("");
 const isKind = (kind: string): kind is RecordKind => kind === "settings" || kind === "cylinder" || kind === "savedPlan" || kind === "savedPlanState";
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
@@ -308,8 +311,8 @@ export class RecordDatabase {
     tx.objectStore("outbox").add({ ...entry, ...(unclaimed ? { unclaimed } : {}) } satisfies OutboxEntry);
   }
 
-  /** Stores one change with its note to send it, when this device syncs. */
-  private async change(tx: IDBTransaction, operation: Operation): Promise<void> {
+  /** Stores one change with its note to send it, when this device syncs. `isRight`: the diver says that this is what is in the cylinder. */
+  private async change(tx: IDBTransaction, operation: Operation, isRight = false): Promise<void> {
     const { kind, id } = operation;
     const row = await this.row(tx, kind, id);
     const gone = row === undefined ? !("create" in operation && operation.create === true) : row.deleted !== undefined;
@@ -333,8 +336,8 @@ export class RecordDatabase {
     const fields = stamped(operation.values, hlc);
     const merged = mergeRow(row, { kind, id, fields });
     if (row?.unsure) {
-      // Only what the diver says is in it lets it out, and then all of it goes.
-      const next = Object.hasOwn(fields, "fill") ? settled(merged) : merged;
+      // Only the diver's word lets it out, and then all of it goes. A change to it can be to its role alone.
+      const next = isRight ? settled(merged) : merged;
       this.put(tx, next);
       return this.queueWhole(tx, next, false, stampOf(row, "fill"));
     }
@@ -402,7 +405,7 @@ export class RecordDatabase {
           const clock = await this.clock(tx);
           const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
           meta.put({ ...clock, last: hlc } satisfies Clock, "clock");
-          this.put(tx, { ...row!, pending: { s: hlc, x: fill[1] }, revision: row!.revision + 1 });
+          this.put(tx, askedOf(row!, { s: hlc, x: fill[1] }));
           changed.push([kind, id]);
           free = free.filter((one) => one !== fill);
         }
@@ -460,9 +463,11 @@ export class RecordDatabase {
       const held: HeldReason[] = [];
       for (const reason of ["ahead", "invalid", "newer", "unknown-kind"] as const) held.push(...Array<HeldReason>(await requested(tx.objectStore("held").index("reason").count(reason))).fill(reason));
       const refused = outbox.flatMap(({ kind, id, refused: reason }) => reason === undefined ? [] : [{ kind, id, reason }]);
+      const waiting = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined);
       return {
         ...(state === undefined ? {} : { state }),
-        waiting: outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined).length,
+        waiting: waiting.length,
+        waitingKinds: [...new Set(waiting.map(({ kind }) => kind))],
         unclaimed: new Set(outbox.flatMap((entry) => (entry.unclaimed === undefined || entry.deleted ? [] : [entry.id]))).size,
         unclaimedDeletions: outbox.flatMap((entry) => (entry.unclaimed === undefined || !entry.deleted ? [] : [{ seq: entry.seq!, name: entry.name ?? "" }])),
         // A plan that was not sent says it for its title too.
@@ -585,6 +590,35 @@ export class RecordDatabase {
     });
   }
 
+  /**
+   * What fits in a full account. Deletions first, since they make room, and then what a diver could
+   * be hurt by: what is in each cylinder. A plan goes alone, once nothing smaller is left to go.
+   */
+  private async fitting(entries: readonly OutboxEntry[], room: Room): Promise<readonly OutboxEntry[]> {
+    const plans = entries.filter((entry) => entry.kind === "savedPlan" && !entry.deleted);
+    // A title goes nowhere before its plan.
+    const later = new Set(plans.map((entry) => entry.id));
+    const small = entries.filter((entry) => !entry.deleted && entry.kind !== "savedPlan" && !(entry.kind === "savedPlanState" && later.has(entry.id)));
+    const groups = [...new Set(small.filter(({ kind }) => kind === "cylinder").map(({ id }) => id))].map((id) => small.filter((entry) => entry.kind === "cylinder" && entry.id === id));
+    const chosen = entries.filter((entry) => entry.deleted);
+    let left = room.small;
+    for (const group of [...groups, ...small.filter(({ kind }) => kind !== "cylinder").map((entry) => [entry])]) {
+      const size = group.reduce((sum, entry) => sum + sizeOf(entry), 0);
+      if (size > left) continue;
+      left -= size;
+      chosen.push(...group);
+    }
+    if (chosen.length > 0) return chosen;
+    for (const plan of plans) {
+      const body = await this.planBody(plan);
+      if (body === undefined || (body !== "too-large" && sizeOf({ body }) > room.plans)) continue;
+      chosen.push(plan);
+      // One too large for any account is noted as that, and does not go.
+      if (body !== "too-large") break;
+    }
+    return chosen;
+  }
+
   /** What to send next of `sending`, or undefined when this device no longer syncs with the account. */
   public async nextBatch(accountId: string, sending: Sending = "all"): Promise<Batch | undefined> {
     const read = await this.transaction("readwrite", async (tx) => ({ state: await this.syncState(tx), session: await this.session(tx), clock: await this.clock(tx) }));
@@ -596,10 +630,8 @@ export class RecordDatabase {
     const entries: number[] = [];
     const unsent = new Set(outbox.flatMap((entry) => (entry.kind === "savedPlan" && entry.refused !== undefined ? [entry.id] : [])));
     let bytes = 0;
-    // A title goes nowhere before its plan.
-    const plansWaiting = new Set(outbox.flatMap((entry) => (entry.kind === "savedPlan" && !entry.deleted ? [entry.id] : [])));
-    const goes = ({ kind, id, deleted }: OutboxEntry): boolean => sending === "all" || deleted || (sending === "small" && kind !== "savedPlan" && !(kind === "savedPlanState" && plansWaiting.has(id)));
-    const ready = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined && goes(entry));
+    const all = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined);
+    const ready = sending === "all" ? all : await this.fitting(all, sending);
     // All that waits of one cylinder goes together, since the other devices would show what came of it.
     const together = [...new Set(ready.map((entry) => (entry.kind === "cylinder" ? entry.id : entry)))].flatMap((one) => (typeof one === "string" ? ready.filter((entry) => entry.kind === "cylinder" && entry.id === one) : [one]));
     for (const [index, entry] of together.entries()) {
@@ -721,7 +753,7 @@ export class RecordDatabase {
     const { fill, ...rest } = fields;
     const merged = mergeRow(row, { kind, id, fields: rest });
     if (fill === undefined || fill.s <= (row.pending?.s ?? stampOf(row, "fill") ?? "")) return merged;
-    return { ...merged, pending: fill, revision: row.revision + 1 };
+    return askedOf({ ...merged, revision: row.revision }, fill);
   }
 
   /** Notes with each cylinder the latest version of it that was kept aside, and adds those where that changed. `hidden`: those not shown until now. */
@@ -906,20 +938,19 @@ export class RecordDatabase {
   }
 
   /**
-   * The diver chose between the fill of a cylinder and the one put aside, as both were `seen`. When
-   * either is another by now, the choice was not about it. `correct`: neither is right, and what is
-   * here shows again to be corrected, but goes nowhere before that.
+   * The diver chose between the fill of a cylinder and the one put aside. When the cylinder is not
+   * at the `version` they saw any more, the choice was not about it, or another tab has their answer.
+   * `correct`: neither is right, and what is here shows in Tank Bank to be corrected.
    */
-  public settleAside(id: string, use: boolean | "correct", seen: { readonly here?: unknown; readonly inUse: unknown }): Promise<Row | undefined> {
+  public settleAside(id: string, use: boolean | "correct", version: string | undefined): Promise<Row | undefined> {
     return this.transaction("readwrite", async (tx) => {
       const row = await this.row(tx, "cylinder", id);
       const other = row === undefined ? undefined : otherFill(row);
-      if (row === undefined || (other === undefined && !row.unsure) || JSON.stringify(other) !== JSON.stringify(seen.here) || JSON.stringify(heldFill(row)) !== JSON.stringify(seen.inUse)) throw new FillChanged();
-      if (use === "correct") this.put(tx, { ...row, mend: true, revision: row.revision + 1 });
+      if (row === undefined || (other === undefined && !row.unsure) || versionOf(row) !== version) throw new FillChanged();
+      if (use === "correct") this.put(tx, { ...settled(row), unsure: true, mend: true, revision: row.revision + 1 });
       else {
-        // `change` lets go of one that was unsure.
         if (!row.unsure) this.put(tx, { ...settled(row), revision: row.revision + 1 });
-        if (use || row.unsure) await this.change(tx, { kind: "cylinder", id, values: { fill: use && other !== undefined ? other : row.fields.fill.x } });
+        if (use || row.unsure) await this.change(tx, { kind: "cylinder", id, values: { fill: use && other !== undefined ? other : row.fields.fill.x } }, true);
       }
       return this.row(tx, "cylinder", id);
     });
