@@ -67,8 +67,6 @@ async function run({ store, call, accountId, replace = false, changed, started =
   let sending: Sending = "all";
   const free = new Set<string>();
   let refusals = 0;
-  /** After the first refusal everything the server has comes first: it can be what seems to wait here. */
-  let looks: "not-yet" | "done" | Extract<Sending, object> = "not-yet";
   for (;;) {
     if (stopped()) return { kind: "stopped" };
     const batch = await store.nextBatch(accountId, sending);
@@ -107,14 +105,9 @@ async function run({ store, call, accountId, replace = false, changed, started =
           refusals = 0;
         } else if (typeof sending === "object") {
           // The server counts, since a change it had already takes no room.
-          sending = { room: result.page.room ?? { plans: 0, small: 0 }, free };
+          sending = { room: result.page.room ?? { plans: 0, small: 0, fills: 0 }, free };
         }
         if (result.page.more) break;
-        if (typeof looks === "object") {
-          sending = looks;
-          looks = "done";
-          if ((await store.overview()).waiting > 0) break;
-        }
         if ((await store.overview()).waiting > 0) {
           if (sending === "all" || batch.changes.length > 0) break;
           return { kind: "full" };
@@ -126,10 +119,6 @@ async function run({ store, call, accountId, replace = false, changed, started =
         refusals += 1;
         for (const key of result.free) free.add(versionKeyOf(key));
         sending = refusals > 5 ? "nothing" : { room: result.room, free };
-        if (looks === "not-yet") {
-          looks = sending as Extract<Sending, object>;
-          sending = "nothing";
-        }
         break;
       case "entry-refused":
         await store.refuse(accountId, result.entry, result.reason);

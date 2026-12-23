@@ -45,7 +45,7 @@ function isChange(value: unknown): value is PulledChange {
 }
 
 const isSize = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
-const isRoom = (value: unknown): value is Room => isRecord(value) && isSize(value.plans) && isSize(value.small);
+const isRoom = (value: unknown): value is Room => isRecord(value) && isSize(value.plans) && isSize(value.small) && isSize(value.fills);
 
 /** The page, or undefined when the answer is not one for this batch. */
 function pageFrom(body: unknown, batch: Batch): SyncPage | undefined {

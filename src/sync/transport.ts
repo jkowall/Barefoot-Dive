@@ -39,10 +39,12 @@ export const MAX_REQUEST_BYTES = 1_500_000;
  */
 export const MAX_ACCOUNT_BYTES = 50_000_000;
 export const SMALL_SPARE_BYTES = 5_000_000;
+/** The last of it takes only what is in a cylinder and whether it is in use, so no name or setting can keep a new pressure out. */
+export const FILLS_ONLY_BYTES = 1_000_000;
 export const VERSION_BYTES = 512;
 export const MAX_ACCOUNT_MARKS = 20_000;
-/** What a full account still takes, in bytes: for a push with a saved plan in it, and for one without. */
-export type Room = { readonly plans: number; readonly small: number };
+/** What a full account still takes, in bytes: for a push with a saved plan in it, for one without, and for one that only says what is in cylinders or whether they are in use. */
+export type Room = { readonly plans: number; readonly small: number; readonly fills: number };
 
 /** The largest body of a kind, in UTF-8 bytes. */
 export function maxBodyBytes(kind: SyncKind): number {
