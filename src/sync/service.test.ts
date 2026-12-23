@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountClient } from "../auth";
 import type { Batch, SyncState } from "../storage/database";
 import type { CallResult } from "./call";
-import { AFTER_WRITE_MS, BUSY_MS, FIRST_RETRY_MS, FRESH_MS, REGULAR_MS, createSyncService, type Exclusive, type SyncStatus } from "./service";
+import { AFTER_WRITE_MS, BUSY_MS, FIRST_RETRY_MS, FRESH_MS, LAST_RETRY_MS, REGULAR_MS, createSyncService, type Exclusive, type SyncStatus } from "./service";
 
 /** When a tab syncs. What a sync does is tested against the Worker in worker/devices.test.ts. */
 
@@ -69,7 +69,7 @@ describe("when this tab syncs", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("makes no request on a device that never started syncing, whatever happens there", async () => {
+  it("makes no request on a device where nobody signed in, whatever happens there", async () => {
     const { world, service } = setUp();
     await service.now();
     service.written();
@@ -80,13 +80,40 @@ describe("when this tab syncs", () => {
     expect(world.statuses).toEqual([]);
   });
 
-  it("starts for the account the diver saw, and then goes on every few minutes", async () => {
+  it("starts for the account the diver saw, and then goes on every minute, without a word", async () => {
     const { world, service } = setUp();
     await service.begin("a-1", false);
     expect(world.statuses.at(-1)).toEqual({ running: false, outcome: "done" });
     expect(world.calls).toHaveLength(1);
+    const { sessions, statuses: { length } } = world;
     await pass(REGULAR_MS);
     expect(world.calls).toHaveLength(2);
+    expect(world.sessions).toBe(sessions);
+    expect(world.statuses.slice(length).some(({ running }) => running)).toBe(false);
+  });
+
+  it("starts by itself once signed in, but never moves a device to another account", async () => {
+    const { world, service } = setUp();
+    await service.signedIn("a-1");
+    expect(world.calls.map((sent) => sent.accountId)).toEqual(["a-1"]);
+    // The dialog tells of it each time it reads the account.
+    await service.signedIn("a-1");
+    expect(world.calls).toHaveLength(1);
+    world.account = "a-2";
+    await service.signedIn("a-2");
+    expect(world.calls).toHaveLength(1);
+    expect(world.state?.accountId).toBe("a-1");
+  });
+
+  it("asks at once when the regular sync meets another account", async () => {
+    const { world, service } = setUp({ state: synced });
+    await service.now();
+    world.account = "a-2";
+    world.answer = () => Promise.resolve({ kind: "account-changed" });
+    await pass(REGULAR_MS);
+    expect(world.calls).toHaveLength(2);
+    expect(world.elsewhere).toBe(1);
+    expect(world.statuses.at(-1)).toEqual({ running: false, outcome: "other-account" });
   });
 
   it("does not start when another tab signed in to another account since", async () => {
@@ -108,7 +135,7 @@ describe("when this tab syncs", () => {
     expect(world.calls.map((sent) => sent.accountId)).toEqual(["a-2"]);
   });
 
-  it("sends a write a few seconds later, once for several, and asks nothing when none waits", async () => {
+  it("sends a write a second later, once for several, and asks nothing when none waits", async () => {
     const { world, service } = setUp({ state: synced });
     await service.now();
     const before = world.sessions;
@@ -161,17 +188,20 @@ describe("when this tab syncs", () => {
     service.returned();
     await pass(0);
     expect(world.calls).toHaveLength(3);
-    // Straight back again: it is fresh.
+    // In view and online tell of one return.
     service.returned();
-    await pass(FRESH_MS / 2);
+    await pass(FRESH_MS);
     expect(world.calls).toHaveLength(3);
+    service.returned();
+    await pass(0);
+    expect(world.calls).toHaveLength(4);
   });
 
-  it("tries again after a failure, each time later, up to the regular time", async () => {
+  it("tries again after a failure, each time later, up to five minutes", async () => {
     const { world, service } = setUp({ state: synced });
     world.answer = () => Promise.resolve({ kind: "offline" });
     await service.now();
-    for (const [wait, calls] of [[FIRST_RETRY_MS, 2], [2 * FIRST_RETRY_MS, 3], [4 * FIRST_RETRY_MS, 4], [8 * FIRST_RETRY_MS, 5], [REGULAR_MS, 6], [REGULAR_MS, 7]] as const) {
+    for (const [wait, calls] of [[FIRST_RETRY_MS, 2], [2 * FIRST_RETRY_MS, 3], [4 * FIRST_RETRY_MS, 4], [8 * FIRST_RETRY_MS, 5], [LAST_RETRY_MS, 6], [LAST_RETRY_MS, 7]] as const) {
       await pass(wait - 1);
       expect(world.calls).toHaveLength(calls - 1);
       await pass(1);

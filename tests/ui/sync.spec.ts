@@ -63,7 +63,6 @@ async function addCylinder(page: Page, name: string): Promise<void> {
 }
 async function startSync(page: Page): Promise<void> {
   const dialog = await openAccount(page);
-  await dialog.getByRole("button", { name: "Start syncing this device" }).click();
   await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
   await dialog.getByRole("button", { name: "Close" }).click();
 }
@@ -80,16 +79,21 @@ async function editPressure(page: Page, psi: string): Promise<void> {
   await page.getByRole("button", { name: "Save cylinder" }).click();
 }
 
-test("signing in sends nothing, and the button starts the sync", async ({ page, context }) => {
-  const state = server();
+test("sync starts by itself once signed in, and the sign-in says what that does", async ({ page, context }) => {
+  const state = { ...server(), signedIn: false };
   await connect(context, state);
   await page.goto("/");
   await addCylinder(page, "Left twin");
-  const dialog = await openAccount(page);
-  await expect(dialog).toContainText("Sync is not a backup.");
-  await expect(dialog).not.toContainText("Signing in here does not copy");
+  const before = await openAccount(page);
+  await expect(before).toContainText("Once you sign in, this device syncs by itself");
+  await expect(before).toContainText("A cylinder or saved plan deleted on one device is deleted on every device that syncs");
+  await expect(before).not.toContainText("Signing in here does not copy");
   expect(state.calls).not.toContain("/api/sync");
-  await dialog.getByRole("button", { name: "Start syncing this device" }).click();
+  // As the provider sends the diver back.
+  state.signedIn = true;
+  await page.goto("/?account=signed-in");
+  const dialog = account(page);
+  await expect(dialog).toContainText("Sync is not a backup.");
   await expect(dialog.getByText("Waiting to be sent")).toBeVisible();
   await expect.poll(() => state.versions.map((version) => version.kind)).toEqual(["cylinder"]);
   await dialog.getByRole("button", { name: "Close" }).click();

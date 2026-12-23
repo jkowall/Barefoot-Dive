@@ -1,6 +1,6 @@
 /**
- * Sync, in the Account dialog. It starts only when the diver presses the button here, for the
- * account shown, and asks again before this device's records go to another account.
+ * Sync, in the Account dialog. It starts by itself once the diver has signed in, and asks before
+ * this device's records go to another account.
  */
 import { Button, Callout } from "barefoot-design";
 import type { Library } from "../storage/library";
@@ -24,7 +24,7 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
       <p>{SYNC.offer}</p>
       <p>{SYNC.offerDeletes}</p>
       <OutcomeLine sync={sync} />
-      <div className="bf-account__buttons"><Button disabled={held} onClick={() => sync.begin(accountId, false)} variant="secondary">{SYNC.start}</Button></div>
+      {status.outcome !== undefined && <div className="bf-account__buttons"><Button disabled={held} onClick={() => sync.begin(accountId, false)} variant="secondary">{SYNC.now}</Button></div>}
     </> : state.accountId !== accountId ? (
       <Callout actions={<Button disabled={held} onClick={onAskReplace} variant="secondary">{SYNC.otherAdd}</Button>} title={SYNC.otherTitle} tone="caution">
         <p>{SYNC.otherBody}</p>
