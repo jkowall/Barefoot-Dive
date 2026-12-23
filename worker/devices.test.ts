@@ -1251,11 +1251,14 @@ describe("a full account", () => {
     const changesOf = (id: string) => unclaimedRecords.find((record) => record.id === id)!.changes;
     await database.claim("account-1", changesOf(mine.id));
     const gone = await Promise.all([other.id, plan.id, made.id].map((id) => database.discard("account-1", changesOf(id), session)));
+    const keys = gone.flatMap((one) => one.keys);
+    const fills = new Map(gone.flatMap((one) => [...one.fills]));
+    expect([...fills].map(([id, { currentPressureBar }]) => [id, currentPressureBar])).toEqual([[other.id, 130], [made.id, 200]]);
     const heard: unknown[] = [];
     phone.library.subscribe((event) => heard.push(event));
-    await phone.library.discarded(gone.flat());
+    await phone.library.discarded({ keys, fills });
     // No plan goes on with what was discarded, so nothing of it is given out as it was.
-    expect(heard).toEqual([{ kind: "arrived", cylinders: new Map(), hidden: new Set([other.id, plan.id, made.id]) }]);
+    expect(heard).toEqual([{ kind: "arrived", cylinders: new Map(), discarded: fills }]);
     expect(await database.overview()).toMatchObject({ waiting: 1, unclaimed: 0 });
     await settle(phone, tablet);
     expect(phone.shown()).toEqual(tablet.shown());
@@ -1272,16 +1275,36 @@ describe("a full account", () => {
     await phone.library.settled();
     const database = phone.library.database!;
     const { unclaimedChanges, session } = await database.overview();
-    expect(await database.discard("account-1", unclaimedChanges, session)).toEqual([]);
+    expect(await database.discard("account-1", unclaimedChanges, session)).toMatchObject({ keys: [] });
     phone.accountId = "account-1";
     expect(await phone.sync()).toBe("done");
     fill(id, 60)();
     await phone.library.settled();
-    expect(await database.discard("account-1", unclaimedChanges, session)).toEqual([]);
+    expect(await database.discard("account-1", unclaimedChanges, session)).toMatchObject({ keys: [] });
     const { unclaimedChanges: asked } = await database.overview();
     await database.endSession();
-    expect(await database.discard("account-1", asked, session)).toEqual([]);
+    expect(await database.discard("account-1", asked, session)).toMatchObject({ keys: [] });
     expect(value(phone.library.tankBank.get(id))?.currentPressureBar).toBe(60);
+  });
+
+  it("keeps in a plan what was not discarded, when only the name of its cylinder was", async () => {
+    const { id } = value(phone.library.tankBank.create(tank("Twin")));
+    await settle(phone, tablet);
+    phone.accountId = "account-2";
+    await phone.sync();
+    value(phone.library.tankBank.edit(id, { name: "Theirs" }));
+    await phone.library.settled();
+    phone.accountId = "account-1";
+    expect(await phone.sync()).toBe("done");
+    const database = phone.library.database!;
+    const { unclaimedChanges, session } = await database.overview();
+    const what = await database.discard("account-1", unclaimedChanges, session);
+    expect(what).toEqual({ keys: [["cylinder", id]], fills: new Map() });
+    const heard: unknown[] = [];
+    phone.library.subscribe((event) => heard.push(event));
+    await phone.library.discarded(what);
+    // Given out as it was, so that a plan stays with it and names the cylinder.
+    expect(heard).toMatchObject([{ kind: "arrived", cylinders: new Map([[id, expect.objectContaining({ currentPressureBar: 200 })]]) }]);
   });
 
   it("claims only what the diver was shown", async () => {
