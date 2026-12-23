@@ -293,8 +293,11 @@ export default function ToolsPage({ units, tanks, tankRevision, planMode = "oc",
   const resultState = emergencyPending ? "updating" : currentResult?.value ? "ready" : "invalid";
   const resultStatus = resultState === "updating" ? "Updating" : resultState === "ready" ? "Live result" : "Check inputs";
   const showTankBankSource = activeTool.tankBank && !(session.activeTool === "sac-rmv" && d.sacMode === "surface-volume") && !(session.activeTool === "emergency-gas" && !emergencyHasCylinder);
+  // By its values too: a cylinder that was deleted and came back counts its revisions from the start.
+  const isOlder = (tank: TankRecord) => draft.tankRevision !== undefined && (draft.tankRevision !== tank.revision || draft.oxygen !== tank.gas.oxygen || draft.helium !== tank.gas.helium
+    || draft.cylinderWaterVolumeL !== tank.waterVolumeL || draft.workingPressureBar !== tank.workingPressureBar || draft.startingPressureBar !== tank.currentPressureBar || draft.reservePressureBar !== (tank.minimumPressureBar ?? 0));
   const tankOptions = cylinders.map((tank) => {
-    const snapshotIsOlder = tank.id === selectedTankId && draft.tankRevision !== undefined && draft.tankRevision !== tank.revision;
+    const snapshotIsOlder = tank.id === selectedTankId && isOlder(tank);
     return {
       value: tank.id,
       label: snapshotIsOlder
@@ -309,7 +312,7 @@ export default function ToolsPage({ units, tanks, tankRevision, planMode = "oc",
         <div onBlurCapture={(event) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) setTouched((current) => ({ ...current, [session.activeTool]: true })); }}>
           <p className="bf-tool-purpose">Complete the fields below. {session.activeTool === "emergency-gas" ? "The result updates automatically after a short pause." : "The result updates as you edit."} Depth, cylinder pressure, surface gas, and SAC/RMV follow your display settings; PPO₂ and ambient pressure remain bar absolute.</p>
           {showTankBankSource && <SelectField label="Tank Bank source" options={[{ value: "", label: "Manual inputs" }, ...tankOptions]} onChange={selectTank} value={selectedTankId} />}
-          {showTankBankSource && tankDisplayName && <p className="bf-source-note" role="status">Snapshot from Tank Bank: {tankDisplayName}{tankDisplayGas ? ` · ${tankDisplayGas}` : ""}, revision {draft.tankRevision}. Editing sourced fields detaches to Manual.{selectedTank && draft.tankRevision !== selectedTank.revision ? ` Tank Bank now rev ${selectedTank.revision}; reselect to refresh.` : ""}</p>}
+          {showTankBankSource && tankDisplayName && <p className="bf-source-note" role="status">Snapshot from Tank Bank: {tankDisplayName}{tankDisplayGas ? ` · ${tankDisplayGas}` : ""}, revision {draft.tankRevision}. Editing sourced fields detaches to Manual.{selectedTank && isOlder(selectedTank) ? ` Tank Bank now rev ${selectedTank.revision}; reselect to refresh.` : ""}</p>}
           {session.activeTool === "emergency-gas" && <SegmentedControl label="Cylinder context" onChange={(value) => setField("cylinderMode", value)} options={(d as EmergencyDraft).planningMode === "ccr" ? [{ value: "single-cylinder", label: "Required cylinder" }] : [{ value: "single-cylinder", label: "Check cylinder" }, { value: "schedule-only", label: "Schedule only" }]} value={(d as EmergencyDraft).cylinderMode} />}
           <ToolInputs draft={d} id={session.activeTool} planMode={planMode} units={units} fieldError={fieldError} setField={setField} patchDraft={patchDraft} pressureField={pressureField} />
         </div>

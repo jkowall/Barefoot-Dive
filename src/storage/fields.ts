@@ -39,6 +39,11 @@ export type Row = {
   readonly rival?: Stamped;
   /** A fill made here under such a clock, not used because another device changed the cylinder too. It waits for the diver. */
   readonly aside?: unknown;
+  /**
+   * Only the diver can say what is in this cylinder: its account changed while the rest of what that
+   * one had was still to come. `aside` then holds what had come, once it can be used.
+   */
+  readonly unsure?: true;
   /** The stamp of the latest version of this cylinder that this app has and cannot use. */
   readonly unread?: string;
 };
@@ -174,12 +179,18 @@ export function cylinderValues(record: TankRecord): Values {
   };
 }
 
-/** Whether another device may have changed what is in this cylinder in a way this app cannot use. */
-export const isOutdated = (row: Row): boolean => row.unread !== undefined && row.unread > (stampOf(row, "fill") ?? "");
+/** Whether a later version of what is in this cylinder is here that this app cannot use. */
+export const isUnread = (row: Row): boolean => row.unread !== undefined && row.unread > (stampOf(row, "fill") ?? "");
+/** Whether another device may have changed what is in this cylinder, and nobody knows to what. */
+export const isOutdated = (row: Row): boolean => row.unsure === true || isUnread(row);
 
 /** The cylinder a record holds, or undefined while it is deleted, a part of it has not arrived, or its pressure may be an old one. */
 export function cylinderOf(row: Row | undefined): TankRecord | undefined {
-  if (row === undefined || row.deleted !== undefined || isOutdated(row)) return undefined;
+  return row === undefined || isOutdated(row) ? undefined : cylinderHeld(row);
+}
+/** The same though its pressure may be an old one, to ask the diver about it. */
+export function cylinderHeld(row: Row): TankRecord | undefined {
+  if (row.deleted !== undefined) return undefined;
   const name = valueOf(row, "name");
   const fill = valueOf(row, "fill");
   const created = valueOf(row, "created") as { readonly createdAt: string; readonly updatedAt: string } | undefined;

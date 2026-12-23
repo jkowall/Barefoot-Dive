@@ -1,6 +1,6 @@
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { barGauge, fraction, liters } from "../domain/units";
+import { barGauge, fraction, liters, meters } from "../domain/units";
 import { RecordDatabase } from "./database";
 import { savedPlanIssues } from "./planShape";
 import { MOVED_KEY, PREFERENCES_KEY, RecordsLost, openLibrary, type Library, type LibraryEvent } from "./library";
@@ -93,17 +93,19 @@ describe("the move from localStorage", () => {
     const { tanks } = older();
     const record = value(tanks.create(tank()));
     let library = await open();
-    expect(library.notices).toEqual([]);
+    expect(library.older()).toBeUndefined();
     value(library.tankBank.edit(record.id, { waterVolumeL: liters(24), currentPressureBar: barGauge(100) }));
     await library.settled();
     library.close();
     value(tanks.edit(record.id, { currentPressureBar: barGauge(220) }));
-    for (let again = 0; again < 2; again += 1) {
+    for (let again = 0; again < 3; again += 1) {
       now += 1000;
       library = await open();
       expect(value(library.tankBank.get(record.id))).toMatchObject({ waterVolumeL: 24, currentPressureBar: 100 });
-      // Once is enough.
-      expect(library.notices).toEqual(again === 0 ? [expect.stringContaining("“Back gas”")] : []);
+      // Until the diver says that they know.
+      if (again === 2) expect(library.older()).toBeUndefined();
+      else expect(library.older()?.message).toContain("“Back gas”");
+      if (again === 1) await library.olderSeen(library.older()!);
       library.close();
     }
   });
@@ -128,7 +130,14 @@ describe("the move from localStorage", () => {
     value(tanks.edit(other.id, { currentPressureBar: barGauge(220) }));
     await library.reconcile();
     expect(value(library.tankBank.get(other.id))?.currentPressureBar).toBe(100);
-    expect(events.at(-1)).toEqual({ kind: "notice", message: expect.stringContaining("“Other”") });
+    expect(events.at(-1)?.kind).toBe("arrived");
+    expect(library.older()?.message).toContain("“Other”");
+    // This tab may be in the background. The next one says it too, and an answer in one counts for all.
+    const next = await open();
+    expect(next.older()?.message).toContain("“Other”");
+    await next.olderSeen(next.older()!);
+    await library.reconcile();
+    for (const one of [library, next]) expect(one.older()).toBeUndefined();
   });
 
   it("takes a unit set back to the default in an older tab, and none that was never chosen", async () => {
@@ -223,11 +232,12 @@ describe("the move from localStorage", () => {
     expect(library.notices).toEqual([expect.stringContaining("latest records after all")]);
   });
 
-  it("says that the old copy is in use when it could not be shown after the diver chose it", async () => {
+  it.each([["is another", false], ["is gone", true]])("says that the old copy is in use when it could not be shown after the diver chose it, and the database %s", async (_name, gone) => {
     const { tanks } = older();
     const record = value(tanks.create(tank()));
     (await open()).close();
-    storage.setItem(MOVED_KEY, storage.getItem(MOVED_KEY)!.replace(/^moved \S+/, "moved another"));
+    if (gone) factory = new IDBFactory();
+    else storage.setItem(MOVED_KEY, storage.getItem(MOVED_KEY)!.replace(/^moved \S+/, "moved another"));
     const rows = vi.spyOn(RecordDatabase.prototype, "rows").mockRejectedValueOnce(new Error("The database refused a request."));
     await expect(openLibrary({ storage, factory, now: () => now, restore: true })).rejects.toThrow("refused");
     rows.mockRestore();
@@ -571,6 +581,16 @@ describe("records in the database", () => {
     expect(events[0].kind === "arrived" && events[0].cylinders.get(kept.id)?.currentPressureBar).toBe(200);
   });
 
+  it("reach another tab also when only the start of a sync is told", async () => {
+    const [here, there] = [await open(), await open()];
+    const made = value(here.tankBank.create(tank()));
+    await here.settled();
+    await there.reconcile();
+    await here.database!.write([{ kind: "cylinder", id: made.id, values: { name: "From the start" } }]);
+    here.syncChanged();
+    while (value(there.tankBank.get(made.id))?.name !== "From the start") await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+
   it("reach another tab, with the values the cylinder had there", async () => {
     const [here, there] = [await open(), await open()];
     const events = heard(there);
@@ -647,6 +667,12 @@ describe("the check of a plan from another device", () => {
     expect(after((result) => { result.gasLedger = []; })).toEqual(["caveResultSnapshot"]);
     expect(after((result) => { result.gasLedger[0].gasId = "unknown"; })).toEqual(["caveResultSnapshot"]);
     expect(after((result) => { result.gasLedger[0].totalUsedL = 1; })).toEqual(["caveResultSnapshot"]);
+  });
+
+  it("passes a CCR cave plan whose loop fails just before the end, and one with no failure to show", () => {
+    for (const scenarios of [[{ kind: "ccr-loop-failure" as const, targetDistanceM: meters(59.9) }], [{ kind: "ccr-loop-failure" as const, targetDistanceM: meters(30) }], []]) {
+      expect(savedPlanIssues(JSON.parse(JSON.stringify(value(older().plans.create(ccrCavePlan("Sump", { scenarios }))))))).toEqual([]);
+    }
   });
 
   it("passes a gas whose own name looks like a setpoint", () => {

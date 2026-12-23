@@ -65,7 +65,7 @@ function caveDraftOf(title: string, input: CavePlanInput): SavedPlanDraft {
   return { title, normalizedInputSnapshot: input.dive, calculatedPlan: calculated.value.base, warnings: calculated.warnings, caveInputSnapshot: input, caveResultSnapshot: calculated.value };
 }
 export const cavePlan = (title = "Cave"): SavedPlanDraft => caveDraftOf(title, cave);
-export const ccrCavePlan = (title = "Sump"): SavedPlanDraft => caveDraftOf(title, closedCave);
+export const ccrCavePlan = (title = "Sump", change: Partial<CavePlanInput> = {}): SavedPlanDraft => caveDraftOf(title, { ...closedCave, ...change });
 
 /** Numbers that look random and are the same on every run. */
 export function seeded(seed: number): (below: number) => number {
