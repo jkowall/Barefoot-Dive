@@ -175,6 +175,30 @@ describe("the move from localStorage", () => {
     expect(value((await open()).tankBank.list())).toHaveLength(1);
   });
 
+  it("changes nothing when the old copy cannot be opened in place of another database, and says when the latest opened instead", async () => {
+    const { tanks } = older();
+    const record = value(tanks.create(tank()));
+    let library = await open();
+    value(library.tankBank.edit(record.id, { currentPressureBar: barGauge(65) }));
+    await library.settled();
+    library.close();
+    const mark = storage.getItem(MOVED_KEY)!;
+    const other = mark.replace(/^moved \S+/, "moved another");
+    storage.setItem(MOVED_KEY, other);
+    const setItem = storage.setItem.bind(storage);
+    storage.setItem = () => { throw new Error("full"); };
+    const restore = () => openLibrary({ storage, factory, now: () => now, restore: true });
+    await expect(restore()).rejects.toThrow("full");
+    storage.setItem = setItem;
+    expect(storage.getItem(MOVED_KEY)).toBe(other);
+    // The database is as it was, and is the right one after all.
+    storage.setItem(MOVED_KEY, mark);
+    library = await restore();
+    opened.push(library);
+    expect(value(library.tankBank.get(record.id))?.currentPressureBar).toBe(65);
+    expect(library.notices).toEqual([expect.stringContaining("latest records after all")]);
+  });
+
   it("says so when the move cannot be noted, and that the old copy may be old when there is no note", async () => {
     const { tanks } = older();
     const record = value(tanks.create(tank()));
@@ -362,7 +386,7 @@ describe("records in the database", () => {
     const made = value(library.tankBank.create(tank()));
     expect(await library.tankBank.stored()).toBe(true);
     library.database!.write = () => Promise.reject(new Error("gone"));
-    library.database!.rows = () => Promise.reject(new Error("gone"));
+    library.database!.revisions = () => Promise.reject(new Error("gone"));
     value(library.tankBank.edit(made.id, { name: "Lost" }));
     value(library.savedPlans.create(ocPlan()));
     await library.settled();
@@ -382,6 +406,7 @@ describe("records in the database", () => {
     expect(await library.tankBank.stored()).toBe(true);
     expect(value(library.tankBank.get(made.id))?.currentPressureBar).toBe(65);
     // One stored elsewhere that cannot be read leaves nothing to plan with.
+    await library.database!.write([{ kind: "cylinder", id: made.id, values: { name: "Elsewhere" } }]);
     await expect(library.arrived([["cylinder", made.id]])).rejects.toThrow("could not be read");
     expect(library.tankBank.get(made.id).ok).toBe(false);
   });
@@ -448,6 +473,21 @@ describe("records in the database", () => {
     expect(value(here.tankBank.get(id))).toMatchObject({ name: "Left twin", currentPressureBar: 65 });
     expect(events.map((event) => event.kind)).toEqual(["written", "arrived"]);
     expect(events[1].kind === "arrived" && events[1].cylinders.get(id)?.currentPressureBar).toBe(200);
+  });
+
+  it("keep a pressure stored here in the plan when another tab renamed the cylinder at the same time", async () => {
+    const [here, there] = await tabs();
+    const { id } = value(here.tankBank.create(tank()));
+    await here.settled();
+    await there.reconcile();
+    value(there.tankBank.edit(id, { name: "Renamed" }));
+    await there.settled();
+    const events = heard(here);
+    value(here.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    await here.settled();
+    expect(value(here.tankBank.get(id))).toMatchObject({ name: "Renamed", currentPressureBar: 65 });
+    expect(events.map((event) => event.kind)).toEqual(["written", "arrived"]);
+    expect(events[1].kind === "arrived" && events[1].cylinders.get(id)).toMatchObject({ name: "Back gas", currentPressureBar: 65 });
   });
 
   it("take a pressure another tab stored right after one stored here for that tab's", async () => {
@@ -535,6 +575,8 @@ describe("the check of a plan from another device", () => {
     expect(without((copy) => { copy.calculatedPlan.segments[0].gasId = "unknown"; })).toEqual(["calculatedPlan"]);
     expect(without((copy) => { copy.calculatedPlan.segments[0].gasName = "Oxygen"; })).toEqual(["calculatedPlan"]);
     expect(without((copy) => { copy.calculatedPlan.summary.ttsSeconds -= 7; })).toEqual(["calculatedPlan"]);
+    // The way out of this cave ends at the surface, so its time to surface is zero.
+    if (record.caveInputSnapshot === undefined) expect(without((copy) => { copy.calculatedPlan.summary.ttsSeconds = 0; })).toEqual(["calculatedPlan"]);
     if (record.caveInputSnapshot !== undefined || (record.normalizedInputSnapshot as { mode: string }).mode === "oc") expect(without((copy) => { copy.calculatedPlan.gasLedger = []; })).toEqual(["calculatedPlan"]);
     // The cave plan has no stops to leave out.
     if (record.caveInputSnapshot === undefined) {
@@ -547,6 +589,8 @@ describe("the check of a plan from another device", () => {
     expect(without((copy) => { copy.caveInputSnapshot.reserve = { kind: "custom" }; })).toEqual(["caveInputSnapshot"]);
     expect(without((copy) => { copy.caveInputSnapshot.route = []; copy.caveResultSnapshot.exitTimeline = []; })).toEqual(["caveInputSnapshot"]);
     expect(without((copy) => { copy.caveResultSnapshot.exitTimeline[0].durationSeconds += 60; })).toEqual(["caveInputSnapshot"]);
+    expect(without((copy) => { copy.caveResultSnapshot.exitTimeline[0].accessibleCylinderIds = ["unknown"]; })).toEqual(["caveInputSnapshot"]);
+    expect(without((copy) => { copy.caveResultSnapshot.gasLedger = []; })).toEqual(["caveInputSnapshot"]);
     expect(without((copy) => { copy.caveResultSnapshot.exitTimeline = [{}]; })).toEqual(["caveResultSnapshot"]);
   });
 

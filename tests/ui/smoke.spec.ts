@@ -740,7 +740,7 @@ test("blocks Plan after its Tank Bank cylinder is deleted until the diver choose
   await expect(page.getByRole("status").filter({ hasText: /^Source unavailable$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Calculate plan" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Resolve Tank Bank source" })).toBeDisabled();
-  await expect(unavailableSourceNotice(page)).toContainText("The selected Tank Bank cylinder no longer exists in Tank Bank.");
+  await expect(unavailableSourceNotice(page)).toContainText("The selected Tank Bank cylinder is not in Tank Bank now.");
   const source = page.getByLabel("Air cylinder source", { exact: true });
   await expect(source.locator("option")).toHaveText(["Unavailable · selected cylinder", "Ad hoc plan cylinder", "New cylinder copy · Air"]);
 

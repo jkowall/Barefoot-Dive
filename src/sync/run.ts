@@ -65,6 +65,9 @@ async function run({ store, call, accountId, replace = false, changed, started =
     session ??= batch.session;
     if (batch.session !== session) return { kind: "stopped" };
     const result = await call(batch);
+    // Noted for good, also when nobody waits for the answer any more: the change would get through
+    // once enough time has passed, still under its wrong date.
+    if (result.kind === "clock-ahead") await store.clockRefused(accountId, result.now);
     if (stopped()) return { kind: "stopped" };
     switch (result.kind) {
       case "page": {
@@ -99,9 +102,7 @@ async function run({ store, call, accountId, replace = false, changed, started =
         await store.renewDevice();
         break;
       case "clock-ahead":
-        // Noted for good: the change would get through once enough time has passed, still under its
-        // wrong date. Once the clock is right, it gets a new one, once.
-        await store.clockRefused(accountId, result.now);
+        // Once the clock is right, the change gets a new date, once.
         if (repaired || !store.isClockRight(result.now)) return { kind: "clock" };
         break;
       default:

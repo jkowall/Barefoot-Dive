@@ -7,7 +7,8 @@
 import { storageOptions } from "./adapter";
 import { diagnostic, isObject, readJson } from "./codec";
 import { DeletesEverywhere, FillChanged, RecordDatabase, RecordGone, type LegacyRecord, type Operation, type RecordKey, type TakenOver } from "./database";
-import { SETTINGS_ID, changedValues, cylinderOf, isOutdated, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, type Row } from "./fields";
+import { SETTINGS_ID, stamped, changedValues, cylinderOf, isOutdated, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, type Row } from "./fields";
+import { unknownTime } from "./hlc";
 import type { UnitPreferences } from "./preferences";
 import { SAVED_PLANS_KEY, createSavedPlansStore, type SavedPlansStore } from "./savedPlans";
 import { cylinderIssues, isSavedPlan, quarantineDiagnostics, readEntries, type StoredEntry } from "./schema";
@@ -26,7 +27,7 @@ export const DEFAULT_UNITS: UnitPreferences = { depth: "imperial", pressure: "ps
 
 export type LibraryEvent =
   /** Another device or tab changed records. `cylinders` holds those that changed, as they were. */
-  | { readonly kind: "arrived"; readonly cylinders: ReadonlyMap<string, TankRecord> }
+  | { readonly kind: "arrived"; readonly cylinders: ReadonlyMap<string, TankRecord>; /** Not shown any more, since another device has a later version that cannot be used here. No plan may go on with them. */ readonly hidden?: ReadonlySet<string> }
   /** A change made here could not be stored. */
   | { readonly kind: "failed"; readonly message: string }
   /** Another tab started or changed syncing on this device. */
@@ -243,21 +244,23 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       if (options.restore) return undefined;
       throw new RecordsLost(mark.at);
     }
+    const markBefore = storage.getItem(MOVED_KEY);
     const mark = readMark(storage);
     let generation: string | undefined;
+    let anew = false;
     try {
       generation = await database.generation();
       // Opening a database that is gone makes an empty one, and one with another name has other records.
       if (mark !== undefined && mark.generation !== generation) {
         if (!options.restore) throw new RecordsLost(mark.at);
         // The diver was offered the old copy, so that is what opens, and not some other records.
-        if (generation !== undefined) await database.startOver();
+        anew = true;
         generation = undefined;
-      }
+      } else if (mark !== undefined && options.restore) said.push("This browser has your latest records after all, so those opened, and not the old copy.");
       const moving: Mark = { state: "moving", generation: crypto.randomUUID(), at: new Date((options.now ?? Date.now)()).toISOString() };
       // Before the records move, so that no database is ever ahead of a mark that could not be written.
       if (generation === undefined) storage.setItem(MOVED_KEY, markText(moving));
-      const taken = await database.takeOver(readLegacy(storage).records, moving.generation);
+      const taken = await database.takeOver(readLegacy(storage).records, moving.generation, anew);
       if (mark?.state !== "moved" || mark.generation !== taken.generation) {
         // Left at "moving" it names this database all the same, and the next start tries again.
         try {
@@ -268,6 +271,8 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       }
       return { database, taken };
     } catch (error) {
+      // Nothing here changed, so the mark goes back to what it was.
+      if (anew) try { storage.setItem(MOVED_KEY, markBefore!); } catch { /* It names no database then, and the next start asks again. */ }
       if (mark !== undefined || generation !== undefined || await database.generation().catch(() => "unknown") !== undefined) {
         database.close();
         throw error;
@@ -354,7 +359,11 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   const tell = (message: "sync" | readonly RecordKey[]): void => { if (!closed) channel?.postMessage(message); };
 
   /** Shows what others stored. */
-  const take = async (keys: readonly RecordKey[]): Promise<void> => { emit({ kind: "arrived", cylinders: keep(keys, await database.read(keys)) }); };
+  const take = async (keys: readonly RecordKey[]): Promise<void> => {
+    const before = keep(keys, await database.read(keys));
+    const hidden = new Set(keys.flatMap(([kind, id]) => { const row = rows.get(pathOf(kind, id)); return row !== undefined && isOutdated(row) ? [id] : []; }));
+    emit({ kind: "arrived", cylinders: new Map([...before].filter(([id]) => !hidden.has(id))), ...(hidden.size > 0 ? { hidden } : {}) });
+  };
   /** What changed is not known here, so the values from before must not go into a plan. */
   const cannotRead = (): void => {
     broken ??= "The saved records could not be read again. Reload this page.";
@@ -368,9 +377,9 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   const takeMissed = async (): Promise<void> => {
     const now = await database.token();
     if (now === token) return;
-    const stored = new Map((await database.rows()).map((row) => [pathOf(row.kind, row.id), row]));
+    const stored = await database.revisions();
     const missed = [...new Set([...rows.keys(), ...stored.keys()])].filter((path) => rows.get(path)?.revision !== stored.get(path)?.revision);
-    if (missed.length > 0) await take(missed.map((path): RecordKey => { const { kind, id } = (stored.get(path) ?? rows.get(path))!; return [kind, id]; }));
+    if (missed.length > 0) await take(missed.map((path): RecordKey => { const row = rows.get(path); return stored.get(path)?.key ?? [row!.kind, row!.id]; }));
     token = now;
   };
   const reconcile = (): Promise<void> => next(async () => {
@@ -440,10 +449,15 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       const before = keep(keys, stored);
       emit({ kind: "written", keys });
       // The record may hold more than was changed here, such as a pressure from another tab this one has not heard of.
-      const others = new Map([...before].filter(([id, was]) => {
+      const others = new Map([...before].flatMap(([id, was]) => {
         const now = shown.cylinders.get(id);
         const own = operations.find((operation) => operation.kind === "cylinder" && operation.id === id);
-        return now !== undefined && own !== undefined && "values" in own && Object.keys(changedValues(cylinderValues(was), cylinderValues(now))).some((name) => name !== "created" && !Object.hasOwn(own.values, name));
+        if (now === undefined || own === undefined || !("values" in own)) return [];
+        const [old, stored] = [cylinderValues(was), cylinderValues(now)];
+        if (!Object.keys(changedValues(old, stored)).some((name) => name !== "created" && !Object.hasOwn(own.values, name))) return [];
+        // As it was, but for what was changed here: a plan must not go back to a pressure that the diver has just replaced.
+        const mine = cylinderOf({ kind: "cylinder", id, revision: was.revision, fields: stamped({ ...old, ...Object.fromEntries(Object.keys(own.values).map((name) => [name, stored[name]])) }, unknownTime("x")) });
+        return mine === undefined ? [] : [[id, mine] as const];
       }));
       if (others.size > 0) emit({ kind: "arrived", cylinders: others });
     }).then(() => isStored);
@@ -539,10 +553,9 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     },
     database,
     arrived: async (keys) => {
-      if (keys.length > 0) {
-        tell(keys);
-        await readAgain(keys);
-      }
+      if (keys.length > 0) tell(keys);
+      // Not only these: a tab that was closed in the middle of a sync told nobody what it stored.
+      await reconcile();
       // Then what is stored is not what the screens have, and no sync may call itself done.
       if (broken !== undefined) throw new Error(broken);
     },

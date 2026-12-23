@@ -299,7 +299,7 @@ describe("unavailable Tank Bank sources", () => {
 
   it.each<[string, TankBankSnapshot | readonly TankRecord[], Record<string, unknown>, RegExp]>([
     ["archived", [{ ...doubles, archived: true }], { reason: "archived", cylinderName: "Doubles 12 L" }, /“Doubles 12 L” is archived in Tank Bank\./],
-    ["deleted", [spare], { reason: "missing" }, /The selected Tank Bank cylinder no longer exists in Tank Bank\./],
+    ["deleted", [spare], { reason: "missing" }, /The selected Tank Bank cylinder is not in Tank Bank now\./],
     [
       "quarantined",
       { readable: true, records: [spare], quarantined: [{ id: doubles.id, name: "Doubles 12 L" }] },
