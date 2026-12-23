@@ -599,6 +599,11 @@ test("a cylinder another account changed says so in Tank Bank, and goes back to 
     await expect(one.getByText("Plan started")).toBeVisible();
     await expect(one.getByText("A cylinder in this plan changed on another device or in another tab")).toHaveCount(0);
     await expect(one.getByText("1500 psi")).toHaveCount(0);
+    // The pressure in the plan is another one now, and the plan says so until the diver checked it.
+    const notice = one.getByText("What this plan had for “Left twin” was discarded.");
+    await expect(notice).toBeVisible();
+    await one.getByRole("button", { name: "I have checked it" }).click();
+    await expect(notice).toHaveCount(0);
   }
   await nav(page, "Tank bank");
   await expect(page.locator(".bf-record")).toContainText(shown!);
