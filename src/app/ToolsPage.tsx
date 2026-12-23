@@ -33,7 +33,7 @@ import {
 } from "./helpers";
 import { EMERGENCY_MODES, TOOL_CATEGORIES, TOOLS, toolById, type ToolId } from "./toolsCatalog";
 import { SYNC } from "./syncWords";
-import { createInitialToolsSessionState, NO_TANK, partlyFrom, staleSource, tankSnapshot, withCurrentSource, type EmergencyInputSnapshot, type PartlyFrom, type StoredToolResult, type ToolsSessionState } from "./toolsSession";
+import { createInitialToolsSessionState, NO_TANK, partlyFrom, sourceKeys, staleSource, tankSnapshot, withCurrentSource, type EmergencyInputSnapshot, type PartlyFrom, type StoredToolResult, type ToolsSessionState } from "./toolsSession";
 import type { ToolPlanPatch } from "./toolUse";
 
 export type ToolName = ToolId;
@@ -259,7 +259,7 @@ export default function ToolsPage({ units, tanks, tankRevision, waiting, planMod
   const showTankBankSource = activeTool.tankBank && !(session.activeTool === "sac-rmv" && draft.sacMode === "surface-volume") && !(session.activeTool === "emergency-gas" && !emergencyHasCylinder);
   const stale = showTankBankSource ? staleSource(session.activeTool, draft, listedTanks?.ok ? listedTanks.value : undefined, waiting ?? new Set<string>()) : undefined;
   const waitingName = stale?.state === "in-doubt" ? waiting?.get(stale.id) : undefined;
-  const takeCurrent = (tank: TankRecord) => { if (stale !== undefined) patchDraft(withCurrentSource(draft, stale, tank) as Partial<AnyDraft>, true); };
+  const takeCurrent = (tank: TankRecord) => { if (stale !== undefined) patchDraft(withCurrentSource(session.activeTool, draft, stale, tank) as Partial<AnyDraft>, true); };
   const selectTank = (id: string) => {
     const tank = cylinders.find((item) => item.id === id);
     // The values in doubt do not stay behind as if they were typed.
@@ -343,7 +343,7 @@ export default function ToolsPage({ units, tanks, tankRevision, waiting, planMod
             announce
             title={stale.state === "changed" ? SYNC.copyTitle(stale.tank.name) : stale.state === "gone" ? SYNC.toolGoneTitle : SYNC.unknownTitle}
             tone="caution"
-          ><p>{stale.state === "changed" ? SYNC.toolChanged(sourceWords(tankSnapshot(stale.tank), stale.keys, units), sourceWords(draft, stale.keys, units)) : SYNC.toolGone(sourceWords(draft, stale.keys, units))}</p></Callout>}
+          ><p>{stale.state === "changed" ? SYNC.toolChanged(sourceWords(tankSnapshot(stale.tank), sourceKeys(session.activeTool), units), sourceWords(draft, sourceKeys(session.activeTool), units)) : SYNC.toolGone(sourceWords(draft, stale.keys, units))}</p></Callout>}
           {showTankBankSource && tankDisplayName && waitingName === undefined && <p className="bf-source-note" role="status">Snapshot from Tank Bank: {tankDisplayName}{tankDisplayGas ? ` · ${tankDisplayGas}` : ""}, revision {draft.tankRevision}. Editing sourced fields detaches to Manual.{selectedTank && isOlder(selectedTank) ? ` Tank Bank now rev ${selectedTank.revision}; reselect to refresh.` : ""}</p>}
           {session.activeTool === "emergency-gas" && <SegmentedControl label="Cylinder context" onChange={(value) => setField("cylinderMode", value)} options={(d as EmergencyDraft).planningMode === "ccr" ? [{ value: "single-cylinder", label: "Required cylinder" }] : [{ value: "single-cylinder", label: "Check cylinder" }, { value: "schedule-only", label: "Schedule only" }]} value={(d as EmergencyDraft).cylinderMode} />}
           <div inert={waitingName !== undefined}><ToolInputs draft={d} id={session.activeTool} planMode={planMode} units={units} fieldError={fieldError} setField={setField} patchDraft={patchDraft} pressureField={pressureField} /></div>

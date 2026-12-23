@@ -28,7 +28,7 @@ Emergency Gas is different. It requires an explicit entered schedule. Rock Botto
 
 ## Tank Bank and snapshots
 
-Tank Bank is the source for analyzed gas and cylinder records, but selecting a Tank Bank item in Tools creates a session snapshot. Later Tank Bank edits do not silently rewrite the current calculation. Once a value that the tool uses is not what Tank Bank has any more, the tool shows both and no result, until the diver takes the new values or keeps the tool's own. The user can manually detach the session from Tank Bank and continue with entered values; the UI makes that detachment visible. Any Plan operation applies an explicit patch, and later plan saving records the resolved plan gas/cylinder values in its immutable snapshot.
+Tank Bank is the source for analyzed gas and cylinder records, but selecting a Tank Bank item in Tools creates a session snapshot. Later Tank Bank edits do not silently rewrite the current calculation. Once a value that the tool uses is not what Tank Bank has any more, the tool shows both and no result, until the diver takes the new values or keeps the tool's own. Taking them takes all that the tool uses of the cylinder, also in place of what was typed: a capacity typed for one working pressure is another amount of gas at the next. The user can manually detach the session from Tank Bank and continue with entered values; the UI makes that detachment visible. Any Plan operation applies an explicit patch, and later plan saving records the resolved plan gas/cylinder values in its immutable snapshot.
 
 The exact allowed patches are narrow:
 
