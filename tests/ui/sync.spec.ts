@@ -536,10 +536,10 @@ test("offline is no error: the plan and the records work, and what changed waits
   await addCylinder(page, "Left twin");
   await startSync(page);
   state.offline = true;
+  const asked = state.calls.length;
   await addCylinder(page, "Right twin");
   await expect.poll(async () => (await storedRecords(page, "cylinder")).length).toBe(2);
-  // It tries by itself a few seconds after the change.
-  const asked = state.calls.length;
+  // It tries by itself a second after the change.
   await expect.poll(() => state.calls.length, { timeout: 15_000 }).toBeGreaterThan(asked);
   await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeVisible();
   await expect(page.locator(".bf-warnings, .bf-callout")).toHaveCount(0);
