@@ -189,9 +189,14 @@ export function withCurrentGas(draft: PlanDraft, gasKey: string, tank: TankRecor
   return withEachGas(draft, (gas) => (gas.key === gasKey ? withCopyOf(gas, tank) : gas));
 }
 
+/** Only the cylinder's name for its mix, which a changed mix is named from. Undefined once the diver named the gas. */
+export function nameOfCopy({ copied }: GasDraft): CopiedGas | undefined {
+  return copied?.name === undefined ? undefined : { from: copied.from, name: copied.name };
+}
+
 /** The diver answers for this copy: its values are the plan's own from now on. */
 export function withKeptCopy(draft: PlanDraft, gasKey: string): PlanDraft {
-  return withEachGas(draft, (gas) => (gas.key === gasKey ? { ...gas, copied: undefined } : gas));
+  return withEachGas(draft, (gas) => (gas.key === gasKey ? { ...gas, copied: nameOfCopy(gas) } : gas));
 }
 
 /** What of a gas is still a copy once another mix is put in its place: the PPO₂ limit. */
