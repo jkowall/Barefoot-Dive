@@ -107,7 +107,7 @@ export const isComplete = ({ overview, asides, partial, status }: Sync): boolean
 export function needsAttention({ syncs, status, overview, asides, partial }: Sync): boolean {
   if (!syncs) return false;
   const { outcome } = status;
-  return outcome === "signed-out" || outcome === "other-account" || outcome === "storage" || outcome === "clock" || (overview?.unclaimed ?? 0) > 0 || (overview?.unclaimedDeletions.length ?? 0) > 0 || asides.length > 0 || partial > 0 || (overview?.held.length ?? 0) > 0 || (overview?.refused.length ?? 0) > 0;
+  return outcome === "signed-out" || outcome === "other-account" || outcome === "storage" || outcome === "clock" || outcome === "full" || (overview?.unclaimed ?? 0) > 0 || (overview?.unclaimedDeletions.length ?? 0) > 0 || asides.length > 0 || partial > 0 || (overview?.held.length ?? 0) > 0 || (overview?.refused.length ?? 0) > 0;
 }
 
 /** The Account row's second line on a device that syncs. Undefined leaves it to the sign-in state. */

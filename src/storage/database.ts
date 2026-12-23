@@ -87,6 +87,8 @@ export type SyncOverview = {
   /** Why each version from another device was kept aside. */
   readonly held: readonly HeldReason[];
 };
+/** What a batch may hold: a full account takes no plan, and then only deletions, which make room. */
+export type Sending = "all" | "small" | "deletions" | "nothing";
 export type Batch = { readonly accountId: string; /** Which signing-in this is for: a sign-out in any tab begins the next. */ readonly session: string; readonly deviceId: string; readonly cursor: number; readonly changes: readonly PushedChange[]; readonly entries: readonly number[]; /** Nothing is sent before what the server refused for its date is dated again. */ readonly repair?: true };
 
 /**
@@ -583,18 +585,21 @@ export class RecordDatabase {
     });
   }
 
-  /** What to send next, or undefined when this device no longer syncs with the account. `takeOnly`: send nothing. */
-  public async nextBatch(accountId: string, takeOnly = false): Promise<Batch | undefined> {
+  /** What to send next of `sending`, or undefined when this device no longer syncs with the account. */
+  public async nextBatch(accountId: string, sending: Sending = "all"): Promise<Batch | undefined> {
     const read = await this.transaction("readwrite", async (tx) => ({ state: await this.syncState(tx), session: await this.session(tx), clock: await this.clock(tx) }));
     if (read.state?.accountId !== accountId) return undefined;
     const repair = read.state.refusedAfter !== undefined;
-    if (takeOnly || repair) return { accountId, session: read.session, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes: [], entries: [], ...(repair ? { repair } : {}) };
+    if (sending === "nothing" || repair) return { accountId, session: read.session, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes: [], entries: [], ...(repair ? { repair } : {}) };
     const outbox = await this.transaction("readonly", (tx) => this.outbox(tx));
     const changes: PushedChange[] = [];
     const entries: number[] = [];
     const unsent = new Set(outbox.flatMap((entry) => (entry.kind === "savedPlan" && entry.refused !== undefined ? [entry.id] : [])));
     let bytes = 0;
-    const ready = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined);
+    // A title goes nowhere before its plan.
+    const plansWaiting = new Set(outbox.flatMap((entry) => (entry.kind === "savedPlan" && !entry.deleted ? [entry.id] : [])));
+    const goes = ({ kind, id, deleted }: OutboxEntry): boolean => sending === "all" || deleted || (sending === "small" && kind !== "savedPlan" && !(kind === "savedPlanState" && plansWaiting.has(id)));
+    const ready = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined && goes(entry));
     // All that waits of one cylinder goes together, since the other devices would show what came of it.
     const together = [...new Set(ready.map((entry) => (entry.kind === "cylinder" ? entry.id : entry)))].flatMap((one) => (typeof one === "string" ? ready.filter((entry) => entry.kind === "cylinder" && entry.id === one) : [one]));
     for (const [index, entry] of together.entries()) {
@@ -631,7 +636,7 @@ export class RecordDatabase {
       return true;
     });
     // Changed again in another tab meanwhile, and that is in one of its entries now.
-    if (!given) return this.nextBatch(accountId);
+    if (!given) return this.nextBatch(accountId, sending);
     return { accountId, session: read.session, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes, entries };
   }
 

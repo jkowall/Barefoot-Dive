@@ -1013,3 +1013,44 @@ it("ends the same on three devices after any mix of changes and syncs", async ()
     expect(devices[2].shown()).toEqual(devices[0].shown());
   }
 }, 30_000);
+
+describe("a full account", () => {
+  it("still gets pressures and what others send, says that it is full, and takes the plans once a deletion made room", async () => {
+    const first = value(phone.library.savedPlans.create(ocPlan("First")));
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    world.accountBytes = 5_000;
+    const second = value(phone.library.savedPlans.create(ocPlan("Second")));
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    value(tablet.library.tankBank.create(tank("From the tablet")));
+    expect(await tablet.sync()).toBe("done");
+    expect(await phone.sync()).toBe("full");
+    expect(phone.shown().cylinders.map((one) => one.name)).toContain("From the tablet");
+    expect((await phone.library.database!.overview()).waiting).toBeGreaterThan(0);
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(65);
+    // Neither the plan nor its title alone.
+    expect(world.rows().some((row) => row.record_id === second.id)).toBe(false);
+
+    world.accountBytes = held() + 2_000;
+    value(phone.library.savedPlans.delete(first.id));
+    expect(await phone.sync()).toBe("done");
+    await tablet.sync();
+    expect(tablet.shown().plans.map((plan) => plan.id)).toEqual([second.id]);
+  });
+
+  it("with no room at all still takes deletions, and the rest waits", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    world.accountBytes = -5_000_000;
+    value(phone.library.tankBank.create(tank("Waits")));
+    expect(await phone.sync()).toBe("full");
+    value(phone.library.tankBank.delete(id));
+    expect(await phone.sync()).toBe("full");
+    await tablet.sync();
+    expect(tablet.shown().cylinders).toEqual([]);
+    world.accountBytes = undefined;
+    expect(await phone.sync()).toBe("done");
+  });
+  const held = () => world.rows().reduce((sum, row) => sum + 512 + (row.body?.length ?? 0), 0);
+});

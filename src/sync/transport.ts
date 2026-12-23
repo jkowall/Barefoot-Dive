@@ -31,6 +31,15 @@ export const PULL_PAGE_BYTES = 4_000_000;
 const MAX_SAVED_PLAN_BYTES = 1_000_000;
 const MAX_BODY_BYTES = 65_536;
 export const MAX_REQUEST_BYTES = 1_500_000;
+/**
+ * What one account may hold here: each version's body, and VERSION_BYTES for its row. A push with a
+ * saved plan has to stay under it. One without may pass it by SMALL_SPARE_BYTES, so that a full account
+ * still gets a cylinder's new pressure to the other devices, and one of deletions alone by a little more.
+ */
+export const MAX_ACCOUNT_BYTES = 50_000_000;
+export const SMALL_SPARE_BYTES = 5_000_000;
+export const DELETION_SPARE_BYTES = 1_000_000;
+export const VERSION_BYTES = 512;
 
 /** The largest body of a kind, in UTF-8 bytes. */
 export function maxBodyBytes(kind: SyncKind): number {

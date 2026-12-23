@@ -62,7 +62,7 @@ function OutcomeLine({ sync: { status } }: { readonly sync: Sync }) {
   if (status.running) return <p className="bf-field__hint" role="status">{SYNC.running}</p>;
   if (status.outcome === undefined || status.outcome === "done" || status.outcome === "stopped") return null;
   // No connection is ordinary at a dive site, so only what waits for the diver is marked.
-  const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage" || status.outcome === "clock";
+  const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage" || status.outcome === "clock" || status.outcome === "full";
   return <Callout announce title={SYNC_OUTCOMES[status.outcome]} tone={waits ? "caution" : "info"} />;
 }
 
