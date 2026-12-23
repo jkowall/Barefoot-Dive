@@ -1,5 +1,5 @@
 -- Planner's synced record versions, in the database the three Barefoot apps share.
--- Applied by the owner with: npx wrangler d1 migrations apply barefoot-choptima --remote
+-- Applied by the owner with: npx wrangler d1 migrations apply barefoot --remote
 -- A released migration is never edited. A later change adds the next numbered file.
 -- Times are milliseconds since the Unix epoch.
 --
