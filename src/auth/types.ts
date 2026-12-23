@@ -20,6 +20,8 @@ export type SessionState =
 /** One entry of `GET /api/account/sessions`. Times are milliseconds since the epoch, as the Worker stores them. */
 export interface AccountSession {
   readonly id: string;
+  /** The Barefoot app it belongs to. Null while no app has named it as its own. */
+  readonly app: string | null;
   readonly client: string;
   readonly createdAt: number;
   readonly lastSeenAt: number;

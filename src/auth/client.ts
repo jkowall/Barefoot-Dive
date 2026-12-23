@@ -102,10 +102,10 @@ function sessionStateFrom(body: unknown): SessionState | undefined {
 
 function sessionFrom(value: unknown): AccountSession | undefined {
   if (!isRecord(value)) return undefined;
-  const { id, client, createdAt, lastSeenAt, expiresAt, current } = value;
-  if (typeof id !== "string" || id === "" || typeof client !== "string" || typeof current !== "boolean") return undefined;
+  const { id, app = null, client, createdAt, lastSeenAt, expiresAt, current } = value;
+  if (typeof id !== "string" || id === "" || (app !== null && typeof app !== "string") || typeof client !== "string" || typeof current !== "boolean") return undefined;
   if (!isTime(createdAt) || !isTime(lastSeenAt) || !isTime(expiresAt)) return undefined;
-  return { id, client, createdAt, lastSeenAt, expiresAt, current };
+  return { id, app, client, createdAt, lastSeenAt, expiresAt, current };
 }
 
 function sessionsFrom(body: unknown): readonly AccountSession[] | undefined {

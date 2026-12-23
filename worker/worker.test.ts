@@ -255,6 +255,24 @@ describe("routing and switches", () => {
     expect((await browser.request("/api/sync", { method: "POST", body: "{}" })).status).toBe(429);
   });
 
+  it("takes only sessions that name this app, or none, and names those", async () => {
+    const browser = new Browser();
+    await browser.signInWithGoogle("g-1");
+    const app = () => (db.raw.prepare("SELECT app FROM sessions").get() as { app: string | null }).app;
+    const signedIn = async () => ((await (await browser.request("/api/auth/session")).json()) as { signedIn: boolean }).signedIn;
+    expect(app()).toBe("planner");
+    db.raw.prepare("UPDATE sessions SET app = NULL").run();
+    expect(await signedIn()).toBe(true);
+    expect(app()).toBe("planner");
+    for (const other of ["choptima", "blender"]) {
+      db.raw.prepare("UPDATE sessions SET app = ?").run(other);
+      expect(await signedIn()).toBe(false);
+      expect(app()).toBe(other);
+    }
+    db.raw.prepare("UPDATE sessions SET app = 'planner'").run();
+    expect(((await (await browser.request("/api/account/sessions")).json()) as { sessions: object[] }).sessions).toMatchObject([{ app: "planner", current: true }]);
+  });
+
   it("takes no session of another Barefoot app, whose tokens are hashed without this app's name", async () => {
     const env = makeEnv();
     const browser = new Browser(env);
