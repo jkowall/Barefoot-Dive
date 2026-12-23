@@ -3,7 +3,7 @@
  * after another. Each answer is applied in one transaction, so a sync can stop at any point and the
  * next one goes on from there.
  */
-import type { RecordDatabase, RecordKey } from "../storage/database";
+import type { RecordDatabase, RecordKey, Sending } from "../storage/database";
 import type { SyncCall } from "./call";
 
 export type SyncResult = {
@@ -16,6 +16,8 @@ export type SyncResult = {
     | "storage"
     /** This device's clock is ahead, and only the diver can set it. */
     | "clock"
+    /** Everything the server had is here, and there all that it still takes. The account is full, so the rest waits here. */
+    | "full"
     | "account-changed" | "signed-out" | "rate-limited" | "off" | "offline" | "server" | "stopped";
 };
 
@@ -60,9 +62,12 @@ async function run({ store, call, accountId, replace = false, changed, started =
   let session: string | undefined;
   let renewed = false;
   let repaired = false;
+  // A refusal of a full account leaves less to send, and pages still come. Once deletions went, all of it is tried again.
+  let sending: Sending = "all";
+  let freed = false;
   for (;;) {
     if (stopped()) return { kind: "stopped" };
-    const batch = await store.nextBatch(accountId);
+    const batch = await store.nextBatch(accountId, sending);
     // Another tab gave this device to another account meanwhile.
     if (batch === undefined) return { kind: "account-changed" };
     // Or the diver signed out in one, whoever signed in since.
@@ -78,7 +83,7 @@ async function run({ store, call, accountId, replace = false, changed, started =
         const applied = await store.applyPage(batch, result.page, stopped);
         if (applied === "dropped") {
           if (stopped()) return { kind: "stopped" };
-          const now = await store.nextBatch(accountId, true);
+          const now = await store.nextBatch(accountId, "nothing");
           return { kind: now !== undefined && now.session !== session ? "stopped" : "account-changed" };
         }
         await changed(applied);
@@ -92,9 +97,20 @@ async function run({ store, call, accountId, replace = false, changed, started =
           break;
         }
         progress();
-        if (result.page.more || (await store.overview()).waiting > 0) break;
+        freed ||= sending !== "all" && batch.changes.some((change) => change.deleted);
+        if (result.page.more) break;
+        if ((await store.overview()).waiting > 0) {
+          if (sending === "all" || batch.changes.length > 0) break;
+          if (!freed) return { kind: "full" };
+          sending = "all";
+          freed = false;
+          break;
+        }
         return { kind: await store.finished(batch) ? "done" : "stopped" };
       }
+      case "full":
+        sending = sending === "all" ? "small" : sending === "small" ? "deletions" : "nothing";
+        break;
       case "entry-refused":
         await store.refuse(accountId, result.entry, result.reason);
         progress();

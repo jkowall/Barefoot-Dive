@@ -202,6 +202,11 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         finishedAt = Date.now();
         regularIn(REGULAR_MS);
         return;
+      case "full":
+        // Pages still come, and so does what a full account takes.
+        failures = 0;
+        regularIn(REGULAR_MS);
+        return;
       case "offline":
       case "server":
       case "rate-limited":

@@ -7,7 +7,7 @@
 import { storageOptions } from "./adapter";
 import { diagnostic, isObject, readJson } from "./codec";
 import { DeletesEverywhere, FillChanged, RecordDatabase, RecordGone, type LegacyRecord, type OlderChange, type Operation, type RecordKey, type TakenOver } from "./database";
-import { SETTINGS_ID, stamped, changedValues, cylinderHeld, cylinderOf, isOutdated, isUnread, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, versionOf, type Row } from "./fields";
+import { SETTINGS_ID, stamped, changedValues, cylinderHeld, cylinderOf, isOutdated, isUnread, otherFill, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, versionOf, type Row } from "./fields";
 import { unknownTime } from "./hlc";
 import type { UnitPreferences } from "./preferences";
 import { SAVED_PLANS_KEY, createSavedPlansStore, type SavedPlansStore } from "./savedPlans";
@@ -57,7 +57,7 @@ export type Library = {
   /** Cylinders with two fills, of which only the diver can tell the right one. */
   readonly asides: () => readonly Aside[];
   /** The diver chose between the two fills of one of those. A plan that uses the cylinder goes on with the choice, as after any change made here. */
-  readonly settleAside: (aside: Aside, use: boolean) => Promise<void>;
+  readonly settleAside: (aside: Aside, use: boolean | "correct") => Promise<void>;
   /** Records of which only a part is here, so that no screen shows them. */
   readonly partial: () => number;
   /** Whether the screens say that a deletion reaches the other devices. While they do not and it would, none is made. */
@@ -76,6 +76,8 @@ export type Aside = {
   readonly inUse: TankRecord;
   /** Nothing of it is used before the diver chose. Without `here`, they only have to say whether what is here is right. */
   readonly unsure?: true;
+  /** The diver said that it is wrong. It shows in Tank Bank, to be corrected there. */
+  readonly mend?: true;
 };
 export type Fill = Pick<TankRecord, "waterVolumeL" | "workingPressureBar" | "gas" | "maximumPPO2" | "currentPressureBar" | "minimumPressureBar">;
 
@@ -631,10 +633,10 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       } catch { cannotRead(); }
     }),
     asides: () => [...rows.values()].flatMap((row) => {
-      const here = row.unsure ? row.pending?.x : row.aside;
+      const here = otherFill(row);
       // Not while a later one is here that cannot be read: nobody could choose that.
       const inUse = row.kind !== "cylinder" || (here === undefined && !row.unsure) || (isUnread(row) && row.unread! > (row.pending?.s ?? "")) ? undefined : cylinderHeld(row);
-      return inUse === undefined ? [] : [{ id: row.id, name: inUse.name, inUse, ...(here === undefined ? {} : { here: here as Fill }), ...(row.unsure ? { unsure: true as const } : {}) }];
+      return inUse === undefined ? [] : [{ id: row.id, name: inUse.name, inUse, ...(here === undefined ? {} : { here: here as Fill }), ...(row.unsure ? { unsure: true as const } : {}), ...(row.mend ? { mend: true as const } : {}) }];
     }),
     settleAside: ({ id, here, inUse }, use) => next(async () => {
       if (broken !== undefined) return;

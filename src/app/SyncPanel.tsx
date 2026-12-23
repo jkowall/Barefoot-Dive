@@ -62,7 +62,7 @@ function OutcomeLine({ sync: { status } }: { readonly sync: Sync }) {
   if (status.running) return <p className="bf-field__hint" role="status">{SYNC.running}</p>;
   if (status.outcome === undefined || status.outcome === "done" || status.outcome === "stopped") return null;
   // No connection is ordinary at a dive site, so only what waits for the diver is marked.
-  const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage" || status.outcome === "clock";
+  const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage" || status.outcome === "clock" || status.outcome === "full";
   return <Callout announce title={SYNC_OUTCOMES[status.outcome]} tone={waits ? "caution" : "info"} />;
 }
 
@@ -77,22 +77,29 @@ export function SyncIssues({ sync, library, units }: { readonly sync: Sync; read
   };
   const groups = (["newer", "ahead", "invalid"] as const).map((group) => ({ group, count: held.filter((reason) => heldGroup(reason) === group).length })).filter(({ count }) => count > 0);
   return <>
-    {sync.asides.map((aside) => <Callout
-      actions={<>
-        <Button onClick={() => sync.settleAside(aside, false)} variant="secondary">{aside.here === undefined ? SYNC.unsureRight : aside.unsure ? SYNC.unsureKeep : SYNC.asideKeep}</Button>
-        {aside.here !== undefined && <Button onClick={() => sync.settleAside(aside, true)} variant="secondary">{aside.unsure ? SYNC.unsureUse : SYNC.asideUse}</Button>}
-      </>}
-      key={aside.id}
-      title={aside.here === undefined ? SYNC.unsureTitle(aside.name) : SYNC.asideTitle(aside.name)}
-      tone="caution"
-    >
-      <p>{aside.here === undefined ? SYNC.unsureAlone : aside.unsure ? SYNC.unsureBody : SYNC.asideBody}</p>
-      <ul className="bf-account__issues">
-        {aside.here === undefined
-          ? fillWords(aside.inUse, units).map(({ label, shown }) => <li key={label}>{`${label}: ${shown}`}</li>)
-          : fillDifferences(aside.inUse, aside.here, units).map(({ label, a, b }) => <li key={label}>{(aside.unsure ? SYNC.unsureLine : SYNC.asideLine)(label, a, b)}</li>)}
-      </ul>
-    </Callout>)}
+    {sync.asides.map((aside) => {
+      const { id, name, here, inUse, unsure, mend } = aside;
+      const differences = here === undefined ? [] : fillDifferences(inUse, here, units);
+      // With nothing to choose from, or twice the same, the diver only says whether it is right.
+      const choice = differences.length > 0;
+      return <Callout
+        actions={<>
+          <Button onClick={() => sync.settleAside(aside, false)} variant="secondary">{!choice ? SYNC.unsureRight : unsure ? SYNC.unsureKeep : SYNC.asideKeep}</Button>
+          {choice && <Button onClick={() => sync.settleAside(aside, true)} variant="secondary">{unsure ? SYNC.unsureUse : SYNC.asideUse}</Button>}
+          {unsure && !mend && <Button onClick={() => sync.settleAside(aside, "correct")} variant="secondary">{choice ? SYNC.unsureNeither : SYNC.unsureWrong}</Button>}
+        </>}
+        key={id}
+        title={mend ? SYNC.mendTitle(name) : choice ? SYNC.asideTitle(name) : SYNC.unsureTitle(name)}
+        tone="caution"
+      >
+        <p>{mend ? SYNC.mendBody : !choice ? SYNC.unsureAlone : unsure ? SYNC.unsureBody : SYNC.asideBody}</p>
+        <ul className="bf-account__issues">
+          {choice
+            ? differences.map(({ label, a, b }) => <li key={label}>{(unsure ? SYNC.unsureLine : SYNC.asideLine)(label, a, b)}</li>)
+            : fillWords(inUse, units).map(({ label, shown }) => <li key={label}>{`${label}: ${shown}`}</li>)}
+        </ul>
+      </Callout>;
+    })}
     {sync.partial > 0 && <Callout title={SYNC.partialTitle(sync.partial)} tone="caution"><p>{SYNC.partialBody}</p></Callout>}
     {held.length > 0 && <Callout title={SYNC.heldTitle} tone="caution">
       <p>{SYNC.heldBody}</p>

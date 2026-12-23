@@ -24,6 +24,8 @@ export class World {
   public readonly db: TestD1 = createTestD1();
   public now = Date.UTC(2026, 11, 22, 9);
   public pageBytes: number | undefined;
+  /** What an account may hold, when a test makes it less. */
+  public accountBytes: number | undefined;
   private readonly env: Env = { ASSETS: { fetch: async () => new Response("asset") }, DB: this.db, APP_ORIGIN: ORIGIN, AUTH_ENABLED: "true", SYNC_ENABLED: "true" };
 
   public account(id: string): void { this.db.raw.prepare("INSERT OR IGNORE INTO users (id, created_at) VALUES (?, ?)").run(id, this.now); }
@@ -32,7 +34,7 @@ export class World {
     const headers = new Headers(init.headers);
     headers.set("cookie", cookie);
     headers.set("origin", ORIGIN);
-    return handle(new Request(`${ORIGIN}/api/sync`, { method: "POST", headers, body: init.body as string }), this.env, { now: () => this.now, fetch, ...(this.pageBytes === undefined ? {} : { pullPageBytes: this.pageBytes }) });
+    return handle(new Request(`${ORIGIN}/api/sync`, { method: "POST", headers, body: init.body as string }), this.env, { now: () => this.now, fetch, ...(this.pageBytes === undefined ? {} : { pullPageBytes: this.pageBytes }), ...(this.accountBytes === undefined ? {} : { accountBytes: this.accountBytes }) });
   }
   public rows(): readonly { kind: string; record_id: string; deleted: number; body: string | null }[] {
     return this.db.raw.prepare("SELECT kind, record_id, deleted, body FROM planner_versions ORDER BY seq").all() as never;

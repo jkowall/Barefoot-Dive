@@ -15,6 +15,8 @@ interface Server {
   offline: boolean;
   /** The next answer says that more is to come, and then the connection is gone. */
   breaksOff?: boolean;
+  /** No room is left for anything new. */
+  full?: boolean;
 }
 const server = (): Server => ({ sync: true, accountId: "a-1", signedIn: true, versions: [], calls: [], offline: false });
 
@@ -35,6 +37,7 @@ async function connect(context: BrowserContext, state: Server): Promise<void> {
     if (pathname === "/api/account/sessions") return reply({ sessions: [{ id: "s", client: "web", createdAt: 1, lastSeenAt: 1, expiresAt: 2, current: true }] });
     if (!state.signedIn) return reply({ error: "signed-out" }, 401);
     const { deviceId, cursor, changes } = request.postDataJSON() as { deviceId: string; cursor: number; changes: Omit<Server["versions"][number], "seq" | "deviceId">[] };
+    if (state.full && changes.length > 0) return reply({ error: "storage-full" }, 507);
     for (const change of changes) state.versions.push({ ...change, seq: state.versions.length + 1, deviceId });
     const more = state.breaksOff === true;
     if (more) Object.assign(state, { breaksOff: false, offline: true });
@@ -174,8 +177,13 @@ test("a cylinder is checked by the diver when the account changed before everyth
   await page.goto("/");
   await addCylinder(page, "Left twin");
   await startSync(page);
+  // Set once the dialog has read the account: the next answer is the sync's.
+  const open = await openAccount(page);
+  await expect(open.getByRole("button", { name: "Sync now" })).toBeEnabled();
   state.breaksOff = true;
-  await syncNow(page);
+  await open.getByRole("button", { name: "Sync now" }).click();
+  await expect.poll(() => state.offline).toBe(true);
+  await expect(open.getByRole("button", { name: "Sync now" })).toBeEnabled();
   Object.assign(state, { offline: false, accountId: "a-2" });
   state.versions.length = 0;
   await page.reload();
@@ -186,12 +194,16 @@ test("a cylinder is checked by the diver when the account changed before everyth
   await expect(dialog.getByText(/^Current pressure: \d+ psi$/)).toBeVisible();
   expect(state.versions).toEqual([]);
   await expect(page.locator(".bf-record")).toHaveCount(0);
-  await dialog.getByRole("button", { name: "I have checked them" }).click();
-  await expect(dialog.getByText("Are the values of “Left twin” right?")).toHaveCount(0);
-  await expect.poll(() => state.versions.length).toBe(1);
+  await dialog.getByRole("button", { name: "They are wrong" }).click();
+  await expect(dialog.getByText("Correct “Left twin” in Tank Bank")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "They are wrong" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).click();
-  await nav(page, "Tank bank");
-  await expect(page.locator(".bf-record")).toHaveCount(1);
+  expect(state.versions).toEqual([]);
+  await editPressure(page, "1000");
+  await syncNow(page);
+  expect(state.versions).toHaveLength(1);
+  await openAccount(page);
+  await expect(dialog.getByText("Correct “Left twin” in Tank Bank")).toHaveCount(0);
 });
 
 test("another tab shows a change at once and keeps its plan as it was", async ({ page, context }) => {
@@ -403,4 +415,23 @@ test("another account asks before it takes this device's records", async ({ page
   await page.getByRole("dialog", { name: "Add this device's records to this account?" }).getByRole("button", { name: "Add them" }).click();
   await expect.poll(() => state.versions.length).toBe(1);
   await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+});
+
+test("a full account says what does not go out, and marks the menu", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await startSync(page);
+  state.full = true;
+  await addCylinder(page, "Left twin");
+  await syncNow(page);
+  const dialog = await openAccount(page);
+  await expect(dialog.getByText(/Your account has no room for more saved plans/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("button", { name: /^Menu.+/ })).toBeVisible();
+  state.full = false;
+  await syncNow(page);
+  await openAccount(page);
+  await expect(dialog.getByText(/Your account has no room/)).toHaveCount(0);
+  expect(state.versions).toHaveLength(1);
 });

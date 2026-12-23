@@ -36,7 +36,7 @@ export type Sync = {
   /** The diver said that these, deleted under another account, stay in this one. */
   readonly keepDeleted: (accountId: string, deletions: readonly UnclaimedDeletion[]) => void;
   /** The diver chose between a fill made here under a wrong clock and the one in use. */
-  readonly settleAside: (aside: Aside, use: boolean) => void;
+  readonly settleAside: (aside: Aside, use: boolean | "correct") => void;
 };
 
 export function useSync(library: Library | undefined): Sync {
@@ -90,7 +90,7 @@ export function useSync(library: Library | undefined): Sync {
   const then = useCallback((done: Promise<void> | undefined) => { done?.then(() => service.current?.now(), () => undefined); }, []);
   const claim = useCallback((accountId: string, what: "changes" | readonly UnclaimedDeletion[]) => then(library?.database?.claim(accountId, what)), [library, then]);
   const keepDeleted = useCallback((accountId: string, deletions: readonly UnclaimedDeletion[]) => then(library?.database?.keepDeleted(accountId, deletions)), [library, then]);
-  const settleAside = useCallback((aside: Aside, use: boolean) => then(library?.settleAside(aside, use)), [library, then]);
+  const settleAside = useCallback((aside: Aside, use: boolean | "correct") => then(library?.settleAside(aside, use)), [library, then]);
   const syncs = overview?.state !== undefined;
   // After the screens say it, and not before.
   useEffect(() => { library?.tellsOfSync(syncs); }, [library, syncs]);
@@ -107,7 +107,7 @@ export const isComplete = ({ overview, asides, partial, status }: Sync): boolean
 export function needsAttention({ syncs, status, overview, asides, partial }: Sync): boolean {
   if (!syncs) return false;
   const { outcome } = status;
-  return outcome === "signed-out" || outcome === "other-account" || outcome === "storage" || outcome === "clock" || (overview?.unclaimed ?? 0) > 0 || (overview?.unclaimedDeletions.length ?? 0) > 0 || asides.length > 0 || partial > 0 || (overview?.held.length ?? 0) > 0 || (overview?.refused.length ?? 0) > 0;
+  return outcome === "signed-out" || outcome === "other-account" || outcome === "storage" || outcome === "clock" || outcome === "full" || (overview?.unclaimed ?? 0) > 0 || (overview?.unclaimedDeletions.length ?? 0) > 0 || asides.length > 0 || partial > 0 || (overview?.held.length ?? 0) > 0 || (overview?.refused.length ?? 0) > 0;
 }
 
 /** The Account row's second line on a device that syncs. Undefined leaves it to the sign-in state. */

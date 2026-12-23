@@ -50,7 +50,7 @@ const fakeFetch: typeof fetch = async (input, init) => {
 /** A browser: keeps cookies between requests and sends the app's Origin on writes. */
 class Browser {
   readonly cookies = new Map<string, string>();
-  constructor(private env: Env = makeEnv(), private readonly limits: { readonly pullPageBytes?: number } = {}) {}
+  constructor(private env: Env = makeEnv(), private readonly limits: { readonly pullPageBytes?: number; readonly accountBytes?: number } = {}) {}
 
   setEnv(env: Env): void {
     this.env = env;
@@ -1174,6 +1174,57 @@ describe("sync transport", () => {
       await sync(me, { deviceId: "m", cursor: 0, changes: [change("cylinder", "r", "5", null)] });
       await sync(them, { deviceId: "t", cursor: 0, changes: [change("cylinder", "r", "6")] });
       expect(stored().filter((row) => row.deleted === 0)).toHaveLength(2);
+    });
+  });
+
+  describe("a full account", () => {
+    const used = () => (db.raw.prepare("SELECT bytes FROM planner_usage").get() as { bytes: number } | undefined)?.bytes;
+    const held = () => (db.raw.prepare("SELECT SUM(512 + COALESCE(LENGTH(CAST(body AS BLOB)), 0)) AS bytes FROM planner_versions").get() as { bytes: number | null }).bytes ?? 0;
+    const body = (bytes: number) => JSON.stringify("é".repeat((bytes - 2) / 2));
+    const signedIn = async (accountBytes: number) => {
+      const browser = new Browser(makeEnv(), { accountBytes });
+      await browser.signInWithGoogle("g-sub");
+      return browser;
+    };
+
+    it("is counted in bytes, a retry once, and a deletion gives back what it removes", async () => {
+      const browser = await signedIn(1_000_000);
+      const push = { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(1000)), change("savedPlanState", "p", "2", body(100)), change("cylinder", "c", "3", body(100))] };
+      for (let again = 0; again < 2; again += 1) {
+        await sync(browser, push);
+        expect([used(), held()]).toEqual([1200 + 3 * 512, 1200 + 3 * 512]);
+      }
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "4", null)] });
+      expect([used(), held()]).toEqual([100 + 2 * 512, 100 + 2 * 512]);
+    });
+
+    it("takes no plan past its limit, still takes a cylinder, a deletion, and a pull, and stores nothing it refuses", async () => {
+      const browser = await signedIn(10_000);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(9000))] });
+      const refused = await call(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(1000)), change("cylinder", "c", "3")] });
+      expect([refused.status, await refused.json()]).toEqual([507, { error: "storage-full" }]);
+      expect([used(), held()]).toEqual([9512, 9512]);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "c", "3", body(1000))] });
+      expect(used()).toBe(9512 + 1512);
+      expect((await sync(browser, { deviceId: "e", cursor: 0, changes: [] })).changes).toHaveLength(2);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "4", null)] });
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "5", body(1000))] });
+      expect(used()).toBe(held());
+    });
+
+    it("is counted again before it refuses, since a Worker from before the count can have deleted something", async () => {
+      const browser = await signedIn(10_000);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(9000))] });
+      db.raw.exec("DELETE FROM planner_versions");
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(9000))] });
+      expect([used(), held()]).toEqual([9512, 9512]);
+    });
+
+    it("goes with the account", async () => {
+      const browser = await signedIn(10_000);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "c", "1")] });
+      expect((await browser.write("/api/account", "DELETE")).status).toBe(200);
+      expect(used()).toBeUndefined();
     });
   });
 

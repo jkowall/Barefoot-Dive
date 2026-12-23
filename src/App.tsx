@@ -25,7 +25,7 @@ import { createInitialCaveWorkspaceSession, type CaveWorkspaceSession } from "./
 import { ActionButton } from "./app/controls";
 import { formatDiagnostic } from "./app/diagnosticText";
 import { DEFAULT_PREFERENCES, type UnitPreferences } from "./app/helpers";
-import { DEFAULT_PLAN_DRAFT, withGasPlanning, type PlanDraft } from "./app/planning";
+import { DEFAULT_PLAN_DRAFT, withCurrentGases, type PlanDraft } from "./app/planning";
 import { cylindersIn, NO_PINS, pinChanged, pinnedRecords, pinsInUse, withoutPins, withPins, type Pins } from "./app/pinnedTanks";
 import PlanPage from "./app/PlanPage";
 import { buildRecalculation } from "./app/recalculation";
@@ -334,10 +334,7 @@ export default function App({ library, libraryError, onRestore }: {
   const usePinnedNow = () => {
     if (route !== "plan") return setCavePins(NO_PINS);
     const listed = library?.tankBank.list();
-    if (planDraft.gasPlanning === "gas-only" && listed?.ok) {
-      const taken = listed.value.filter(({ id }) => pinnedInPlan.has(id)).map((record) => ({ ...record, archived: false }));
-      setPlanDraft(withGasPlanning(planDraft, "gas-only", taken));
-    }
+    if (listed?.ok) setPlanDraft(withCurrentGases(planDraft, pinnedInPlan, listed.value));
     setPlanPins(NO_PINS);
   };
   const requestToolPatch = (patch: ToolPlanPatch) => {
