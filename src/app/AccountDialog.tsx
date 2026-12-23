@@ -118,7 +118,7 @@ function failureNotice(failure: AccountFailure): Notice {
  * full-page navigation to the Worker; every other action is a request that changes the account on
  * the server and nothing on this device.
  */
-function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, hasUnsavedWork: () => boolean, settled: () => Promise<void>, headingRef: RefObject<HTMLHeadingElement | null>) {
+function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, onSignedIn: (accountId: string) => void, hasUnsavedWork: () => boolean, settled: () => Promise<void>, headingRef: RefObject<HTMLHeadingElement | null>) {
   const [view, setView] = useState<View>({ kind: "checking", again: false });
   const [busy, setBusy] = useState(false);
   /** The session the delete confirmation was opened for. It closes if the view shows another. */
@@ -149,12 +149,13 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
     const next = await readView(seenOn);
     if (ticket !== readCount.current) return;
     onStatus(statusOf(next));
+    if (next.kind === "signed-in" && next.sync) onSignedIn(next.accountId);
     if (!showing.current) return;
     setView(next);
     // A delete confirmation stays open only while the view still shows the session it was opened for.
     if (next.kind !== "signed-in" || next.confirmed) setAsking(false);
     setConfirmingFor((shown) => (next.kind === "signed-in" && next.sessionId === shown ? shown : undefined));
-  }, [onStatus]);
+  }, [onSignedIn, onStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -261,7 +262,7 @@ export function AccountDialog({ open, sync, library, units, editedCylinder, hasU
   readonly onStatus: (status: AccountStatus) => void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const account = useAccount(open, onStatus, hasUnsavedWork, async () => library?.settled(), headingRef);
+  const account = useAccount(open, onStatus, sync.signedIn, hasUnsavedWork, async () => library?.settled(), headingRef);
   const { view, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act } = account;
   /** The account the question about another account's records was asked for. */
   const [replacingFor, setReplacingFor] = useState<string>();
@@ -373,7 +374,10 @@ function AccountPanel({ account, sync, library, units, editedCylinder, onAskRepl
       {view.kind === "signed-out" && (
         <>
           <p>{ACCOUNT.intro}</p>
-          {sync.syncs ? <Callout title={SYNC_OUTCOMES["signed-out"]} tone="caution" /> : <p>{view.sync ? SYNC.signInNote : ACCOUNT.recordsStay}</p>}
+          {sync.syncs ? <Callout title={SYNC_OUTCOMES["signed-out"]} tone="caution" /> : !view.sync ? <p>{ACCOUNT.recordsStay}</p> : !sync.supported ? <p>{SYNC.unsupported}</p> : <>
+            <p>{SYNC.signInNote}</p>
+            <p>{SYNC.offerDeletes}</p>
+          </>}
           {view.available.length === 0 && <p>{ACCOUNT.noProviders}</p>}
           <div className="bf-account__buttons">
             {PROVIDERS.filter((provider) => view.available.includes(provider)).map((provider) => (

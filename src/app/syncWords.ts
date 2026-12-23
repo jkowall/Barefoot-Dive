@@ -11,10 +11,9 @@ const changes = (count: number): string => (count === 1 ? "1 change" : `${count}
 export const SYNC = {
   title: "Sync",
   /** Beside the sign-in buttons, once the server takes records. */
-  signInNote: "Signing in by itself copies nothing. Once signed in, you choose whether to sync this device.",
+  signInNote: "Once you sign in, this device syncs by itself: its cylinders, saved plans, and unit settings are copied to your account on the server, and the account's come to this device. Your name, the display theme, and the plan you are working on stay on this device.",
   offer: "Syncing copies this device's cylinders, saved plans, and unit settings to your account on the server, and brings the account's to this device. Your name, the display theme, and the plan you are working on stay on this device.",
   offerDeletes: "Sync is not a backup. A cylinder or saved plan deleted on one device is deleted on every device that syncs, and on the server.",
-  start: "Start syncing this device",
   unsupported: "This browser is too old to sync. Everything on this device works as before.",
   otherTitle: "This device last synced with another account",
   otherBody: "Nothing syncs until you choose. Sign out and sign in to the other account to go on with it, or add this device's records to this account.",

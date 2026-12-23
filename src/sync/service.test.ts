@@ -69,7 +69,7 @@ describe("when this tab syncs", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("makes no request on a device that never started syncing, whatever happens there", async () => {
+  it("makes no request on a device where nobody signed in, whatever happens there", async () => {
     const { world, service } = setUp();
     await service.now();
     service.written();
@@ -90,6 +90,19 @@ describe("when this tab syncs", () => {
     expect(world.calls).toHaveLength(2);
     expect(world.sessions).toBe(sessions);
     expect(world.statuses.slice(length).some(({ running }) => running)).toBe(false);
+  });
+
+  it("starts by itself once signed in, but never moves a device to another account", async () => {
+    const { world, service } = setUp();
+    await service.signedIn("a-1");
+    expect(world.calls.map((sent) => sent.accountId)).toEqual(["a-1"]);
+    // The dialog tells of it each time it reads the account.
+    await service.signedIn("a-1");
+    expect(world.calls).toHaveLength(1);
+    world.account = "a-2";
+    await service.signedIn("a-2");
+    expect(world.calls).toHaveLength(1);
+    expect(world.state?.accountId).toBe("a-1");
   });
 
   it("asks at once when the regular sync meets another account", async () => {

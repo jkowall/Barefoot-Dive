@@ -1,8 +1,8 @@
 /**
- * When this tab syncs (documentation/sync.md). Nothing starts until the diver has
- * started syncing on this device: until then storage names no account, and no request is made.
+ * When this tab syncs (documentation/sync.md). It starts once the diver has signed
+ * in: until then storage names no account, and no request is made.
  * From then on it syncs when the app opens, after a write, when the app comes back into view or
- * online, every few minutes in view, and when asked. One tab at a time: the others find the lock
+ * online, every minute in view, and when asked. One tab at a time: the others find the lock
  * taken and try again. The caller supplies the lock, the account's session, and what to do when
  * records change, so this file touches neither the browser nor app state.
  */
@@ -39,6 +39,8 @@ export interface SyncServiceOptions {
 }
 
 export interface SyncService {
+  /** The Account dialog shows this account as signed in. Starts syncing with it on a device that never did; another account than the last one needs `begin`. */
+  signedIn(accountId: string): Promise<void>;
   /** The diver chose to sync this device with this account, and with `replace`, to leave the last one. */
   begin(accountId: string, replace: boolean): Promise<void>;
   /** Syncs now, for example because the diver asked. Does nothing on a device that never started. */
@@ -255,6 +257,11 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
   }
 
   return {
+    async signedIn(accountId) {
+      // One that ended is tried again: the diver has the dialog open and may have done something about it.
+      const overview = await store.overview().catch(() => undefined);
+      if (overview !== undefined && overview.state === undefined) await attempt("asked", { accountId, replace: false });
+    },
     begin: (accountId, replace) => attempt("asked", { accountId, replace }),
     now: () => attempt("asked"),
     written() {

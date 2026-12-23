@@ -1,6 +1,6 @@
 /**
  * Connects sync (src/sync) to the app: when this tab syncs, and what the screens show of it. On a
- * device that never started syncing nothing here makes a request. The native apps have no sign-in,
+ * device where nobody signed in nothing here makes a request. The native apps have no sign-in,
  * so they never sync.
  */
 import { Capacitor } from "@capacitor/core";
@@ -25,6 +25,8 @@ export type Sync = {
   readonly asides: readonly Aside[];
   /** Records of which only a part came here, so that no screen shows them. */
   readonly partial: number;
+  /** The Account dialog read this account as signed in, on a server that takes records. */
+  readonly signedIn: (accountId: string) => void;
   /** The diver chose to sync this device with the account shown. `replace`: though it last synced with another. */
   readonly begin: (accountId: string, replace: boolean) => void;
   /** Syncs now. Does nothing on a device that never started. */
@@ -80,6 +82,10 @@ export function useSync(library: Library | undefined): Sync {
     };
   }, [library, supported]);
 
+  // The dialog can read the account before the records are open.
+  const [account, setAccount] = useState<{ readonly id: string }>();
+  const signedIn = useCallback((accountId: string) => setAccount({ id: accountId }), []);
+  useEffect(() => { if (account !== undefined) void service.current?.signedIn(account.id); }, [account, library, supported]);
   const begin = useCallback((accountId: string, replace: boolean) => { void service.current?.begin(accountId, replace); }, []);
   const now = useCallback(() => { void service.current?.now(); }, []);
   // This tab stops at once, and every other one as soon as the database says so.
@@ -94,7 +100,7 @@ export function useSync(library: Library | undefined): Sync {
   const syncs = overview?.state !== undefined;
   // After the screens say it, and not before.
   useEffect(() => { library?.tellsOfSync(syncs); }, [library, syncs]);
-  return { supported, status, ...(overview === undefined ? {} : { overview }), asides, partial, syncs, begin, now, stop, claim, keepDeleted, settleAside };
+  return { supported, status, ...(overview === undefined ? {} : { overview }), asides, partial, syncs, signedIn, begin, now, stop, claim, keepDeleted, settleAside };
 }
 
 /** Whether nothing is missing, here or on the server, as of the last sync. */
