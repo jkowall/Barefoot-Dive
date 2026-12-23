@@ -431,7 +431,7 @@ export default function App({ library, libraryError, onRestore }: {
     />;
   } else if (route === "tanks") {
     content = library
-      ? <TankBankPage onEditing={setEditedCylinder} externalRevision={externalRevision} syncs={syncs} onError={reportError} onConfirmValues={confirmValues} onRecordsChange={refreshData} onSelectCylinder={useCylinder} store={library.tankBank} units={preferences} />
+      ? <TankBankPage waiting={new Set(sync.overview?.unclaimedRecords.map(({ id }) => id))} onEditing={setEditedCylinder} externalRevision={externalRevision} syncs={syncs} onError={reportError} onConfirmValues={confirmValues} onRecordsChange={refreshData} onSelectCylinder={useCylinder} store={library.tankBank} units={preferences} />
       : <><PageHeader title="Tank Bank" /><EmptyState title="Tank Bank unavailable">Local storage is unavailable, so equipment records cannot be changed.</EmptyState></>;
   } else {
     content = library

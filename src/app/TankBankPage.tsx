@@ -97,6 +97,8 @@ export type TankBankPageProps = {
   readonly externalRevision?: number;
   /** Whether a deletion here reaches other devices. */
   readonly syncs?: boolean;
+  /** Cylinders whose changes wait for the diver's word, since another account was signed in. */
+  readonly waiting?: ReadonlySet<string>;
 };
 
 export function TankBankPage({
@@ -109,6 +111,7 @@ export function TankBankPage({
   onRecordsChange,
   externalRevision = 0,
   syncs = false,
+  waiting,
 }: TankBankPageProps) {
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
@@ -292,7 +295,7 @@ export function TankBankPage({
             <RecordRow
               key={record.id}
               title={record.name}
-              note={record.unchecked ? SYNC.uncheckedNote : undefined}
+              note={record.unchecked ? SYNC.uncheckedNote : waiting?.has(record.id) ? SYNC.unclaimedNote : undefined}
               eyebrow={`${record.gas.name} · ${record.role ?? record.gas.role}`}
               actions={
                 <>

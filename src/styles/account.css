@@ -15,5 +15,7 @@
   .bf-account__buttons .bf-button { flex: 1 1 100%; }
 }
 .bf-account__issues { margin: 0; padding-left: 1.25rem; }
+.bf-account__waiting { display: grid; gap: var(--bf-space-4); margin: 0; padding: 0; list-style: none; }
+.bf-account__waiting p { margin: 0 0 var(--bf-space-2); overflow-wrap: anywhere; }
 /* Over Plan and Cave: a cylinder in use changed elsewhere. */
 .bf-pinned-notice { margin-bottom: var(--bf-space-5); }

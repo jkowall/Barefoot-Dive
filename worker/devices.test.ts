@@ -1229,6 +1229,54 @@ describe("a full account", () => {
     expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(60);
   });
 
+  it("adds or discards what another account changed, one record at a time", async () => {
+    const mine = value(phone.library.tankBank.create(tank("Mine")));
+    const other = value(phone.library.tankBank.create(tank("Other")));
+    const plan = value(phone.library.savedPlans.create(ocPlan("Wreck")));
+    await settle(phone, tablet);
+    phone.accountId = "account-2";
+    expect(await phone.sync()).toBe("other-account");
+    fill(mine.id, 120)();
+    fill(other.id, 130)();
+    value(phone.library.savedPlans.rename(plan.id, "Theirs"));
+    const made = value(phone.library.tankBank.create(tank("Made there")));
+    phone.accountId = "account-1";
+    expect(await phone.sync()).toBe("done");
+    // Typed in the right account, it waits with the rest of its cylinder.
+    fill(mine.id, 60)();
+    expect(await phone.sync()).toBe("done");
+    const database = phone.library.database!;
+    const { unclaimedRecords } = await database.overview();
+    expect(unclaimedRecords).toMatchObject([{ id: other.id, fill: { currentPressureBar: 130 } }, { id: plan.id, name: "Theirs" }, { id: made.id }, { id: mine.id, fill: { currentPressureBar: 60 } }]);
+    const changesOf = (id: string) => unclaimedRecords.find((record) => record.id === id)!.changes;
+    await database.claim("account-1", changesOf(mine.id));
+    const gone = await Promise.all([other.id, plan.id, made.id].map((id) => database.discard("account-1", changesOf(id))));
+    await phone.library.arrived(gone.flat());
+    expect(await database.overview()).toMatchObject({ waiting: 1, unclaimed: 0 });
+    await settle(phone, tablet);
+    expect(phone.shown()).toEqual(tablet.shown());
+    expect(tablet.shown().plans.map(({ title }) => title)).toEqual(["Wreck"]);
+    expect([mine.id, other.id, made.id].map((id) => value(tablet.library.tankBank.get(id))?.currentPressureBar)).toEqual([60, 200, undefined]);
+  });
+
+  it("discards nothing that changed again since the diver was asked, and nothing while another account is signed in", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    phone.accountId = "account-2";
+    await phone.sync();
+    fill(id, 120)();
+    await phone.library.settled();
+    const database = phone.library.database!;
+    const { unclaimedChanges } = await database.overview();
+    expect(await database.discard("account-1", unclaimedChanges)).toEqual([]);
+    phone.accountId = "account-1";
+    expect(await phone.sync()).toBe("done");
+    fill(id, 60)();
+    await phone.library.settled();
+    expect(await database.discard("account-1", unclaimedChanges)).toEqual([]);
+    expect(value(phone.library.tankBank.get(id))?.currentPressureBar).toBe(60);
+  });
+
   it("claims only what the diver was shown", async () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);
@@ -1319,6 +1367,98 @@ describe("a full account", () => {
     await tablet.sync();
     expect([phone, tablet].map((device) => value(device.library.tankBank.get(id))?.currentPressureBar)).toEqual([60, 60]);
     expect(phone.library.asides()).toEqual([]);
+  });
+
+  const pressures = () => [phone, tablet].map((device) => value(device.library.tankBank.get(value(device.library.tankBank.list())[0].id))?.currentPressureBar);
+  /** The phone sets this an hour ahead, and is refused. */
+  const ahead = async (id: string, pressure: number) => {
+    phone.skew = 3_600_000;
+    fill(id, pressure)();
+    // Refused, and then it only takes what the server has.
+    expect(await phone.sync()).toBe("clock");
+    expect(await phone.sync()).toBe("clock");
+    phone.skew = 0;
+  };
+
+  it("keeps the diver's answer when the other device's clock is a little ahead", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    await ahead(id, 60);
+    tablet.skew = 10_000;
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(180) }));
+    expect(await tablet.sync()).toBe("done");
+    expect(await phone.sync()).toBe("done");
+    const [aside] = phone.library.asides();
+    expect(aside).toMatchObject({ here: { currentPressureBar: 60 }, inUse: { currentPressureBar: 180 } });
+    // Another change to the cylinder is no answer.
+    value(phone.library.tankBank.edit(id, { name: "Renamed" }));
+    await phone.library.settled();
+    expect(phone.library.asides()).toHaveLength(1);
+    await phone.library.settleAside(phone.library.asides()[0], true);
+    await settle(phone, tablet);
+    expect(pressures()).toEqual([60, 60]);
+    expect([...phone.library.asides(), ...tablet.library.asides()]).toEqual([]);
+  });
+
+  it("ends with one pressure when its own clock was a little ahead before it was far ahead", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    phone.skew = 10_000;
+    fill(id, 180)();
+    expect(await phone.sync()).toBe("done");
+    await ahead(id, 60);
+    await settle(phone, tablet);
+    expect(pressures()).toEqual([60, 60]);
+  });
+
+  it("asks on a device that was offline while another corrected its clock, and tells the first", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    await ahead(id, 180);
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(60) }));
+    await tablet.library.settled();
+    world.now += 1_000;
+    expect(await phone.sync()).toBe("done");
+    expect(await tablet.sync()).toBe("done");
+    expect(tablet.library.asides()).toMatchObject([{ here: { currentPressureBar: 60 }, inUse: { currentPressureBar: 180 } }]);
+    await tablet.library.settleAside(tablet.library.asides()[0], true);
+    await settle(tablet, phone);
+    expect(pressures()).toEqual([60, 60]);
+    expect([...phone.library.asides(), ...tablet.library.asides()]).toEqual([]);
+  });
+
+  it("sends the answer that the values in use are right, so that no earlier one replaces them", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(60) }));
+    expect(await tablet.sync()).toBe("done");
+    await ahead(id, 90);
+    expect(await phone.sync()).toBe("done");
+    world.now += 1_000;
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(180) }));
+    await tablet.library.settled();
+    world.now += 1_000;
+    const [aside] = phone.library.asides();
+    expect(aside).toMatchObject({ inUse: { currentPressureBar: 60 } });
+    await phone.library.settleAside(aside, false);
+    await settle(tablet, phone);
+    expect(pressures()).toEqual([60, 60]);
+  });
+
+  it("asks before a pressure from a wrong clock goes to another account, when another device had changed it", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    fill(id, 190)();
+    await phone.library.settled();
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(60) }));
+    expect(await tablet.sync()).toBe("done");
+    await ahead(id, 180);
+    world.account("account-2");
+    phone.accountId = "account-2";
+    phone.cookie = await world.cookie("account-2");
+    expect(await phone.sync({ replace: true })).toBe("done");
+    expect(phone.library.asides()).toMatchObject([{ unsure: true, inUse: { currentPressureBar: 60 }, here: { currentPressureBar: 180 } }]);
+    expect(phone.shown().cylinders).toEqual([]);
   });
 
   it("asks when a copy of this browser's profile changed the pressure meanwhile, though it has the same id", async () => {

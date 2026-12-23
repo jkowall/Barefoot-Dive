@@ -154,6 +154,26 @@ test("a sign-in that could not be read starts no sync at a later read, when some
   expect(state.calls).not.toContain("/api/sync");
 });
 
+test("the note at the sign-in counts for one read, also when the dialog is closed before it answers", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await page.evaluate(() => sessionStorage.setItem("barefoot-planner:sync-notice-shown", "true"));
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await context.route("**/api/auth/session", async (route) => { await held; await route.fallback(); });
+  await page.goto("/?account=signed-in");
+  await account(page).getByRole("button", { name: "Close" }).click();
+  // Somebody else signs in in another tab.
+  state.accountId = "a-2";
+  const dialog = await openAccount(page);
+  release();
+  await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(state.calls).not.toContain("/api/sync");
+});
+
 test("with sync off on the server, the dialog says as before that nothing is copied", async ({ page, context }) => {
   await connect(context, { ...server(), sync: false });
   await page.goto("/");
@@ -527,10 +547,39 @@ test("what changed while another account was signed in waits for the diver's wor
   await expect(dialog.getByRole("listitem").filter({ hasText: /^Theirs \(Gas: .*Current pressure: / })).toBeVisible();
   await expect(dialog).not.toContainText("everything the server had");
   expect(state.versions).toEqual([]);
-  await dialog.getByRole("button", { name: "Add them to this account" }).click();
+  await dialog.getByRole("button", { name: "Add to this account" }).click();
   await expect.poll(() => state.versions.length).toBe(1);
   await expect(dialog.getByText("changed around the time")).toHaveCount(0);
   await expect(dialog).toContainText("everything the server had");
+});
+
+test("a cylinder another account changed says so in Tank Bank, and goes back to this account's version when asked", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await startSync(page);
+  await expect.poll(() => state.versions.length).toBe(1);
+  await nav(page, "Tank bank");
+  const shown = await page.locator(".bf-record").getByText(/^\d+ psi$/).first().textContent();
+  state.accountId = "a-2";
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Menu, sync needs your attention" })).toBeVisible();
+  await editPressure(page, "1500");
+  // Shown once it is stored. A reload before that would drop it.
+  await expect(page.locator(".bf-record")).toContainText("1500 psi");
+  state.accountId = "a-1";
+  await page.reload();
+  await nav(page, "Tank bank");
+  await expect(page.locator(".bf-record")).toContainText("Changes to this cylinder are on this device only");
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("dialog", { name: "Discard the changes to “Left twin”?" }).getByRole("button", { name: "Discard the changes" }).click();
+  await expect(dialog.getByText("changed around the time")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page.locator(".bf-record")).toContainText(shown!);
+  await expect(page.locator(".bf-record")).not.toContainText("on this device only");
+  expect(state.versions).toHaveLength(1);
 });
 
 test("signing out pauses sync, marks the menu button, and keeps the records", async ({ page, context }) => {

@@ -21,6 +21,7 @@ import {
   type AccountSession,
   type Provider,
 } from "../auth";
+import type { UnclaimedRecord } from "../storage/database";
 import type { Library } from "../storage/library";
 import { hasSeenAccounts, type AccountStatus } from "./accountStatus";
 import type { UnitPreferences } from "./helpers";
@@ -149,11 +150,11 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
   /** Reads the account and shows it, unless a newer read started meanwhile. */
   const refresh = useCallback(async (mayStart = true) => {
     const ticket = ++readCount.current;
+    // It counts for this read alone, whatever comes of it: at a later one somebody else can be signed in.
+    const noticed = takeSyncNoticeSeen();
     const next = await readView(seenOn);
     if (ticket !== readCount.current) return;
     onStatus(statusOf(next));
-    // It counts for this read alone, whatever it says: at a later one somebody else can be signed in.
-    const noticed = takeSyncNoticeSeen();
     // Nor does one the diver turned back from: somebody else can have signed in on this browser since.
     if (mayStart && noticed && arrivedWith === "signed-in" && next.kind === "signed-in" && next.sync) onSignedIn(next.accountId);
     if (!showing.current) return;
@@ -276,8 +277,11 @@ export function AccountDialog({ open, sync, library, units, editedCylinder, hasU
   const { view, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act } = account;
   /** The account the question about another account's records was asked for. */
   const [replacingFor, setReplacingFor] = useState<string>();
+  /** What was changed under another account that the diver is asked about once more. */
+  const [discarding, setDiscarding] = useState<UnclaimedRecord>();
   const close = () => {
     setReplacingFor(undefined);
+    setDiscarding(undefined);
     account.reset();
     onClose();
   };
@@ -288,7 +292,7 @@ export function AccountDialog({ open, sync, library, units, editedCylinder, hasU
           <h2 className="bf-dialog__title" id="account-title" ref={headingRef} tabIndex={-1}>{ACCOUNT.title}</h2>
           <IconButton icon={<CloseIcon />} label={ACCOUNT.close} onClick={close} variant="quiet" />
         </header>
-        <AccountPanel account={account} library={library} onAskReplace={setReplacingFor} sync={sync} units={units} editedCylinder={editedCylinder} />
+        <AccountPanel account={account} library={library} onAskReplace={setReplacingFor} onAskDiscard={setDiscarding} sync={sync} units={units} editedCylinder={editedCylinder} />
       </div>
     </DialogFrame>
     {/* Beside the dialog and not in it, so that Escape here closes only the question. */}
@@ -319,6 +323,19 @@ export function AccountDialog({ open, sync, library, units, editedCylinder, hasU
       title={SYNC.otherConfirmTitle}
     />
     <ConfirmDialog
+      body={SYNC.unclaimedDiscardBody}
+      confirmIcon={<DeleteIcon />}
+      confirmLabel={SYNC.unclaimedDiscardConfirm}
+      confirmTone="irreversible"
+      onCancel={() => setDiscarding(undefined)}
+      onConfirm={() => {
+        if (view.kind === "signed-in" && discarding !== undefined) sync.discard(view.accountId, discarding.changes);
+        setDiscarding(undefined);
+      }}
+      open={open && view.kind === "signed-in" && discarding !== undefined}
+      title={SYNC.unclaimedDiscardTitle(discarding?.name ?? "")}
+    />
+    <ConfirmDialog
       body={ACCOUNT.leaveBody}
       confirmLabel={ACCOUNT.leaveLabel}
       onCancel={() => setLeavingFor(undefined)}
@@ -329,7 +346,7 @@ export function AccountDialog({ open, sync, library, units, editedCylinder, hasU
   </>;
 }
 
-function AccountPanel({ account, sync, library, units, editedCylinder, onAskReplace }: {
+function AccountPanel({ account, sync, library, units, editedCylinder, onAskReplace, onAskDiscard }: {
   readonly account: Account;
   readonly sync: Sync;
   readonly library?: Library;
@@ -337,6 +354,7 @@ function AccountPanel({ account, sync, library, units, editedCylinder, onAskRepl
   /** The cylinder that Tank Bank's editor has open. */
   readonly editedCylinder?: string;
   readonly onAskReplace: (accountId: string) => void;
+  readonly onAskDiscard: (record: UnclaimedRecord) => void;
 }) {
   const { view, busy, notice, setConfirmingFor, act, signIn, signInFirst, setSignInFirst, signInAgain, tryAgain } = account;
   const showsNotice = view.kind === "signed-out" && view.sync && sync.supported && !sync.syncs;
@@ -403,7 +421,7 @@ function AccountPanel({ account, sync, library, units, editedCylinder, onAskRepl
         <>
           <p>{ACCOUNT.signedIn}</p>
           {view.sync || sync.syncs
-            ? <SyncPanel accountId={view.accountId} disabled={busy} onAskReplace={() => onAskReplace(view.accountId)} sync={sync} units={units} />
+            ? <SyncPanel accountId={view.accountId} disabled={busy} editedCylinder={editedCylinder} onAskDiscard={onAskDiscard} onAskReplace={() => onAskReplace(view.accountId)} sync={sync} units={units} />
             : <p>{ACCOUNT.recordsStay}</p>}
 
           <div className="bf-account__part">

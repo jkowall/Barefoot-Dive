@@ -14,8 +14,15 @@ import type { SavedPlanRecord, TankRecord } from "./types";
 import type { UnitPreferences } from "./preferences";
 
 export type RecordKind = SyncKind;
-/** A value `x` and the stamp `s` of the change that set it. */
-export type Stamped = { readonly s: string; readonly x: unknown };
+/**
+ * A value `x` and the stamp `s` of the change that set it. `after`: it was set under a wrong clock and
+ * stamped again later, so all that is known is that it was set after this stamp and before its own.
+ */
+export type Stamped = { readonly s: string; readonly x: unknown; readonly after?: string };
+/** `until`: this one was made under a wrong clock, some time before this stamp, so another from before it does not take its place. */
+export type Pending = Stamped & { readonly until?: string };
+/** A fill that may be later than the one in use. `s`: a fill made after this settles it. `made`: its own stamp. */
+export type Aside = { readonly s: string; readonly x: unknown; readonly made: string };
 export type Fields = Readonly<Record<string, Stamped>>;
 export type Values = Readonly<Record<string, unknown>>;
 
@@ -39,14 +46,14 @@ export type Row = {
   readonly server?: Stamped;
   /** The last fills this device gave out to be sent, as `givenMark` names them. One that comes back is no other device's. */
   readonly given?: readonly string[];
-  /** A fill made here under such a clock, not used because another device changed the cylinder too. It waits for the diver. Its stamp is of when that was found. */
-  readonly aside?: Stamped;
+  /** A fill from around the time of the one in use, where one of the two was made under such a clock. It waits for the diver. */
+  readonly aside?: Aside;
   /**
    * Only the diver can say what is in this cylinder: its account changed while the rest of what that
    * one had was still to come. `pending` is the latest fill that came since the one here, with its stamp.
    */
   readonly unsure?: true;
-  readonly pending?: Stamped;
+  readonly pending?: Pending;
   /** The diver said that it is wrong. It shows in Tank Bank to be corrected, and nothing else gets it before they say that it is right. */
   readonly mend?: true;
   /** The stamp of the latest version of this cylinder that this app has and cannot use. */
@@ -103,21 +110,35 @@ export function mergeFields(current: Fields, incoming: Fields): Fields {
   return won.length === 0 ? current : { ...current, ...Object.fromEntries(won) };
 }
 
+type Version = { readonly kind: RecordKind; readonly id: string; readonly fields: Fields; readonly deleted?: string; readonly aside?: Aside };
+
+/**
+ * The fill that may be later than `fill`, of those that lost against it: one that was made after what
+ * the device with the wrong clock knew of. A later one made with a right clock leaves none.
+ */
+function asideOf(fill: Stamped | undefined, before: readonly (Stamped | undefined)[], asides: readonly (Aside | undefined)[]): Aside | undefined {
+  if (fill === undefined) return undefined;
+  const { after } = fill;
+  const lost = after === undefined ? [] : before.flatMap((other) => (other !== undefined && other.s < fill.s && other.s > after && !sameValue(other.x, fill.x) ? [{ s: fill.s, x: other.x, made: other.s }] : []));
+  const open = asides.filter((aside) => aside !== undefined && aside.s >= fill.s && !sameValue(aside.x, fill.x)) as Aside[];
+  return [...open, ...lost].reduce<Aside | undefined>((latest, one) => (latest === undefined || one.made > latest.made ? one : latest), undefined);
+}
+
 /** A record with a version merged in. A deletion is final, whatever its stamp. Returns `row` itself when nothing changes. */
-export function mergeRow(row: Row | undefined, version: { readonly kind: RecordKind; readonly id: string; readonly fields: Fields; readonly deleted?: string }): Row {
+export function mergeRow(row: Row | undefined, version: Version): Row {
   const { kind, id } = version;
   if (version.deleted !== undefined) {
     if (row?.deleted !== undefined && row.deleted <= version.deleted) return row;
     return { kind, id, fields: {}, deleted: version.deleted, revision: (row?.revision ?? 0) + 1, ...(row?.born === undefined ? {} : { born: row.born }) };
   }
-  if (row === undefined) return { kind, id, fields: version.fields, revision: 1 };
+  if (row === undefined) return { kind, id, fields: version.fields, revision: 1, ...(version.aside === undefined ? {} : { aside: version.aside }) };
   if (row.deleted !== undefined) return row;
   const fields = mergeFields(row.fields, version.fields);
-  if (fields === row.fields) return row;
+  const aside = kind === "cylinder" ? asideOf(fields.fill, [row.fields.fill, version.fields.fill], [row.aside, version.aside]) : undefined;
+  if (fields === row.fields && aside?.made === row.aside?.made) return row;
   const next: Row = { ...row, fields, revision: row.revision + 1 };
-  // What waits for the diver is settled by a fill made since. One from before, that only comes now, leaves the question open.
-  if (row.aside !== undefined && (stampOf(next, "fill") ?? "") > row.aside.s) delete (next as { aside?: Stamped }).aside;
-  return next;
+  delete (next as { aside?: Aside }).aside;
+  return aside === undefined ? next : { ...next, aside };
 }
 
 /** The stamp of a field, when the record has it. */
@@ -141,6 +162,7 @@ export function readBody(kind: RecordKind, text: string, nowMs: number): { reado
   for (const [name, field] of fields) {
     if (!isObject(field) || !isString(field.s)) return "invalid";
     const stamp = parseHlc(field.s);
+    if (field.after !== undefined && (!isString(field.after) || parseHlc(field.after) === undefined)) return "invalid";
     if (stamp === undefined || !Object.hasOwn(CHECKS[kind], name) || !CHECKS[kind][name](field.x)) return "invalid";
     if (stamp.ms > nowMs + DAY_MS) return "ahead";
   }
@@ -189,8 +211,12 @@ export const isUnread = (row: Row): boolean => row.unread !== undefined && row.u
 /** Whether another device may have changed what is in this cylinder, and nobody knows to what. */
 export const isOutdated = (row: Row): boolean => (row.unsure === true && row.mend !== true) || isUnread(row);
 /** An unsure cylinder with another fill to choose from. What the diver said before was not about this one. */
-export function askedOf(row: Row, pending: Stamped): Row {
-  const next = { ...row, pending, revision: row.revision + 1 };
+export function askedOf(row: Row, fill: Stamped): Row {
+  const { pending } = row;
+  // Of the three, the one here is then the oldest.
+  const next: Row = pending?.until !== undefined && fill.s <= pending.until
+    ? { ...row, fields: { ...row.fields, fill }, pending: { ...pending, s: fill.s }, revision: row.revision + 1 }
+    : { ...row, pending: fill, revision: row.revision + 1 };
   delete (next as { mend?: true }).mend;
   return next;
 }
