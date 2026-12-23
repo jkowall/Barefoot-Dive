@@ -59,6 +59,9 @@ export const formatSurfaceGasRate = (litersPerMinute: number, units: UnitPrefere
   `${surfaceGasRateFromCanonical(litersPerMinute, units).toFixed(digits ?? surfaceGasRateDecimals(units))} ${surfaceGasRateUnit(units)}`;
 export const depthToCanonical = (value: number, units: UnitPreferences["depth"]): Meters => meters(units === "imperial" ? value / 3.280839895 : value);
 export const depthFromCanonical = (value: number, units: UnitPreferences["depth"]): number => units === "imperial" ? value * 3.280839895 : value;
+/** What a cylinder holds, on one line. */
+export const fillText = ({ waterVolumeL, workingPressureBar, currentPressureBar, gas }: Pick<Cylinder, "waterVolumeL" | "workingPressureBar" | "currentPressureBar" | "gas">, units: UnitPreferences): string =>
+  `${gas.name} (O₂ ${Number((gas.oxygen * 100).toFixed(1))}%, He ${Number((gas.helium * 100).toFixed(1))}%), ${formatPressure(currentPressureBar, units.pressure)}, ${ratedCapacityFromCanonical(waterVolumeL, workingPressureBar, units.cylinderCapacity).toFixed(1)} ${capacityUnit(units.cylinderCapacity)}`;
 /** Depth inputs show whole feet, or metres to one decimal. */
 const depthInputDecimals = (units: UnitPreferences["depth"]): number => units === "imperial" ? 0 : 1;
 export const depthInputValue = (valueMeters: number, units: UnitPreferences["depth"]): number =>

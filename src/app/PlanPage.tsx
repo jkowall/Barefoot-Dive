@@ -68,7 +68,7 @@ import {
   type TankBankSnapshot,
   type UnavailableTankSource,
 } from "./planning";
-import { NO_PINS, withPins, type PinnedTanks } from "./pinnedTanks";
+import { NO_PINNED, withPins, type PinnedTanks } from "./pinnedTanks";
 import { PlanResultView, type ReviewGasSwitch } from "./PlanResultView";
 import type { PlanWorkspaceSession, PlanWorkspaceView } from "./planWorkspace";
 import { invalidateForUnavailableSource, workspaceStatus, type WorkspaceStatus } from "./workspaceStatus";
@@ -83,7 +83,7 @@ const diagnosticItems = (diagnostics: readonly Diagnostic[], units: UnitPreferen
 });
 
 /** Every stored Tank Bank record, archived included, so an unavailable Plan or Cave source can say why. */
-export function readTankBank(store?: TankBankStore, pins: PinnedTanks = NO_PINS): TankBankSnapshot {
+export function readTankBank(store?: TankBankStore, pins: PinnedTanks = NO_PINNED): TankBankSnapshot {
   const listed = store?.list();
   return tankBankSnapshot(listed?.ok ? { ...listed, value: withPins(listed.value, pins) } : listed);
 }

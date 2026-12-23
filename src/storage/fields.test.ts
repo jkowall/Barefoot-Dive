@@ -75,6 +75,8 @@ describe("reading a body from another device", () => {
     ["a cylinder of no size", { fill: { ...fill, waterVolumeL: 0 } }],
     ["a switch deeper than the gas may be breathed", { fill: { ...fill, maximumPPO2: 1.6, gas: { ...record.gas, oxygen: 0.5, role: "deco", switchDepthM: 30 } } }],
     ["a field that is not known", { color: "red" }],
+    ["a pressure beside whether it is archived", { archive: { archived: false, currentPressureBar: 200 } }],
+    ["a gas beside when it was made", { created: { createdAt: "a", updatedAt: "a", gas: record.gas } }],
   ])("keeps aside %s", (_name, values) => {
     expect(read(values)).toBe("invalid");
   });

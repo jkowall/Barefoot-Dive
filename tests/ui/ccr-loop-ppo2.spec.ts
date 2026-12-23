@@ -68,7 +68,7 @@ test("says a saved CCR plan from before held setpoints did not record the loop P
       for (const segment of plan.segments) delete segment.heldSetpointBar;
       strip(plan.bailoutPlan);
     };
-    const open = indexedDB.open("barefoot-planner");
+    const open = indexedDB.open("barefoot-planner-records");
     open.onsuccess = () => {
       const change = open.result.transaction("rows", "readwrite");
       const rows = change.objectStore("rows");

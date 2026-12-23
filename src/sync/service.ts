@@ -29,6 +29,8 @@ export interface SyncServiceOptions {
   readonly exclusive: Exclusive;
   /** Stored records changed: this tab and the others read again. */
   readonly changed: (keys: readonly RecordKey[]) => Promise<void>;
+  /** This device has a new account to sync with. */
+  readonly started: () => void;
   /** What waits or is held may have changed, records or not. */
   readonly progress: () => void;
   readonly onStatus: (status: SyncStatus) => void;
@@ -70,7 +72,7 @@ type Consent = { readonly accountId: string; readonly replace: boolean };
 type Reason = "written" | "regular" | "asked";
 
 export function createSyncService(options: SyncServiceOptions): SyncService {
-  const { store, call, session, exclusive, changed, progress, onStatus, visible } = options;
+  const { store, call, session, exclusive, changed, started, progress, onStatus, visible } = options;
   // One for what was written and one for the regular sync, so that neither puts the other off.
   const timers = new Map<Reason, ReturnType<typeof setTimeout>>();
   let current: Promise<void> | undefined;
@@ -170,7 +172,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     if ("accountId" in account) {
       report({ ...before, running: true });
       const result = await exclusive(
-        () => runSync({ store, call, accountId: account.accountId, replace: consent?.replace ?? false, changed, progress, stopped: () => closed || stops !== began }),
+        () => runSync({ store, call, accountId: account.accountId, replace: consent?.replace ?? false, changed, started, progress, stopped: () => closed || stops !== began }),
         reason === "asked",
       );
       if (result === "busy") {

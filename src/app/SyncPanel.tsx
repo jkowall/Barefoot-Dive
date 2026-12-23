@@ -4,7 +4,8 @@
  */
 import { Button, Callout } from "barefoot-design";
 import type { Library } from "../storage/library";
-import { formatTime, type Sync } from "./sync";
+import { fillText, type UnitPreferences } from "./helpers";
+import { formatTime, isComplete, type Sync } from "./sync";
 import { HELD_WORDS, SYNC, SYNC_OUTCOMES, heldGroup, refusedLine } from "./syncWords";
 
 export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
@@ -16,6 +17,7 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
   const { status, overview } = sync;
   const state = overview?.state;
   const held = disabled || status.running;
+  const deletions = overview?.unclaimedDeletions ?? [];
   return <div className="bf-account__part">
     <h3 className="bf-account__heading">{SYNC.title}</h3>
     {!sync.supported ? <p>{SYNC.unsupported}</p> : state === undefined ? <>
@@ -33,8 +35,19 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
         <div><dt>{SYNC.waiting}</dt><dd>{overview?.waiting ?? 0}</dd></div>
       </dl>
       <OutcomeLine sync={sync} />
-      {(overview?.unclaimed ?? 0) > 0 && <Callout actions={<Button disabled={held} onClick={() => sync.claim(accountId)} variant="secondary">{SYNC.unclaimedAdd}</Button>} title={SYNC.unclaimedTitle(overview!.unclaimed)} tone="caution">
+      {(overview?.unclaimed ?? 0) > 0 && <Callout actions={<Button disabled={held} onClick={() => sync.claim(accountId, "changes")} variant="secondary">{SYNC.unclaimedAdd}</Button>} title={SYNC.unclaimedTitle(overview!.unclaimed)} tone="caution">
         <p>{SYNC.unclaimedBody}</p>
+      </Callout>}
+      {deletions.length > 0 && <Callout
+        actions={<>
+          <Button disabled={held} onClick={() => sync.keepDeleted(accountId)} variant="secondary">{SYNC.deletedKeep}</Button>
+          <Button disabled={held} onClick={() => sync.claim(accountId, "deletions")} variant="secondary">{SYNC.deletedDelete}</Button>
+        </>}
+        title={SYNC.deletedTitle(deletions.length)}
+        tone="caution"
+      >
+        <p>{SYNC.deletedBody}</p>
+        <ul className="bf-account__issues">{deletions.map((name, index) => <li key={`${index} ${name}`}>{name || SYNC.deletedUnnamed}</li>)}</ul>
       </Callout>}
       <p className="bf-field__hint">{isComplete(sync) ? `${SYNC.lastNote} ` : ""}{SYNC.otherDevicesNote}</p>
       <div className="bf-account__buttons"><Button disabled={held} onClick={sync.now} variant="secondary">{SYNC.now}</Button></div>
@@ -43,10 +56,6 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
     </>}
   </div>;
 }
-
-/** Whether the time of the last sync says that nothing is missing, here or there. */
-const isComplete = ({ overview }: Sync): boolean =>
-  overview?.state?.syncedAt !== undefined && !overview.arriving && overview.held.length === 0 && overview.refused.length === 0 && overview.unclaimed === 0 && overview.waiting === 0;
 
 /** That a sync runs, or why the last one did not finish. Nothing after one that did: its time says so. */
 function OutcomeLine({ sync: { status } }: { readonly sync: Sync }) {
@@ -58,7 +67,7 @@ function OutcomeLine({ sync: { status } }: { readonly sync: Sync }) {
 }
 
 /** What did not come here and what did not go out. Shown signed in or not: the records are on this device. */
-export function SyncIssues({ sync, library }: { readonly sync: Sync; readonly library?: Library }) {
+export function SyncIssues({ sync, library, units }: { readonly sync: Sync; readonly library?: Library; readonly units: UnitPreferences }) {
   const held = sync.overview?.held ?? [];
   const refused = sync.overview?.refused ?? [];
   const nameOf = (kind: string, id: string): string | undefined => {
@@ -68,6 +77,22 @@ export function SyncIssues({ sync, library }: { readonly sync: Sync; readonly li
   };
   const groups = (["newer", "ahead", "invalid"] as const).map((group) => ({ group, count: held.filter((reason) => heldGroup(reason) === group).length })).filter(({ count }) => count > 0);
   return <>
+    {sync.asides.map((aside) => <Callout
+      actions={<>
+        <Button onClick={() => sync.settleAside(aside.id, false)} variant="secondary">{SYNC.asideKeep}</Button>
+        <Button onClick={() => sync.settleAside(aside.id, true)} variant="secondary">{SYNC.asideUse}</Button>
+      </>}
+      key={aside.id}
+      title={SYNC.asideTitle(aside.name)}
+      tone="caution"
+    >
+      <p>{SYNC.asideBody}</p>
+      <ul className="bf-account__issues">
+        <li>{SYNC.asideInUse(fillText(aside.inUse, units))}</li>
+        <li>{SYNC.asideHere(fillText(aside.here, units))}</li>
+      </ul>
+    </Callout>)}
+    {sync.partial > 0 && <Callout title={SYNC.partialTitle(sync.partial)} tone="caution"><p>{SYNC.partialBody}</p></Callout>}
     {held.length > 0 && <Callout title={SYNC.heldTitle} tone="caution">
       <p>{SYNC.heldBody}</p>
       <ul className="bf-account__issues">{groups.map(({ group, count }) => <li key={group}>{HELD_WORDS[group](count)}</li>)}</ul>

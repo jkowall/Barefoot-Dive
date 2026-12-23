@@ -30,6 +30,13 @@ export type Row = {
    * Tools tell by it that a cylinder changed. It is not synced and orders nothing.
    */
   readonly revision: number;
+  /**
+   * The latest fill from another device that lost against one made here that is not sent yet. It
+   * counts only when that one turns out to have been made under a clock that was ahead.
+   */
+  readonly rival?: Stamped;
+  /** A fill made here under such a clock, not used because another device changed the cylinder too. It waits for the diver. */
+  readonly aside?: unknown;
 };
 
 export const SETTINGS_ID = "settings";
@@ -39,7 +46,9 @@ export const DAY_MS = 86_400_000;
 
 const isString = (value: unknown): value is string => typeof value === "string";
 const oneOf = (...values: readonly string[]) => (value: unknown): boolean => isString(value) && values.includes(value);
-const isArchive = (value: unknown): boolean => isObject(value) && typeof value.archived === "boolean" && (value.archivedAt === undefined || isString(value.archivedAt));
+/** A part is spread over the record it belongs to, so a key it does not have must not come along: it could name a pressure. */
+const hasOnly = (value: object, ...keys: readonly string[]): boolean => Object.keys(value).every((key) => keys.includes(key));
+const isArchive = (value: unknown): boolean => isObject(value) && hasOnly(value, "archived", "archivedAt") && typeof value.archived === "boolean" && (value.archivedAt === undefined || isString(value.archivedAt));
 
 /** The gas in a cylinder is its size times its pressure, so these are only right together. */
 const FILL = ["waterVolumeL", "workingPressureBar", "gas", "maximumPPO2", "currentPressureBar", "minimumPressureBar"] as const;
@@ -47,7 +56,10 @@ const FILL = ["waterVolumeL", "workingPressureBar", "gas", "maximumPPO2", "curre
 /** A cylinder that passes every check, to test one field at a time with the check stored ones get. */
 const PLAIN_CYLINDER = { id: "x", name: "x", createdAt: "x", updatedAt: "x", waterVolumeL: 1, workingPressureBar: 1, currentPressureBar: 1, maximumPPO2: 1, revision: 1, gas: { id: "x", name: "x", oxygen: 1, helium: 0, role: "bottom" } };
 const cylinderPart = (value: unknown, keys: readonly string[]): boolean =>
-  isObject(value) && Object.keys(value).every((key) => keys.includes(key)) && keys.every((key) => key === "minimumPressureBar" || key in value) && cylinderIssues({ ...PLAIN_CYLINDER, ...value }).length === 0;
+  isObject(value) && hasOnly(value, ...keys) && keys.every((key) => key === "minimumPressureBar" || key in value) && cylinderIssues({ ...PLAIN_CYLINDER, ...value }).length === 0;
+
+/** What can change in a saved plan is a record of its own, and has no place in the plan. */
+const STATE_KEYS = ["title", "archived", "archivedAt", "updatedAt"];
 
 const CHECKS: Readonly<Record<RecordKind, Readonly<Record<string, (value: unknown) => boolean>>>> = {
   settings: { depth: oneOf("imperial", "metric"), pressure: oneOf("psi", "bar"), cylinderCapacity: oneOf("imperial", "metric") },
@@ -57,9 +69,9 @@ const CHECKS: Readonly<Record<RecordKind, Readonly<Record<string, (value: unknow
     // Tank Bank saves none of these faults, so one from another device is a fault and not a choice.
     fill: (value) => cylinderPart(value, FILL) && cylinderFaults(value as TankRecord).length === 0,
     archive: isArchive,
-    created: (value) => isObject(value) && isString(value.createdAt) && isString(value.updatedAt),
+    created: (value) => isObject(value) && hasOnly(value, "createdAt", "updatedAt") && isString(value.createdAt) && isString(value.updatedAt),
   },
-  savedPlan: { plan: (value) => isObject(value) && !("title" in value) && savedPlanIssues({ ...value, title: "x", archived: false, updatedAt: "x" }).length === 0 },
+  savedPlan: { plan: (value) => isObject(value) && !STATE_KEYS.some((key) => key in value) && savedPlanIssues({ ...value, title: "x", archived: false, updatedAt: "x" }).length === 0 },
   savedPlanState: { title: isString, archive: isArchive, updated: isString },
 };
 
@@ -87,8 +99,15 @@ export function mergeRow(row: Row | undefined, version: { readonly kind: RecordK
   if (row === undefined) return { kind, id, fields: version.fields, revision: 1 };
   if (row.deleted !== undefined) return row;
   const fields = mergeFields(row.fields, version.fields);
-  return fields === row.fields ? row : { ...row, fields, revision: row.revision + 1 };
+  if (fields === row.fields) return row;
+  const next: Row = { ...row, fields, revision: row.revision + 1 };
+  // What waited for the diver was said against a fill that is not there any more.
+  if (stampOf(next, "fill") !== stampOf(row, "fill")) delete (next as { aside?: unknown }).aside;
+  return next;
 }
+
+/** The stamp of a field, when the record has it. */
+export const stampOf = (row: Row | undefined, name: string): string | undefined => (row !== undefined && Object.hasOwn(row.fields, name) ? row.fields[name].s : undefined);
 
 export type BodyProblem = "newer" | "invalid" | "ahead";
 
@@ -128,7 +147,7 @@ export function changedValues(current: Values, next: Values): Values {
   return Object.fromEntries(Object.entries(next).filter(([name, value]) => !Object.hasOwn(current, name) || !sameValue(current[name], value)));
 }
 
-const valueOf = (row: Row | undefined, name: string): unknown => (row !== undefined && Object.hasOwn(row.fields, name) ? row.fields[name].x : undefined);
+export const valueOf = (row: Row | undefined, name: string): unknown => (row !== undefined && Object.hasOwn(row.fields, name) ? row.fields[name].x : undefined);
 
 /** The time of the last change, for display. What was saved before stamps keeps the time it had. */
 function lastChange(known: string, rows: readonly (Row | undefined)[]): string {
@@ -154,10 +173,11 @@ export function cylinderOf(row: Row | undefined): TankRecord | undefined {
   const name = valueOf(row, "name");
   const fill = valueOf(row, "fill");
   const created = valueOf(row, "created") as { readonly createdAt: string; readonly updatedAt: string } | undefined;
-  if (name === undefined || fill === undefined || created === undefined) return undefined;
+  const archive = valueOf(row, "archive");
+  if (name === undefined || fill === undefined || created === undefined || archive === undefined) return undefined;
   const role = valueOf(row, "role");
   return {
-    id: row.id, name, ...(role === null || role === undefined ? {} : { role }), ...(fill as object), archived: false, ...(valueOf(row, "archive") as object | undefined),
+    id: row.id, name, ...(role === null || role === undefined ? {} : { role }), ...(fill as object), ...(archive as object),
     revision: row.revision, createdAt: created.createdAt, updatedAt: lastChange(created.updatedAt, [row]),
   } as TankRecord;
 }
@@ -165,10 +185,7 @@ export function cylinderOf(row: Row | undefined): TankRecord | undefined {
 /** The calculated plan, which never changes. Its title does, so that is not in it. */
 export function planValues(record: SavedPlanRecord): Values {
   const plan: Record<string, unknown> = { ...record };
-  delete plan.title;
-  delete plan.archived;
-  delete plan.archivedAt;
-  delete plan.updatedAt;
+  for (const key of STATE_KEYS) delete plan[key];
   return { plan };
 }
 
@@ -177,12 +194,14 @@ export function planStateValues(record: SavedPlanRecord): Values {
   return { title: record.title, archive: { archived: record.archived, ...(record.archivedAt === undefined ? {} : { archivedAt: record.archivedAt }) }, updated: record.updatedAt };
 }
 
+/** The saved plan two records hold, or undefined while either is missing: without its state, nobody knows whether it is archived. */
 export function savedPlanOf(plan: Row | undefined, state: Row | undefined): SavedPlanRecord | undefined {
   const snapshot = plan === undefined || plan.deleted !== undefined ? undefined : valueOf(plan, "plan") as SavedPlanRecord | undefined;
-  if (snapshot === undefined) return undefined;
-  const title = valueOf(state, "title") ?? "Saved plan";
+  const title = valueOf(state, "title");
+  const archive = valueOf(state, "archive");
+  if (snapshot === undefined || title === undefined || archive === undefined) return undefined;
   const updated = (valueOf(state, "updated") as string | undefined) ?? snapshot.createdAt;
-  const record = { ...snapshot, title, archived: false, ...(valueOf(state, "archive") as object | undefined), updatedAt: lastChange(updated, [state]) };
+  const record = { ...snapshot, title, ...(archive as object), updatedAt: lastChange(updated, [state]) };
   return isSavedPlan(record) ? record : undefined;
 }
 

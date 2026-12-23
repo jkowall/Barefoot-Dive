@@ -19,7 +19,7 @@ export type SyncResult = {
     | "account-changed" | "signed-out" | "rate-limited" | "off" | "offline" | "server" | "stopped";
 };
 
-export type SyncStore = Pick<RecordDatabase, "beginAccount" | "retryHeld" | "nextBatch" | "applyPage" | "refuse" | "renewDevice" | "repairClock" | "finished" | "overview">;
+export type SyncStore = Pick<RecordDatabase, "beginAccount" | "retryHeld" | "nextBatch" | "applyPage" | "refuse" | "renewDevice" | "isClockRight" | "repairClock" | "finished" | "overview">;
 
 export type SyncRunOptions = {
   readonly store: SyncStore;
@@ -30,6 +30,8 @@ export type SyncRunOptions = {
   readonly replace?: boolean;
   /** Called with the records each answer changed, so this tab and the others read them again. */
   readonly changed: (keys: readonly RecordKey[]) => Promise<void>;
+  /** Called once this device has a new account to sync with, before anything is sent: from then on a deletion reaches further. */
+  readonly started?: () => void;
   /** Called after each call, when what waits to be sent may have changed though no record did. */
   readonly progress?: () => void;
   /** True once this sync should end, for example because the diver signed out here. */
@@ -45,24 +47,42 @@ export async function runSync(options: SyncRunOptions): Promise<SyncResult> {
   }
 }
 
-async function run({ store, call, accountId, replace = false, changed, progress = () => undefined, stopped = () => false }: SyncRunOptions): Promise<SyncResult> {
-  if (await store.beginAccount(accountId, replace) === "other-account") return { kind: "other-account" };
-  await changed(await store.retryHeld());
+async function run({ store, call, accountId, replace = false, changed, started = () => undefined, progress = () => undefined, stopped = () => false }: SyncRunOptions): Promise<SyncResult> {
+  const begun = await store.beginAccount(accountId, replace);
+  if (begun === "other-account") return { kind: "other-account" };
+  if (begun === "started") started();
+  await store.retryHeld();
 
+  let session: string | undefined;
   let renewed = false;
   let repaired = false;
+  /** The server's time, once it refused a change dated ahead of it: everything it has is taken before that change is dated again. */
+  let refusedAt: number | undefined;
   for (;;) {
     if (stopped()) return { kind: "stopped" };
-    const batch = await store.nextBatch(accountId);
+    const batch = await store.nextBatch(accountId, refusedAt !== undefined);
     // Another tab gave this device to another account meanwhile.
     if (batch === undefined) return { kind: "account-changed" };
+    // Or the diver signed out in one, whoever signed in since.
+    session ??= batch.session;
+    if (batch.session !== session) return { kind: "stopped" };
     const result = await call(batch);
     if (stopped()) return { kind: "stopped" };
     switch (result.kind) {
       case "page": {
         const applied = await store.applyPage(batch, result.page, stopped);
-        if (applied === "dropped") return { kind: stopped() ? "stopped" : "account-changed" };
+        if (applied === "dropped") {
+          if (stopped()) return { kind: "stopped" };
+          const now = await store.nextBatch(accountId, true);
+          return { kind: now !== undefined && now.session !== session ? "stopped" : "account-changed" };
+        }
         await changed(applied);
+        if (refusedAt !== undefined && !result.page.more) {
+          await changed(await store.repairClock(accountId, refusedAt));
+          refusedAt = undefined;
+          progress();
+          break;
+        }
         progress();
         if (result.page.more || (await store.overview()).waiting > 0) break;
         await store.finished(accountId);
@@ -79,9 +99,10 @@ async function run({ store, call, accountId, replace = false, changed, progress 
         await store.renewDevice();
         break;
       case "clock-ahead":
-        // The clock was set right since: the changes made before get a stamp of now, once.
-        if (repaired || !(await store.repairClock(accountId, result.now))) return { kind: "clock" };
+        // Once the clock was set right, the changes made before get a stamp of now. That is done once.
+        if (repaired || !store.isClockRight(result.now)) return { kind: "clock" };
         repaired = true;
+        refusedAt = result.now;
         break;
       default:
         return { kind: result.kind };
