@@ -566,6 +566,8 @@ test("a cylinder another account changed says so in Tank Bank, and goes back to 
   await page.reload();
   await expect(page.getByRole("button", { name: "Menu, sync needs your attention" })).toBeVisible();
   await editPressure(page, "1500");
+  // Shown once it is stored. A reload before that would drop it.
+  await expect(page.locator(".bf-record")).toContainText("1500 psi");
   state.accountId = "a-1";
   await page.reload();
   await nav(page, "Tank bank");
