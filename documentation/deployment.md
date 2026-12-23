@@ -20,7 +20,7 @@ Cloudflare owns the deployment credential and connects directly to the GitHub re
 | Production branch | `main` |
 | Root directory | `/` |
 | Build command | `npm run check` |
-| Deploy command | `npx wrangler d1 migrations apply barefoot-choptima --remote && npx wrangler deploy` |
+| Deploy command | `npx wrangler d1 migrations apply barefoot --remote && npx wrangler deploy` |
 | Non-production deploy command | `npx wrangler versions upload` |
 
 A successful Cloudflare build from `main` promotes the resulting Worker version. Other branches upload versions but do not replace production. They get no address of their own, because every version binds the live database. No Cloudflare token, account identifier, or application secret belongs in the repository or client bundle.
