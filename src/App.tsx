@@ -330,6 +330,10 @@ export default function App({ library, libraryError, onRestore }: {
     setOpenedRecord(undefined);
     setRoute("plan");
   };
+  const confirmValues = (record: TankRecord) => {
+    const asked = library?.asides().find(({ id }) => id === record.id);
+    if (asked?.mend) sync.settleAside(asked, false);
+  };
   /** The diver takes the pinned cylinders as Tank Bank has them now, also where a gas-only plan holds a copy of the mix. */
   const usePinnedNow = () => {
     if (route !== "plan") return setCavePins(NO_PINS);
@@ -410,7 +414,7 @@ export default function App({ library, libraryError, onRestore }: {
     />;
   } else if (route === "tanks") {
     content = library
-      ? <TankBankPage externalRevision={externalRevision} syncs={syncs} onError={reportError} onRecordsChange={refreshData} onSelectCylinder={useCylinder} store={library.tankBank} units={preferences} />
+      ? <TankBankPage externalRevision={externalRevision} syncs={syncs} onError={reportError} onConfirmValues={confirmValues} onRecordsChange={refreshData} onSelectCylinder={useCylinder} store={library.tankBank} units={preferences} />
       : <><PageHeader title="Tank Bank" /><EmptyState title="Tank Bank unavailable">Local storage is unavailable, so equipment records cannot be changed.</EmptyState></>;
   } else {
     content = library

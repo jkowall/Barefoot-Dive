@@ -6,6 +6,8 @@ import type { RecordSource, StorageDiagnostic, StorageOptions, StorageResult, Ta
 
 export const TANK_BANK_KEY = "barefoot-dive:tank-bank";
 export type TankBankQuery = {
+  /** Those the diver said are wrong too. Tank Bank alone asks for them. */
+  readonly unchecked?: boolean;
   readonly archived?: boolean;
   readonly search?: string;
   readonly role?: CylinderRole;
@@ -81,6 +83,7 @@ export class TankBankStore {
     return {
       ok: true,
       value: loadedRecords(loaded.value).filter((record) =>
+        (query.unchecked === true || record.unchecked !== true) &&
         (query.archived === undefined || Boolean(record.archived) === query.archived) &&
         (!query.role || record.role === query.role) &&
         (!gas || `${record.gas.id} ${record.gas.name}`.toLocaleLowerCase().includes(gas)) &&
@@ -89,7 +92,7 @@ export class TankBankStore {
       diagnostics: loaded.diagnostics,
     };
   }
-  public get(id: string): StorageResult<TankRecord | undefined> { const result = this.list(); return result.ok ? { ok: true, value: result.value.find((record) => record.id === id), diagnostics: result.diagnostics } : result; }
+  public get(id: string, query: TankBankQuery = {}): StorageResult<TankRecord | undefined> { const result = this.list(query); return result.ok ? { ok: true, value: result.value.find((record) => record.id === id), diagnostics: result.diagnostics } : result; }
   public create(draft: TankDraft): StorageResult<TankRecord> { const loaded = this.load(); if (!loaded.ok) return loaded; const now = this.options.clock(); const record: TankRecord = { ...clone(draft), id: this.options.idGenerator("cylinder"), revision: 1, archived: Boolean(draft.archived), createdAt: now, updatedAt: now, ...(draft.archived ? { archivedAt: now } : {}) }; return this.commit([...loaded.value, { valid: true, record }], loaded.diagnostics, record); }
   /**
    * With `opened`, only what the diver changed since is set: another device may have changed the
