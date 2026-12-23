@@ -25,7 +25,7 @@ import { createInitialCaveWorkspaceSession, type CaveWorkspaceSession } from "./
 import { ActionButton } from "./app/controls";
 import { formatDiagnostic } from "./app/diagnosticText";
 import { DEFAULT_PREFERENCES, fillDifferences, type UnitPreferences } from "./app/helpers";
-import { copiesOf, DEFAULT_PLAN_DRAFT, withCurrentGases, withoutCopies, type PlanDraft } from "./app/planning";
+import { DEFAULT_PLAN_DRAFT, staleCopies, withCurrentGases, withKeptCopies, type PlanDraft } from "./app/planning";
 import { cylindersIn, NO_PINS, pinChanged, pinnedRecords, pinsInUse, withoutPins, withPins, type Pins } from "./app/pinnedTanks";
 import PlanPage from "./app/PlanPage";
 import { buildRecalculation } from "./app/recalculation";
@@ -85,6 +85,9 @@ function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?:
     </div>
   </DialogFrame>;
 }
+
+const mixWords = (oxygen: number, helium: number, limit: number): string =>
+  `O₂ ${Number(oxygen.toFixed(1))}%, He ${Number(helium.toFixed(1))}%, maximum PPO₂ ${limit.toFixed(2)} bar`;
 
 function SettingsDialog({
   open,
@@ -260,23 +263,16 @@ export default function App({ library, libraryError, onRestore }: {
     let waited = library?.inDoubt() ?? new Map<string, string>();
     return library?.subscribe((event) => {
       if (event.kind === "sync") return;
-      // A copy of values that were in doubt does not outlive the doubt: it takes those the diver said are right.
-      // Of a cylinder that was deleted there are none, so what holds a copy goes on saying so.
+      // A tool that waited takes what the diver said is right. Of a deleted cylinder nobody said so, and it goes on waiting.
       const listed = library.tankBank.list();
       const usable = new Set(listed.ok ? listed.value.map(({ id }) => id) : []);
       const now = library.inDoubt();
-      const settled = [...waited.keys()].filter((id) => !now.has(id) && usable.has(id));
-      const before = waited;
-      waited = new Map([...[...waited].filter(([id]) => !settled.includes(id)), ...now]);
+      const settled = new Set([...waited.keys()].filter((id) => !now.has(id) && usable.has(id)));
+      waited = new Map([...[...waited].filter(([id]) => !settled.has(id)), ...now]);
       setWaiting(waited);
+      if (listed.ok && settled.size > 0) setToolsSession((current) => withCurrentTanks(current, settled, listed.value));
       // The question shows a result from before.
-      if (settled.length > 0 || [...waited.keys()].some((id) => !before.has(id))) setPendingToolPatch(undefined);
-      // What was changed here is in the plan at once, as where it reads the cylinder itself.
-      const taken = new Set([...settled, ...(event.kind === "written" ? event.keys.flatMap(([kind, id]) => (kind === "cylinder" ? [id] : [])) : [])]);
-      if (listed.ok) {
-        if (taken.size > 0) setPlanDraft((current) => withCurrentGases(current, taken, listed.value));
-        if (settled.length > 0) setToolsSession((current) => withCurrentTanks(current, new Set(settled), listed.value));
-      }
+      setPendingToolPatch(undefined);
       if (event.kind === "written") {
         const untouched = (current: Pins) => withoutPins(current, (id) => event.keys.some(([kind, key]) => kind === "cylinder" && key === id));
         setPlanPins(untouched);
@@ -361,12 +357,18 @@ export default function App({ library, libraryError, onRestore }: {
     if (asked.inUse.revision !== record.revision || fillDifferences(asked.inUse, record, preferences).length > 0) return reportError(SYNC.confirmChanged);
     sync.settleAside(asked, false);
   };
-  /** The diver takes the pinned cylinders as Tank Bank has them now, also where a gas-only plan holds a copy of the mix. */
+  /** The diver takes the pinned cylinders as Tank Bank has them now. */
   const usePinnedNow = () => {
-    if (route !== "plan") return setCavePins(NO_PINS);
-    const listed = library?.tankBank.list();
-    if (listed?.ok) setPlanDraft(withCurrentGases(planDraft, pinnedInPlan, listed.value));
-    setPlanPins(NO_PINS);
+    if (route === "plan") setPlanPins(NO_PINS);
+    else setCavePins(NO_PINS);
+  };
+  // A gas-only plan calculates with copies, whatever is pinned.
+  const copiesListed = planDraft.gasPlanning === "gas-only" ? library?.tankBank.list() : undefined;
+  const inDoubt = library?.inDoubt();
+  const stale = copiesListed?.ok && inDoubt ? staleCopies(planDraft, copiesListed.value, inDoubt) : [];
+  const takeCopy = (cylinderId: string) => {
+    if (copiesListed?.ok) setPlanDraft(withCurrentGases(planDraft, new Set([cylinderId]), copiesListed.value));
+    setPlanPins((current) => withoutPins(current, (id) => id === cylinderId));
   };
   const requestToolPatch = (patch: ToolPlanPatch) => {
     const patchError = toolPlanPatchError(planDraft, patch);
@@ -375,6 +377,8 @@ export default function App({ library, libraryError, onRestore }: {
       return;
     }
     if (patch.kind === "best-mix") {
+      // It would take the place of the copy, and what is asked about it would be forgotten.
+      if (stale.length > 0) return reportError(SYNC.copyFirst);
       const assignedId = planDraft.bottomGas.cylinderId;
       const listed = library?.tankBank.list({ archived: false });
       const assigned = listed?.ok
@@ -404,7 +408,7 @@ export default function App({ library, libraryError, onRestore }: {
   } else if (route === "plan") {
     content = <PlanPage
       pins={pinnedInPlan}
-      inDoubt={copiesOf(planDraft, waiting).length > 0}
+      inDoubt={stale.some(({ state }) => state !== "changed")}
       draft={planDraft}
       onDraftChange={(next) => {
         setPlanDraft(next);
@@ -461,10 +465,7 @@ export default function App({ library, libraryError, onRestore }: {
       : <><PageHeader title="Saved plans" /><EmptyState title="Saved plans unavailable">Local storage is unavailable, so saved plan snapshots cannot be opened.</EmptyState></>;
   }
 
-  const inDoubt = route === "plan" && !openedRecord ? copiesOf(planDraft, waiting) : [];
-  const unresolved = library?.inDoubt();
-  const onlyGone = inDoubt.every((id) => !unresolved?.has(id));
-  const pinnedHere = route === "plan" ? [...pinnedInPlan.values()] : route === "cave" ? [...pinnedInCave.values()] : [];
+  const pinnedHere = route === "plan" ? planDraft.gasPlanning === "gas-only" ? [] : [...pinnedInPlan.values()] : route === "cave" ? [...pinnedInCave.values()] : [];
   return <AppShell
     accountRow={accountStatus === "off" ? undefined : { value: syncRowValue(sync, accountStatus) ?? accountRowValue(accountStatus), ...(needsAttention(sync) ? { attention: SYNC.attention } : {}), onOpen: () => setAccountOpen(true) }}
     activeRoute={route}
@@ -503,12 +504,15 @@ export default function App({ library, libraryError, onRestore }: {
       title={SYNC.pinnedTitle}
       tone="caution"
     ><p>{SYNC.pinnedBody(pinnedHere.map((record) => `“${record.name}”`).join(", "))}</p></Callout></div>}
-    {inDoubt.length > 0 && <div className="bf-pinned-notice"><Callout
-      actions={onlyGone ? <ActionButton onClick={() => setPlanDraft(withoutCopies(planDraft, new Set(inDoubt)))} quiet>{SYNC.waitingMine}</ActionButton> : undefined}
+    {route === "plan" && !openedRecord && stale.map((copy) => <div className="bf-pinned-notice" key={copy.gas.key}><Callout
+      actions={copy.state === "in-doubt" ? undefined : <>
+        {copy.state === "changed" && <ActionButton onClick={() => takeCopy(copy.cylinderId)} quiet>{SYNC.pinnedUse}</ActionButton>}
+        <ActionButton onClick={() => setPlanDraft(withKeptCopies(planDraft, new Set([copy.gas.key])))} quiet>{copy.state === "changed" ? SYNC.copyKeep : SYNC.copyMine}</ActionButton>
+      </>}
       announce
-      title={SYNC.waitingTitle(inDoubt.map((id) => waiting.get(id)).join("”, “"))}
+      title={copy.state === "changed" ? SYNC.copyTitle(copy.tank.name) : copy.state === "gone" ? SYNC.copyGoneTitle(copy.gas.name) : SYNC.waitingTitle(inDoubt?.get(copy.cylinderId) ?? copy.gas.name)}
       tone="caution"
-    ><p>{onlyGone ? SYNC.waitingGone : SYNC.waitingPlan}</p></Callout></div>}
+    ><p>{copy.state === "changed" ? SYNC.copyBody(mixWords(copy.tank.gas.oxygen * 100, copy.tank.gas.helium * 100, copy.tank.maximumPPO2), mixWords(copy.gas.oxygenPercent, copy.gas.heliumPercent, copy.gas.maximumPPO2Bar)) : copy.state === "gone" ? SYNC.copyGone : SYNC.waitingPlan}</p></Callout></div>)}
     {content}
     <AccountDialog editedCylinder={editedCylinder} units={preferences} hasUnsavedWork={() => unsavedWork() !== workAtStart} library={library} sync={sync} onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
     <SettingsDialog

@@ -53,11 +53,31 @@ export const tankSnapshot = (tank: TankRecord) => ({
   cylinderWaterVolumeL: tank.waterVolumeL, workingPressureBar: tank.workingPressureBar, startingPressureBar: tank.currentPressureBar, reservePressureBar: tank.minimumPressureBar ?? 0,
 });
 
+/** What each tool calculates with that a cylinder can give. */
+const TANK_KEYS: Readonly<Partial<Record<ToolId, readonly (keyof ReturnType<typeof tankSnapshot>)[]>>> = {
+  mod: ["oxygen"], ppo2: ["oxygen"], end: ["oxygen", "helium"], "gas-density": ["oxygen", "helium"],
+  "sac-rmv": ["cylinderWaterVolumeL", "workingPressureBar", "startingPressureBar"],
+  "gas-duration": ["cylinderWaterVolumeL", "workingPressureBar", "startingPressureBar", "reservePressureBar"],
+  "cylinder-gas": ["cylinderWaterVolumeL", "workingPressureBar", "startingPressureBar", "reservePressureBar"],
+  "emergency-gas": ["cylinderWaterVolumeL", "workingPressureBar", "startingPressureBar", "reservePressureBar"],
+};
+/** The cylinder some values of a tool still come from after others were typed over. */
+export type PartlyFrom = { readonly id: string; readonly keys: readonly string[] };
+export function partlyFrom(tool: ToolId, id: string, before: PartlyFrom | undefined, typed: readonly string[]): PartlyFrom | undefined {
+  const from = id ? { id, keys: TANK_KEYS[tool] ?? [] } : before;
+  const keys = (from?.keys ?? []).filter((key) => !typed.includes(key));
+  return from === undefined || keys.length === 0 ? undefined : { id: from.id, keys };
+}
+
 /** Every tool that took one of these cylinders takes it again, as it is now. */
 export function withCurrentTanks(state: ToolsSessionState, cylinders: { readonly has: (id: string) => boolean }, tanks: readonly TankRecord[]): ToolsSessionState {
   const drafts = Object.fromEntries(Object.entries(state.drafts).map(([tool, draft]) => {
-    const tank = typeof draft.tankId === "string" && cylinders.has(draft.tankId) ? tanks.find(({ id }) => id === draft.tankId) : undefined;
-    return [tool, tank === undefined ? draft : { ...draft, ...tankSnapshot(tank) }];
+    const partly = draft.partly as PartlyFrom | undefined;
+    const from = draft.tankId || partly?.id;
+    const tank = typeof from === "string" && cylinders.has(from) ? tanks.find(({ id }) => id === from) : undefined;
+    if (tank === undefined) return [tool, draft];
+    const now = tankSnapshot(tank);
+    return [tool, { ...draft, ...(draft.tankId ? now : Object.fromEntries(Object.entries(now).filter(([key]) => partly?.keys.includes(key)))) }];
   }));
   return { ...state, drafts };
 }

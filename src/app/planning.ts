@@ -192,9 +192,9 @@ export function withCurrentGases(draft: PlanDraft, cylinders: { readonly has: (i
   });
 }
 
-/** The diver answers for what the plan copied of these cylinders, which are gone: it is theirs from now on. */
-export function withoutCopies(draft: PlanDraft, cylinders: { readonly has: (id: string) => boolean }): PlanDraft {
-  return withEachGas(draft, (gas) => (gas.cylinderId !== undefined && cylinders.has(gas.cylinderId) ? { ...gas, cylinderId: undefined, copied: undefined } : gas));
+/** The diver answers for these copies: they are the plan's own values from now on. */
+export function withKeptCopies(draft: PlanDraft, gasKeys: { readonly has: (key: string) => boolean }): PlanDraft {
+  return withEachGas(draft, (gas) => (gasKeys.has(gas.key) ? { ...gas, copied: undefined } : gas));
 }
 
 /** What of a gas is still a copy once another mix is put in its place: the PPO₂ limit, while the cylinder stays the same. */
@@ -203,10 +203,25 @@ export function copiedBesideMix(gas: GasDraft, cylinderId: string | undefined): 
   return limit === undefined ? undefined : { maximumPPO2Bar: limit };
 }
 
-/** The gases of a gas-only plan that hold a copy of one of these cylinders. */
-export function copiesOf(draft: PlanDraft, cylinders: { readonly has: (id: string) => boolean }): readonly string[] {
+/** A copy in a gas-only plan that is not what Tank Bank has now, with the cylinder where there is one. */
+export type StaleCopy = { readonly gas: GasDraft; readonly cylinderId: string } & ({ readonly state: "in-doubt" | "gone" } | { readonly state: "changed"; readonly tank: TankRecord });
+
+/**
+ * The copies in a gas-only plan that need the diver. Compared each time, whoever changed the cylinder
+ * and however the app heard of it, so no change is missed and none reaches the plan by itself.
+ */
+export function staleCopies(draft: PlanDraft, tanks: readonly TankRecord[], inDoubt: { readonly has: (id: string) => boolean }): readonly StaleCopy[] {
   if (draft.gasPlanning !== "gas-only") return [];
-  return [...new Set(activeGasDrafts(draft).flatMap(({ cylinderId, copied }) => (cylinderId !== undefined && cylinders.has(cylinderId) && Object.keys(copied ?? {}).length > 0 ? [cylinderId] : [])))];
+  return activeGasDrafts(draft).flatMap((gas): readonly StaleCopy[] => {
+    const { cylinderId, copied } = gas;
+    if (!cylinderId || copied === undefined || Object.keys(copied).length === 0) return [];
+    if (inDoubt.has(cylinderId)) return [{ gas, cylinderId, state: "in-doubt" }];
+    const tank = tanks.find(({ id }) => id === cylinderId);
+    if (tank === undefined) return [{ gas, cylinderId, state: "gone" }];
+    // A name alone changes nothing that is calculated.
+    const now = carriedFrom(tank);
+    return (["oxygenPercent", "heliumPercent", "maximumPPO2Bar"] as const).some((name) => copied[name] !== undefined && copied[name] !== now[name]) ? [{ gas, cylinderId, state: "changed", tank }] : [];
+  });
 }
 
 /** A gas with one value typed. A mix is typed as a whole, and its name names it. */
@@ -221,12 +236,15 @@ export function withTyped<K extends keyof GasDraft>(gas: GasDraft, key: K, value
 const usableTank = (tanks: readonly TankRecord[], { cylinderId }: GasDraft): TankRecord | undefined =>
   cylinderId ? tanks.find((candidate) => candidate.id === cylinderId && !candidate.archived) : undefined;
 
+/** What the cylinder's gas is called. One stored without a name is named by its mix, never by the gas that was in its place before. */
+const mixNameOf = ({ gas: { name, oxygen, helium } }: TankRecord): string =>
+  name.trim() || (helium > 0 ? `Tx${Math.round(oxygen * 100)}/${Math.round(helium * 100)}` : `O₂ ${Math.round(oxygen * 100)}%`);
+
 function carriedFrom(tank: TankRecord) {
   const percent = (value: number) => Math.round(value * 100 * 1e6) / 1e6;
   const [oxygen, helium] = [percent(tank.gas.oxygen), percent(tank.gas.helium)];
   return {
-    // Never the name of the mix that was here before.
-    name: tank.gas.name.trim() || (tank.gas.helium > 0 ? `Tx${Math.round(oxygen)}/${Math.round(helium)}` : `O₂ ${Math.round(oxygen)}%`),
+    name: mixNameOf(tank),
     oxygenPercent: oxygen,
     heliumPercent: helium,
     maximumPPO2Bar: tank.maximumPPO2,
@@ -669,7 +687,7 @@ function bankGasAndCylinder(draft: GasDraft, bankCylinder: TankRecord): { gas: G
     : usesRecordSwitchDepth(draft) ? recordSwitchDepthM : undefined;
   const gas: Gas = {
     ...recordGas,
-    name: bankCylinder.gas.name || draft.name,
+    name: mixNameOf(bankCylinder),
     role: draft.role,
     ...(switchDepthM === undefined ? {} : { switchDepthM }),
     cylinderId: bankCylinder.id,
