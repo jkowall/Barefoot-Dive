@@ -1,6 +1,6 @@
 import type { TankRecord } from "../storage";
 import { formatSurfaceGasRate, type UnitPreferences } from "./helpers";
-import { DEFAULT_PLAN_DRAFT, type PlanDraft } from "./planning";
+import { copiedBesideMix, DEFAULT_PLAN_DRAFT, type PlanDraft } from "./planning";
 
 export type RmvPlanTarget =
   | "bottomRmvLpm"
@@ -83,7 +83,7 @@ export function applyToolPlanPatch(currentDraft: PlanDraft, patch: ToolPlanPatch
           oxygenPercent: patch.oxygenPercent,
           heliumPercent: patch.heliumPercent,
           cylinderId: patch.preserveCylinderId,
-          copied: undefined,
+          copied: copiedBesideMix(currentDraft.bottomGas, patch.preserveCylinderId),
         },
       };
     case "rmv":

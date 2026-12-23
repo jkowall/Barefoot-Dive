@@ -1,4 +1,5 @@
 import type { Diagnostic } from "../domain/types";
+import type { TankRecord } from "../storage/types";
 import type { ToolId } from "./toolsCatalog";
 
 export type ToolsView = "library" | "tool";
@@ -44,6 +45,22 @@ export const createInitialToolsSessionState = (): ToolsSessionState => ({
   results: {},
   emergencyResultSignature: undefined,
 });
+
+/** What a tool takes from a cylinder. */
+export const tankSnapshot = (tank: TankRecord) => ({
+  tankId: tank.id, tankRevision: tank.revision, tankName: tank.name, tankGasId: tank.gas.id, tankGasName: tank.gas.name,
+  oxygen: tank.gas.oxygen, helium: tank.gas.helium,
+  cylinderWaterVolumeL: tank.waterVolumeL, workingPressureBar: tank.workingPressureBar, startingPressureBar: tank.currentPressureBar, reservePressureBar: tank.minimumPressureBar ?? 0,
+});
+
+/** Every tool that took one of these cylinders takes it again, as it is now. */
+export function withCurrentTanks(state: ToolsSessionState, cylinders: { readonly has: (id: string) => boolean }, tanks: readonly TankRecord[]): ToolsSessionState {
+  const drafts = Object.fromEntries(Object.entries(state.drafts).map(([tool, draft]) => {
+    const tank = typeof draft.tankId === "string" && cylinders.has(draft.tankId) ? tanks.find(({ id }) => id === draft.tankId) : undefined;
+    return [tool, tank === undefined ? draft : { ...draft, ...tankSnapshot(tank) }];
+  }));
+  return { ...state, drafts };
+}
 
 export function updateToolsSession(state: ToolsSessionState, change: Partial<ToolsSessionState>): ToolsSessionState {
   return { ...state, ...change };

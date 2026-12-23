@@ -4,6 +4,7 @@ import type { DivePlanInput } from "../domain/types";
 import { barAbsolute, barGauge, fraction, liters, meters, seconds } from "../domain/units";
 import { compareGasPreference, isSwitchEligible } from "../domain/validation";
 import { createInitialCaveWorkspaceSession } from "./caveWorkspace";
+import { applyToolPlanPatch } from "./toolUse";
 import type { StorageResult, TankRecord } from "../storage";
 import { switchDepthToCanonical } from "./helpers";
 import { calculateDivePlan } from "../engine/planner";
@@ -23,6 +24,8 @@ import {
   reviewGasDisplayName,
   reviewStaysOpen,
   withGasIncluded,
+  applyGasToDraft,
+  copiesOf,
   withCurrentGases,
   withGasPlanning,
   withStopGrid,
@@ -607,6 +610,18 @@ describe("gas-planning mode and switch-depth entry", () => {
     expect(withCurrentGases(draft, changed, [now]).bottomGas).toMatchObject({ name: "Tx18/45", oxygenPercent: 18, heliumPercent: 45 });
     const typed = { ...draft, bottomGas: withTyped(draft.bottomGas, "oxygenPercent", 32) };
     expect(withCurrentGases(typed, changed, [now]).bottomGas).toMatchObject({ oxygenPercent: 32, heliumPercent: 35, name: "Tx21/35" });
+    // A typed name stays on its mix, and not on another one.
+    const named = { ...draft, bottomGas: withTyped(draft.bottomGas, "name", "Left EAN32") };
+    expect(withCurrentGases(named, changed, [{ ...tank, maximumPPO2: barAbsolute(1.1) }]).bottomGas).toMatchObject({ name: "Left EAN32", maximumPPO2Bar: 1.1 });
+    expect(withCurrentGases(named, changed, [now]).bottomGas).toMatchObject({ name: "Tx18/45", oxygenPercent: 18, heliumPercent: 45 });
+    // Another mix leaves the limit a copy, as long as the cylinder stays.
+    const mix = { name: "Best mix", oxygenPercent: 21, heliumPercent: 35 };
+    const lower = { ...now, maximumPPO2: barAbsolute(1.1) };
+    expect(withCurrentGases(applyGasToDraft(draft, mix, tank.id), changed, [lower]).bottomGas).toMatchObject({ ...mix, maximumPPO2Bar: 1.1 });
+    expect(withCurrentGases(applyToolPlanPatch(draft, { kind: "best-mix", ...mix, preserveCylinderId: tank.id }), changed, [lower]).bottomGas).toMatchObject({ ...mix, maximumPPO2Bar: 1.1 });
+    expect(applyToolPlanPatch(draft, { kind: "best-mix", ...mix }).bottomGas.copied).toBeUndefined();
+    expect(copiesOf(draft, changed)).toEqual([tank.id]);
+    expect(copiesOf({ ...draft, gasPlanning: "cylinders" }, changed)).toEqual([]);
     expect(withCurrentGases(draft, changed, [{ ...now, archived: true }])).toEqual(draft);
     // One the diver typed stays theirs, also when the cylinder happens to have the same for a while.
     const same = { ...typed, bottomGas: withTyped(typed.bottomGas, "oxygenPercent", draft.bottomGas.oxygenPercent) };

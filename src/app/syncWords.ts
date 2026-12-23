@@ -59,6 +59,11 @@ export const SYNC = {
   mendTitle: (name: string) => `Correct “${name}” in Tank Bank`,
   mendBody: "Tank Bank shows the cylinder again, with the values below. Edit its size, gas, and pressures there. No plan or tool offers it, and nothing of it is sent, until you say that they are right.",
   uncheckedNote: "You said that these values are wrong. Edit them. No plan or tool offers this cylinder, and nothing of it is sent to your other devices, until you say that they are right.",
+  /** Where a plan or tool holds values of a cylinder that nobody has confirmed yet. */
+  waitingTitle: (names: string) => `The values of “${names}” may be wrong`,
+  waitingTool: "Nothing is calculated from them. Check the cylinder, then choose its values under Account, or correct them in Tank Bank. This tool then takes the values you say are right. To go on without the cylinder, choose Manual inputs.",
+  waitingPlan: "This plan holds a copy of its mix. Check the cylinder, then choose its values under Account, or correct them in Tank Bank. This plan then takes the mix you say is right, except where you typed your own.",
+  confirmChanged: "The values of this cylinder changed since they were shown. Look at them again, then say whether they are right.",
   partialTitle: (count: number) => (count === 1 ? "1 record came here only in part" : `${count} records came here only in part`),
   partialBody: "No screen shows it, because a part is missing. Sync the device it was changed on, and look there under Account for what was not sent.",
   signOutNote: "Signing out stops syncing on this device. Its records stay here, and what you change waits until you sign in again.",
