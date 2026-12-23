@@ -20,9 +20,7 @@ interface Server {
 }
 const server = (): Server => ({ sync: true, accountId: "a-1", signedIn: true, versions: [], calls: [], offline: false });
 
-/** `noticeRead`: as on a device where the diver read, before they signed in, what syncing does. */
-async function connect(context: BrowserContext, state: Server, noticeRead = state.signedIn): Promise<void> {
-  if (noticeRead) await context.addInitScript(() => sessionStorage.setItem("barefoot-planner:sync-notice-shown", "true"));
+async function connect(context: BrowserContext, state: Server): Promise<void> {
   await context.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
   await context.route("**/api/**", async (route) => {
     const request = route.request();
@@ -65,6 +63,8 @@ async function addCylinder(page: Page, name: string): Promise<void> {
 }
 async function startSync(page: Page): Promise<void> {
   const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Sync now" }).click();
+  await expect(dialog.getByText("Waiting to be sent")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
   await dialog.getByRole("button", { name: "Close" }).click();
 }
@@ -108,7 +108,7 @@ test("sync starts by itself once signed in, and the sign-in says what that does"
 
 test("somebody signed in already reads what syncing does before it starts, whatever the address says", async ({ page, context }) => {
   const state = server();
-  await connect(context, state, false);
+  await connect(context, state);
   await page.goto("/?account=signed-in");
   const dialog = account(page);
   await expect(dialog).toContainText("Sync is not a backup.");
@@ -117,6 +117,41 @@ test("somebody signed in already reads what syncing does before it starts, whate
   await dialog.getByRole("button", { name: "Sync now" }).click();
   await expect(dialog.getByText("Waiting to be sent")).toBeVisible();
   await expect.poll(() => state.calls).toContain("/api/sync");
+});
+
+test("a sign-in the diver turned back from starts no sync for whoever signs in next", async ({ page, context }) => {
+  const state = { ...server(), signedIn: false };
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await context.route("**/api/auth/google/start", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<p>Google</p>" }));
+  await (await openAccount(page)).getByRole("button", { name: /Google/ }).click();
+  await expect(page.getByText("Google", { exact: true })).toBeVisible();
+  // Meanwhile somebody signs in in another tab, and this one goes back without an answer.
+  state.signedIn = true;
+  await page.goto("/");
+  const dialog = await openAccount(page);
+  await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(state.calls).not.toContain("/api/sync");
+});
+
+test("a sign-in that could not be read starts no sync at a later read, when somebody else can be signed in", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await page.evaluate(() => sessionStorage.setItem("barefoot-planner:sync-notice-shown", "true"));
+  state.offline = true;
+  await page.goto("/?account=signed-in");
+  const dialog = account(page);
+  await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
+  state.offline = false;
+  state.accountId = "a-2";
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(state.calls).not.toContain("/api/sync");
 });
 
 test("with sync off on the server, the dialog says as before that nothing is copied", async ({ page, context }) => {
@@ -489,6 +524,7 @@ test("what changed while another account was signed in waits for the diver's wor
   await page.reload();
   const dialog = await openAccount(page);
   await expect(dialog.getByText("1 record changed around the time another account was signed in")).toBeVisible();
+  await expect(dialog.getByRole("listitem").filter({ hasText: /^Theirs \(Gas: .*Current pressure: / })).toBeVisible();
   await expect(dialog).not.toContainText("everything the server had");
   expect(state.versions).toEqual([]);
   await dialog.getByRole("button", { name: "Add them to this account" }).click();
@@ -525,7 +561,8 @@ test("a sign-out that failed sends nothing by itself", async ({ page, context })
   await dialog.getByRole("button", { name: "Sign out" }).click();
   await expect.poll(() => state.calls.length).toBeGreaterThan(reads);
   await expect(dialog.getByRole("button", { name: "Sign out" })).toBeEnabled();
-  await page.waitForTimeout(500);
+  // Longer than what was changed waits before it goes.
+  await page.waitForTimeout(1_500);
   expect(syncs()).toBe(before);
 });
 

@@ -32,6 +32,8 @@ export type SyncRunOptions = {
   readonly replace?: boolean;
   /** The note of another account that was here before the session was read. None when it was not read. */
   readonly known?: string;
+  /** The signing-in the session was read in. A sign-out in any tab since ends this sync before it begins. */
+  readonly session?: string;
   /** Called with the records each answer changed, so this tab and the others read them again. */
   readonly changed: (keys: readonly RecordKey[]) => Promise<void>;
   /** Called once this device has a new account to sync with, before anything is sent: from then on a deletion reaches further. */
@@ -51,10 +53,11 @@ export async function runSync(options: SyncRunOptions): Promise<SyncResult> {
   }
 }
 
-async function run({ store, call, accountId, replace = false, known, changed, started = () => undefined, progress = () => undefined, stopped = () => false }: SyncRunOptions): Promise<SyncResult> {
+async function run({ store, call, accountId, replace = false, known, session: asked, changed, started = () => undefined, progress = () => undefined, stopped = () => false }: SyncRunOptions): Promise<SyncResult> {
   // The diver may have signed out here while the account was asked for: then the device is not tied to it.
   if (stopped()) return { kind: "stopped" };
-  const begun = await store.beginAccount(accountId, replace, known);
+  const begun = await store.beginAccount(accountId, replace, known, asked);
+  if (begun === "signed-out") return { kind: "stopped" };
   if (begun === "other-account") return { kind: "other-account" };
   // Another tab met another account since: the server has to say again which one is signed in.
   if (begun === "ask-again") return { kind: "account-changed" };
@@ -65,7 +68,7 @@ async function run({ store, call, accountId, replace = false, known, changed, st
   }
   await store.retryHeld();
 
-  let session: string | undefined;
+  let session = asked;
   let renewed = false;
   let repaired = false;
   // A full account says how much it still takes, and what fits goes: deletions alone first, and
@@ -73,8 +76,8 @@ async function run({ store, call, accountId, replace = false, known, changed, st
   let sending: Sending = "all";
   const free = new Set<string>();
   let refusals = 0;
-  /** After the first refusal everything the server has comes first: a pressure that waits here can be out of date. */
-  let looks: "not-yet" | "done" | Extract<Sending, object> = "not-yet";
+  /** What to send once everything the server has is here: after each refusal, since a pressure that waits here can be out of date. */
+  let looks: Extract<Sending, object> | undefined;
   for (;;) {
     if (stopped()) return { kind: "stopped" };
     const batch = await store.nextBatch(accountId, sending);
@@ -107,9 +110,9 @@ async function run({ store, call, accountId, replace = false, known, changed, st
           break;
         }
         progress();
-        if (typeof looks === "object" && !result.page.more) {
+        if (looks !== undefined && !result.page.more) {
           sending = looks;
-          looks = "done";
+          looks = undefined;
           if ((await store.overview()).waiting > 0) break;
         }
         // Each time fewer deletions wait, so this comes to an end.
@@ -131,11 +134,8 @@ async function run({ store, call, accountId, replace = false, known, changed, st
         // Refused what should fit: another device keeps taking the room, so the rest waits for the next sync.
         refusals += 1;
         for (const key of result.free) free.add(versionKeyOf(key));
-        sending = refusals > 5 ? "nothing" : { room: result.room, free };
-        if (looks === "not-yet") {
-          looks = sending as Extract<Sending, object>;
-          sending = "nothing";
-        }
+        looks = refusals > 5 ? undefined : { room: result.room, free };
+        sending = "nothing";
         break;
       case "entry-refused":
         await store.refuse(accountId, result.entry, result.reason);

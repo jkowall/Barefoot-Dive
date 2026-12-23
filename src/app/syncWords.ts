@@ -32,6 +32,9 @@ export const SYNC = {
   otherDevicesNote: "A device that has not synced since you last used it may have newer pressures or gases.",
   unclaimedTitle: (count: number) => (count === 1 ? "1 record changed around the time another account was signed in" : `${count} records changed around the time another account was signed in`),
   unclaimedBody: "The changes are on this device only. They are sent to this account when you say so.",
+  /** Which record waits, and of a cylinder what its other devices do not know. */
+  unclaimedLine: (kind: RecordKind, name: string, fill: string) =>
+    `${kind === "settings" ? "Your units" : name || "A record without a name"}${fill === "" ? "" : ` (${fill})`}`,
   unclaimedAdd: "Add them to this account",
   deletedTitle: (count: number) => (count === 1 ? "1 record deleted around the time another account was signed in" : `${count} records deleted around the time another account was signed in`),
   deletedBody: "They are deleted on this device only. Keep them, and those that the server has come back here. Delete them, and they are gone from every device that syncs with this account, and from the server.",

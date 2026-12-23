@@ -25,7 +25,7 @@ import type { Library } from "../storage/library";
 import { hasSeenAccounts, type AccountStatus } from "./accountStatus";
 import type { UnitPreferences } from "./helpers";
 import type { Sync } from "./sync";
-import { storeSyncNoticeSeen, takeSyncNoticeSeen } from "./syncNotice";
+import { keepSyncNotice, takeSyncNoticeSeen } from "./syncNotice";
 import { SyncIssues, SyncPanel } from "./SyncPanel";
 import { SYNC, SYNC_OUTCOMES } from "./syncWords";
 
@@ -76,6 +76,8 @@ interface SignIn {
   readonly linkTo: string | undefined;
   /** Signs in again to the account of this session, instead of linking to it. */
   readonly again?: string;
+  /** Whether the diver was shown beside the button what syncing does, and that it starts by itself. */
+  readonly noticed?: boolean;
 }
 
 /**
@@ -150,15 +152,16 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
     const next = await readView(seenOn);
     if (ticket !== readCount.current) return;
     onStatus(statusOf(next));
-    // Read signed out, a sign-in that was begun came to nothing, and the notice for it with it.
-    const noticed = (next.kind === "signed-in" || next.kind === "signed-out") && takeSyncNoticeSeen();
-    if (mayStart && noticed && next.kind === "signed-in" && next.sync) onSignedIn(next.accountId);
+    // It counts for this read alone, whatever it says: at a later one somebody else can be signed in.
+    const noticed = takeSyncNoticeSeen();
+    // Nor does one the diver turned back from: somebody else can have signed in on this browser since.
+    if (mayStart && noticed && arrivedWith === "signed-in" && next.kind === "signed-in" && next.sync) onSignedIn(next.accountId);
     if (!showing.current) return;
     setView(next);
     // A delete confirmation stays open only while the view still shows the session it was opened for.
     if (next.kind !== "signed-in" || next.confirmed) setAsking(false);
     setConfirmingFor((shown) => (next.kind === "signed-in" && next.sessionId === shown ? shown : undefined));
-  }, [onSignedIn, onStatus]);
+  }, [arrivedWith, onSignedIn, onStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -178,7 +181,8 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
       if (!event.persisted) return;
       setConfirmingFor(undefined);
       setView({ kind: "checking", again: true });
-      void refresh().then(() => setBusy(false));
+      // Back without an answer from the provider is no sign-in.
+      void refresh(false).then(() => setBusy(false));
     };
     window.addEventListener("pageshow", restored);
     return () => window.removeEventListener("pageshow", restored);
@@ -211,11 +215,12 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
     return result.ok;
   };
 
-  const leave = async ({ provider, linkTo, again }: SignIn) => {
+  const leave = async ({ provider, linkTo, again, noticed = false }: SignIn) => {
     setLeavingFor(undefined);
     setBusy(true);
     // What was just saved may still be on its way to the database.
     await settled();
+    keepSyncNotice(noticed);
     window.location.assign(again === undefined ? startUrl(provider, linkTo) : confirmUrl(provider, again));
   };
   /**
@@ -226,7 +231,7 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
     if (hasUnsavedWork()) setLeavingFor(to);
     else void leave(to);
   };
-  const signIn = (provider: Provider, linkTo?: string) => go({ provider, linkTo });
+  const signIn = (provider: Provider, linkTo?: string, noticed = false) => go({ provider, linkTo, noticed });
   const signInAgain = (provider: Provider, sessionId: string) => go({ provider, linkTo: undefined, again: sessionId });
   const setSignInFirst = (ask: boolean) => {
     setNotice(undefined);
@@ -387,7 +392,7 @@ function AccountPanel({ account, sync, library, units, editedCylinder, onAskRepl
           {view.available.length === 0 && <p>{ACCOUNT.noProviders}</p>}
           <div className="bf-account__buttons">
             {PROVIDERS.filter((provider) => view.available.includes(provider)).map((provider) => (
-              <Button disabled={busy} key={provider} onClick={() => { if (showsNotice) storeSyncNoticeSeen(); signIn(provider); }} variant="secondary">{ACCOUNT.signIn(PROVIDER_NAMES[provider])}</Button>
+              <Button disabled={busy} key={provider} onClick={() => signIn(provider, undefined, showsNotice)} variant="secondary">{ACCOUNT.signIn(PROVIDER_NAMES[provider])}</Button>
             ))}
           </div>
           {view.available.length > 0 && <p className="bf-field__hint">{ACCOUNT.signInHint}</p>}
@@ -398,7 +403,7 @@ function AccountPanel({ account, sync, library, units, editedCylinder, onAskRepl
         <>
           <p>{ACCOUNT.signedIn}</p>
           {view.sync || sync.syncs
-            ? <SyncPanel accountId={view.accountId} disabled={busy} onAskReplace={() => onAskReplace(view.accountId)} sync={sync} />
+            ? <SyncPanel accountId={view.accountId} disabled={busy} onAskReplace={() => onAskReplace(view.accountId)} sync={sync} units={units} />
             : <p>{ACCOUNT.recordsStay}</p>}
 
           <div className="bf-account__part">

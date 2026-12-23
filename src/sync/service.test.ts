@@ -28,7 +28,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     statuses: [] as SyncStatus[],
   };
   const store = {
-    overview: () => Promise.resolve({ session: world.signingIn, unclaimedChanges: [], ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, unclaimedDeletions: [], arriving: false, held: [], refused: [] }),
+    overview: () => Promise.resolve({ session: world.signingIn, unclaimedChanges: [], unclaimedRecords: [], ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, unclaimedDeletions: [], arriving: false, held: [], refused: [] }),
     beginAccount: (accountId: string, replace: boolean, known?: string) => {
       if (world.state?.elsewhere !== undefined && world.state.accountId === accountId && world.state.elsewhere !== known) return Promise.resolve("ask-again" as const);
       if (world.state !== undefined && world.state.accountId !== accountId && !replace) {
@@ -167,6 +167,26 @@ describe("when this tab syncs", () => {
     await pass(FIRST_RETRY_MS);
     expect(world.calls).toEqual([]);
     expect(world.state?.accountId).toBe("a-1");
+  });
+
+  it("forgets what the diver agreed to when another tab signed out while it waited for its turn", async () => {
+    const { world, service } = setUp({ state: synced, account: "a-1" });
+    const page = world.answer;
+    let answer: () => void = () => undefined;
+    world.answer = () => new Promise((resolve) => { answer = () => resolve({ kind: "offline" }); });
+    const running = service.now();
+    await pass(0);
+    world.account = "a-2";
+    const asked = service.begin("a-2", true);
+    await pass(0);
+    // Signed out in another tab, and in again to the same account.
+    world.signingIn = "later";
+    world.answer = page;
+    answer();
+    await running;
+    await asked;
+    expect(world.state?.accountId).toBe("a-1");
+    expect(world.calls).toHaveLength(1);
   });
 
   it("does not tie the device to an account that is signed out while it is asked for", async () => {
@@ -386,6 +406,19 @@ describe("when this tab syncs", () => {
     world.answer = page;
     await service.now();
     expect(world.statuses.at(-1)).toEqual({ running: false, outcome: "done" });
+  });
+
+  it("sends nothing that was planned once the diver signs out, since that can fail", async () => {
+    const { world, service } = setUp({ state: synced });
+    await service.now();
+    world.waiting = 1;
+    service.written();
+    service.stop();
+    await pass(REGULAR_MS - 1);
+    expect(world.calls).toHaveLength(1);
+    // And then goes on, since the diver is still signed in.
+    await pass(1);
+    expect(world.calls).toHaveLength(2);
   });
 
   it("closes: a sync under way ends after its call, and none follows", async () => {

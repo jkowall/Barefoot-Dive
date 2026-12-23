@@ -71,7 +71,8 @@ const WAITS_FOR_DIVER: readonly SyncOutcome[] = ["signed-out", "off", "other-acc
 /** Endings a later try gets past by itself, so what the diver agreed to still stands. */
 const AGREED_WHILE: readonly SyncOutcome[] = ["offline", "server", "rate-limited", "storage", "clock"];
 
-type Consent = { readonly accountId: string; readonly replace: boolean };
+/** `session`: the signing-in it was said in. Signed out in any tab since, it no longer counts. */
+type Consent = { readonly accountId: string; readonly replace: boolean; readonly session: string };
 /** Why a sync is tried: something was written, the regular time or a return came, or the diver asked. */
 type Reason = "written" | "regular" | "asked";
 
@@ -91,8 +92,6 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
   let status: SyncStatus = { running: false };
   /** What the diver agreed to and no call could begin yet, as when the server did not answer. */
   let agreed: Consent | undefined;
-  /** The signing-in it was said in: signed out in any tab since, it no longer counts. */
-  let agreedIn: string | undefined;
 
   function report(next: SyncStatus): void {
     status = next;
@@ -126,7 +125,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
   }
 
   /** The account to sync with, or why not. Undefined when there is nothing to do and nothing to say. */
-  async function accountFor(reason: Reason, consent: Consent | undefined): Promise<{ readonly accountId: string; readonly known?: string } | SyncStatus | "not-started" | undefined> {
+  async function accountFor(reason: Reason, consent: Consent | undefined): Promise<{ readonly accountId: string; readonly session: string; readonly known?: string } | SyncStatus | "not-started" | undefined> {
     let overview;
     try {
       overview = await store.overview();
@@ -134,18 +133,15 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       return { running: false, outcome: "storage" };
     }
     const { state, waiting } = overview;
-    if (consent !== undefined) {
-      agreedIn ??= overview.session;
-      if (agreedIn !== overview.session) {
-        agreed = undefined;
-        return state === undefined ? "not-started" : { running: false, outcome: "stopped" };
-      }
+    if (consent !== undefined && consent.session !== overview.session) {
+      agreed = undefined;
+      return state === undefined ? "not-started" : { running: false, outcome: "stopped" };
     }
     if (state === undefined && consent === undefined) return "not-started";
     if (reason === "written" && waiting === 0) return undefined;
     if (reason === "regular" && !visible() && waiting === 0) return undefined;
     // The server refuses a call for any account but the one signed in, so one that just went well needs no question first.
-    if (reason !== "asked" && consent === undefined && state !== undefined && status.outcome === "done") return { accountId: state.accountId };
+    if (reason !== "asked" && consent === undefined && state !== undefined && status.outcome === "done") return { accountId: state.accountId, session: overview.session };
     const signedIn = await session();
     if (!signedIn.ok) {
       const { failure } = signedIn;
@@ -164,19 +160,17 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       }
       return { running: false, outcome: "other-account" };
     }
-    return { accountId, ...(state?.elsewhere === undefined ? {} : { known: state.elsewhere }) };
+    return { accountId, session: overview.session, ...(state?.elsewhere === undefined ? {} : { known: state.elsewhere }) };
   }
 
   async function sync(reason: Reason, given: Consent | undefined): Promise<void> {
     const before = status;
     const began = stops;
-    if (given !== undefined) {
-      agreed = given;
-      agreedIn = undefined;
-    }
+    if (given !== undefined) agreed = given;
     const consent = agreed;
     const account = await accountFor(reason, consent);
-    if (closed) return;
+    // Signed out here meanwhile: nothing is planned, and nothing waits to be said.
+    if (closed || stops !== began) return;
     if (account === "not-started") {
       // Whatever was planned was for a sync that never began.
       nextRegularAt = undefined;
@@ -191,12 +185,13 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       // The one that runs every minute says nothing, or a screen reader would hear of it each time.
       if (reason !== "regular" || consent !== undefined) report({ ...before, running: true });
       const result = await exclusive(
-        () => runSync({ store, call, accountId: account.accountId, ...(account.known === undefined ? {} : { known: account.known }), replace: consent?.replace ?? false, changed, started, progress, stopped: () => closed || stops !== began }),
+        () => runSync({ store, call, accountId: account.accountId, session: account.session, ...(account.known === undefined ? {} : { known: account.known }), replace: consent?.replace ?? false, changed, started, progress, stopped: () => closed || stops !== began }),
         reason === "asked",
       );
       if (result === "busy") {
         // The other tab sends what waits here too, unless it had passed that point.
         if (!closed) report({ ...before, running: false });
+        if (stops !== began) return;
         schedule(BUSY_MS, "written");
         regularIn(REGULAR_MS);
         return;
@@ -224,6 +219,10 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       case "done":
         failures = 0;
         finishedAt = Date.now();
+        regularIn(REGULAR_MS);
+        return;
+      case "stopped":
+        // A sign-out that failed leaves the diver signed in.
         regularIn(REGULAR_MS);
         return;
       case "full":
@@ -275,16 +274,19 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     return run;
   }
 
+  /** Notes at once in which signing-in the diver agrees, and not when their sync has its turn. */
+  async function agree(accountId: string, replace: boolean, onlyFirst: boolean): Promise<void> {
+    const began = stops;
+    const overview = await store.overview().catch(() => undefined);
+    if (stops !== began || (onlyFirst && overview?.state !== undefined)) return;
+    // Storage that failed is tried as well, and says so. The diver has to ask again then.
+    await attempt("asked", overview === undefined ? undefined : { accountId, replace, session: overview.session });
+  }
+
   return {
-    async signedIn(accountId) {
-      // One that ended is tried again: the diver has the dialog open and may have done something about it.
-      const began = stops;
-      const overview = await store.overview().catch(() => undefined);
-      if (stops !== began) return;
-      // Storage that failed is tried as well, and says so.
-      if (overview?.state === undefined) await attempt("asked", { accountId, replace: false });
-    },
-    begin: (accountId, replace) => attempt("asked", { accountId, replace }),
+    // One that ended is tried again: the diver has the dialog open and may have done something about it.
+    signedIn: (accountId) => agree(accountId, false, true),
+    begin: (accountId, replace) => agree(accountId, replace, false),
     now: () => attempt("asked"),
     written() {
       if (!writesWait()) schedule(AFTER_WRITE_MS, "written");
@@ -301,6 +303,10 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       // Also what still waits for a connection to begin.
       agreed = undefined;
       stops += 1;
+      // What waits does not go out now. The sign-out can fail, so the regular sync finds out later who is signed in.
+      cancel("written");
+      regularIn(REGULAR_MS);
+      writtenMeanwhile = false;
     },
     close() {
       closed = true;
