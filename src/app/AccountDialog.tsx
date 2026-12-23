@@ -10,6 +10,7 @@ import {
   PROVIDERS,
   captureAccountReturn,
   clearAccountOutcome,
+  confirmUrl,
   createAccountClient,
   listIsFor,
   peekAccountOutcome,
@@ -48,6 +49,8 @@ type View =
     readonly kind: "signed-in";
     /** The session this view shows. Every write names it, so it cannot act on another account. */
     readonly sessionId: string;
+    /** Whether the last sign-in is recent enough to link a method or delete the account. */
+    readonly confirmed: boolean;
     readonly providers: readonly Provider[];
     /** The providers the server is set up for: the only ones offered for linking. */
     readonly available: readonly Provider[];
@@ -62,6 +65,8 @@ interface Notice {
 interface SignIn {
   readonly provider: Provider;
   readonly linkTo: string | undefined;
+  /** Signs in again to the account of this session, instead of linking to it. */
+  readonly again?: string;
 }
 
 /**
@@ -88,7 +93,7 @@ async function readView(seenOn: { current: boolean }): Promise<View> {
   // Another tab can replace the shared cookie between the two requests: the list is then another
   // session's, and is never shown beside this one's sign-in methods.
   if (sessions.ok && !listIsFor(sessions.value, session.value.sessionId)) return { kind: "changed" };
-  return { kind: "signed-in", sessionId: session.value.sessionId, providers: session.value.providers, available, sessions: sessions.ok ? sessions.value : "failed" };
+  return { kind: "signed-in", sessionId: session.value.sessionId, confirmed: session.value.confirmed, providers: session.value.providers, available, sessions: sessions.ok ? sessions.value : "failed" };
 }
 
 /** What a view says to the profile menu. */
@@ -110,6 +115,8 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
   const [busy, setBusy] = useState(false);
   /** The session the delete confirmation was opened for. It closes if the view shows another. */
   const [confirmingFor, setConfirmingFor] = useState<string | undefined>(undefined);
+  /** Whether the diver chose something that needs a fresh sign-in, and is asked for one. */
+  const [signInFirst, setAsking] = useState(() => peekAccountOutcome() === "confirm-first" || peekAccountOutcome() === "confirm-other");
   /** The sign-in or link that waits for an answer about unsaved work. */
   const [leavingFor, setLeavingFor] = useState<SignIn | undefined>(undefined);
   // Each notice has its own key, so a result that reads the same as the last still mounts a new
@@ -137,6 +144,7 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
     if (!showing.current) return;
     setView(next);
     // A delete confirmation stays open only while the view still shows the session it was opened for.
+    if (next.kind !== "signed-in" || next.confirmed) setAsking(false);
     setConfirmingFor((shown) => (next.kind === "signed-in" && next.sessionId === shown ? shown : undefined));
   }, [onStatus]);
 
@@ -178,32 +186,39 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
   const act = async <T,>(run: () => Promise<AccountResult<T>>, done: (value: T) => Notice) => {
     setBusy(true);
     setNotice(undefined);
+    setAsking(false);
     const result = await run();
     headingRef.current?.focus();
     noticeCount.current += 1;
     setNotice({ ...(result.ok ? done(result.value) : failureNotice(result.failure)), key: noticeCount.current });
+    if (!result.ok && result.failure === "confirm-first") setAsking(true);
     setView({ kind: "checking", again: true });
     await refresh();
     setBusy(false);
   };
 
-  const leave = ({ provider, linkTo }: SignIn) => {
+  const leave = ({ provider, linkTo, again }: SignIn) => {
     setLeavingFor(undefined);
     setBusy(true);
-    window.location.assign(startUrl(provider, linkTo));
+    window.location.assign(again === undefined ? startUrl(provider, linkTo) : confirmUrl(provider, again));
   };
   /**
    * With `linkTo`, the session this view shows, links the provider to its account and to no other.
    * Going to the provider unloads the page, so work that would be lost is asked about first.
    */
-  const signIn = (provider: Provider, linkTo?: string) => {
-    if (hasUnsavedWork()) setLeavingFor({ provider, linkTo });
-    else leave({ provider, linkTo });
+  const go = (to: SignIn) => (hasUnsavedWork() ? setLeavingFor(to) : leave(to));
+  const signIn = (provider: Provider, linkTo?: string) => go({ provider, linkTo });
+  const signInAgain = (provider: Provider, sessionId: string) => go({ provider, linkTo: undefined, again: sessionId });
+  const setSignInFirst = (ask: boolean) => {
+    setNotice(undefined);
+    setAsking(ask);
+    headingRef.current?.focus();
   };
 
   /** Leaves nothing of this visit for the next. */
   const reset = () => {
     setNotice(undefined);
+    setAsking(false);
     setConfirmingFor(undefined);
     setLeavingFor(undefined);
     setView({ kind: "checking", again: false });
@@ -211,7 +226,7 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
 
   const isBorneOut = notice?.key !== 0 || arrivedWith === "unavailable"
     || (view.kind !== "unavailable" && (arrivedWith !== "signed-in" || view.kind === "signed-in"));
-  return { view, busy, notice: isBorneOut ? notice : undefined, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act, signIn, leave, tryAgain, reset };
+  return { view, busy, notice: isBorneOut ? notice : undefined, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act, signIn, signInFirst, setSignInFirst, signInAgain, leave, tryAgain, reset };
 }
 type Account = ReturnType<typeof useAccount>;
 
@@ -265,17 +280,32 @@ export function AccountDialog({ open, hasUnsavedWork, onClose, onStatus }: {
       confirmLabel={ACCOUNT.leaveLabel}
       onCancel={() => setLeavingFor(undefined)}
       onConfirm={() => { if (leavingFor !== undefined) account.leave(leavingFor); }}
-      open={open && leavingFor !== undefined && (view.kind === "signed-out" || (view.kind === "signed-in" && leavingFor.linkTo === view.sessionId))}
+      open={open && leavingFor !== undefined && (view.kind === "signed-out" || (view.kind === "signed-in" && (leavingFor.again ?? leavingFor.linkTo) === view.sessionId))}
       title={ACCOUNT.leaveTitle}
     />
   </>;
 }
 
 function AccountPanel({ account }: { readonly account: Account }) {
-  const { view, busy, notice, setConfirmingFor, act, signIn, tryAgain } = account;
+  const { view, busy, notice, setConfirmingFor, act, signIn, signInFirst, setSignInFirst, signInAgain, tryAgain } = account;
   return (
     <>
       {notice !== undefined && <Callout announce key={notice.key} title={notice.text} tone={notice.tone} />}
+      {view.kind === "signed-in" && signInFirst && (
+        <Callout
+          actions={<>
+            {view.providers.filter((provider) => view.available.includes(provider)).map((provider) => (
+              <Button disabled={busy} key={provider} onClick={() => signInAgain(provider, view.sessionId)} variant="secondary">{ACCOUNT.confirmWith(PROVIDER_NAMES[provider])}</Button>
+            ))}
+            <Button disabled={busy} onClick={() => setSignInFirst(false)} variant="quiet">{ACCOUNT.confirmCancel}</Button>
+          </>}
+          announce
+          title={ACCOUNT.confirmFirstTitle}
+          tone="info"
+        >
+          <p>{ACCOUNT.confirmFirstBody}</p>
+        </Callout>
+      )}
       {view.kind === "checking" && <p className="bf-field__hint" role="status">{view.again ? ACCOUNT.rereading : ACCOUNT.checking}</p>}
       {view.kind === "unavailable" && <p>{ACCOUNT.unavailable}</p>}
       {view.kind === "unreachable" && (
@@ -328,7 +358,7 @@ function AccountPanel({ account }: { readonly account: Account }) {
                   <li className="bf-account__item" key={provider}>
                     <span className="bf-account__name">{name}</span>
                     <span className="bf-account__state">{linked ? ACCOUNT.linked : ACCOUNT.notLinked}</span>
-                    {!linked && <Button disabled={busy} onClick={() => signIn(provider, view.sessionId)} variant="secondary">{ACCOUNT.link(name)}</Button>}
+                    {!linked && <Button disabled={busy} onClick={() => (view.confirmed ? signIn(provider, view.sessionId) : setSignInFirst(true))} variant="secondary">{ACCOUNT.link(name)}</Button>}
                     {linked && view.providers.length > 1 && (
                       <Button
                         disabled={busy}
@@ -378,7 +408,7 @@ function AccountPanel({ account }: { readonly account: Account }) {
 
           <div className="bf-account__buttons">
             <Button disabled={busy} onClick={() => void act(() => client.signOut(view.sessionId), () => ({ tone: "info", text: ACTION_MESSAGES.signedOut }))} variant="secondary">{ACCOUNT.signOut}</Button>
-            <Button disabled={busy} icon={<DeleteIcon />} onClick={() => setConfirmingFor(view.sessionId)} variant="destructive">{ACCOUNT.deleteButton}</Button>
+            <Button disabled={busy} icon={<DeleteIcon />} onClick={() => (view.confirmed ? setConfirmingFor(view.sessionId) : setSignInFirst(true))} variant="destructive">{ACCOUNT.deleteButton}</Button>
           </div>
           <p className="bf-field__hint">{ACCOUNT.signOutNote}</p>
           <p className="bf-field__hint">{ACCOUNT.deleteIntro}</p>
