@@ -14,7 +14,7 @@ Planner, Choptima, and Blender each have their own Worker, session cookie, and s
 - This repository owns `planner_versions`, created in `migrations/`. Its migration history is in `planner_migrations`, apart from Choptima's. A copy of Choptima's migrations is in `worker/testing/choptima-migrations/`, for the tests only.
 - Never read or write another app's sync table, Choptima's `record_versions` included.
 - Deleting the account deletes it for all three apps. The other apps' records go with the `users` row, through `ON DELETE CASCADE`, so this Worker never names their tables. `worker/worker.test.ts` checks it with both repositories' migrations applied, and with a stand-in for Blender's table, whose migration is not here. So each app's table must reference `users` with `ON DELETE CASCADE`: check the live schema before accounts go on.
-- `sessions` does not say which app a session belongs to, so the list in the app says that it covers all three and cannot tell them apart.
+- `sessions.app` names the app a session belongs to: `choptima`, `blender`, or `planner`. This Worker writes `planner`, and accepts only a session that says so or names no app, which it then names. Such a session can only be Planner's, since the token is hashed with the app's name. The list in the app covers all three and names the app where it is known.
 
 ## Layout
 
@@ -43,7 +43,7 @@ Planner, Choptima, and Blender each have their own Worker, session cookie, and s
 | `POST /api/auth/apple/callback` | Apple posts its ID token here (`response_mode=form_post`) |
 | `GET /api/auth/session` | `{ signedIn, sessionId, accountId, providers }`. `accountId` is the account's random ID, which the sync client names in every call |
 | `POST /api/auth/signout` | Ends this session |
-| `GET /api/account/sessions` | This account's sessions, with which one is current |
+| `GET /api/account/sessions` | This account's sessions in every Barefoot app, each with its `app`, and which one is current |
 | `DELETE /api/account/sessions/:id` | Ends one session (another device's, or this one) |
 | `DELETE /api/account/identities/:provider` | Unlinks a provider. The last one cannot be unlinked; deleting the account is the way out |
 | `DELETE /api/account` | Deletes the account for all three Barefoot apps: its identities, its sessions, and every app's synced record versions |

@@ -389,7 +389,7 @@ function AccountPanel({ account, sync, library, units, onAskReplace }: {
                 {view.sessions.map((session) => (
                   <li className="bf-account__item" key={session.id}>
                     <div className="bf-account__session">
-                      <span className="bf-account__name">{session.current ? ACCOUNT.thisBrowser : ACCOUNT.otherSession}</span>
+                      <span className="bf-account__name">{session.current ? ACCOUNT.thisBrowser : ACCOUNT.otherSession(session.app)}</span>
                       <dl className="bf-account__times">
                         <div><dt>{ACCOUNT.signedInAt}</dt><dd>{dateTime(session.createdAt)}</dd></div>
                         <div><dt>{ACCOUNT.lastUsed}</dt><dd>{dateTime(session.lastSeenAt)}</dd></div>
