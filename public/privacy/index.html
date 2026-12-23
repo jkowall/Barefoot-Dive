@@ -47,13 +47,18 @@
           <li>A random account number, and when the account was made.</li>
           <li>
             The identifier that Google or Apple gives for you, and when you linked it. Planner does not ask for
-            your name or email address, and stores neither.
+            your name or email address, and sends neither to the server.
           </li>
           <li>
             Your sessions: when each browser signed in, was last used, and will be signed out. The key that
             keeps you signed in is stored only as a hash.
           </li>
           <li>The records synced from any of the three apps.</li>
+          <li>
+            If you use the account in Choptima or Blender too, what those apps add to it, as their own privacy
+            pages describe: your email address, whether you want emails, and the name, theme, and units they
+            share. Planner does not use these.
+          </li>
         </ul>
         <p>
           Signing in sets two cookies, both needed for it. One keeps you signed in for up to 90 days. The other
@@ -85,7 +90,8 @@
         <h2>Deleting your account</h2>
         <p>
           Open the menu, choose Account, and press "Delete the account". This deletes the account for all three
-          apps: its sign-in methods, its sessions, and every synced record. What is on your devices stays there.
+          apps: its sign-in methods, its sessions, every synced record, and what the other apps added to it, such as
+          your email address. What is on your devices stays there.
           Cloudflare keeps the database's history for up to 30 days, so that it can be restored after a failure,
           and deleted data leaves that history after that time.
         </p>
