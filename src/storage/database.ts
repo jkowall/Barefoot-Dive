@@ -153,6 +153,11 @@ const fillOf = (row: Row | undefined): string => {
 const fieldsIn = (body: string): Fields => (JSON.parse(body) as { readonly fields: Fields }).fields;
 /** Whether a cylinder's entry says what is in it (`fill`), or whether it is in use (`archive`). */
 const says = ({ kind, body }: OutboxEntry, name: "fill" | "archive"): boolean => kind === "cylinder" && body !== undefined && fieldsIn(body)[name] !== undefined;
+/** Two changes to one record as one, under the stamp of the later. */
+function joined(earlier: OutboxEntry, later: OutboxEntry): OutboxEntry {
+  const was = [earlier.was, later.was].filter((stamp) => stamp !== undefined).sort()[0];
+  return { ...later, body: writeBody(mergeFields(fieldsIn(earlier.body!), fieldsIn(later.body!))), ...(was === undefined ? {} : { was }), ...(earlier.create ? { create: true } : {}), ...(earlier.tried ? { tried: true } : {}) };
+}
 const newDeviceId = (): string => [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => (byte % 36).toString(36)).join("");
 const isKind = (kind: string): kind is RecordKind => kind === "settings" || kind === "cylinder" || kind === "savedPlan" || kind === "savedPlanState";
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
@@ -307,9 +312,7 @@ export class RecordDatabase {
     let entry = made;
     for (const other of others) {
       if (other.kind !== made.kind || made.body === undefined || other.body === undefined || other.refused !== undefined || (other.unclaimed === true) !== unclaimed) continue;
-      const fields = mergeFields(fieldsIn(other.body), fieldsIn(entry.body!));
-      const was = [other.was, entry.was].filter((stamp) => stamp !== undefined).sort()[0];
-      entry = { ...entry, body: writeBody(fields), ...(was === undefined ? {} : { was }), ...(other.create ? { create: true } : {}), ...(other.tried ? { tried: true } : {}) };
+      entry = joined(other, entry);
       this.unqueue(tx, other.seq!);
     }
     tx.objectStore("outbox").add({ ...entry, ...(unclaimed ? { unclaimed } : {}) } satisfies OutboxEntry);
@@ -545,11 +548,23 @@ export class RecordDatabase {
   public claim(accountId: string, what: "changes" | readonly UnclaimedDeletion[]): Promise<void> {
     return this.transaction("readwrite", async (tx) => {
       if ((await this.syncState(tx))?.accountId !== accountId) return;
-      for (const entry of await this.outbox(tx)) {
+      const outbox = await this.outbox(tx);
+      for (const entry of outbox) {
         if (entry.unclaimed === undefined || (what === "changes" ? entry.deleted : !entry.deleted || !what.some(({ seq }) => seq === entry.seq))) continue;
         const claimed = { ...entry };
         delete (claimed as { unclaimed?: true }).unclaimed;
-        tx.objectStore("outbox").put(claimed);
+        // One claimed before can still wait. Both go as one, or a full account could take the earlier alone.
+        const before = entry.body === undefined ? undefined : outbox.find((other) => other.kind === entry.kind && other.id === entry.id && other.body !== undefined && other.unclaimed === undefined && other.refused === undefined);
+        if (before === undefined) {
+          tx.objectStore("outbox").put(claimed);
+          continue;
+        }
+        const clock = await this.clock(tx);
+        // A new stamp, since the server may know what went out under the old ones.
+        const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
+        tx.objectStore("meta").put({ ...clock, last: hlc } satisfies Clock, "clock");
+        this.unqueue(tx, before.seq!);
+        tx.objectStore("outbox").put({ ...joined(before, claimed), hlc } satisfies OutboxEntry);
       }
     });
   }
@@ -573,6 +588,9 @@ export class RecordDatabase {
   public endSession(): Promise<void> {
     return this.transaction("readwrite", async (tx) => { tx.objectStore("meta").put(newDeviceId(), "session"); });
   }
+
+  /** What each waiting plan takes in the account, by its place in the outbox. */
+  private readonly planSizes = new Map<number, number>();
 
   /** The body of a saved plan as it is sent, made once and kept. Undefined when it is gone, or why it cannot go. */
   private async planBody(entry: OutboxEntry): Promise<string | "too-large" | undefined> {
@@ -607,7 +625,10 @@ export class RecordDatabase {
     const plans = entries.filter((entry) => entry.kind === "savedPlan");
     // A title goes nowhere before its plan.
     const later = new Set(plans.map((entry) => entry.id));
-    const fills = entries.filter((entry) => says(entry, "fill"));
+    // One that the server's own is later than helps no other device, so it takes no room of one that does.
+    const latest = new Map<string, string | undefined>();
+    await this.transaction("readonly", async (tx) => { for (const { kind, id } of entries.filter((entry) => says(entry, "fill"))) latest.set(id, stampOf(await this.row(tx, kind, id), "fill")); });
+    const fills = entries.filter((entry) => says(entry, "fill") && fieldsIn(entry.body!).fill.s >= (latest.get(entry.id) ?? ""));
     const urgent = [...fills, ...entries.filter((entry) => says(entry, "archive") && !fills.includes(entry))];
     const others = entries.filter((entry) => entry.kind !== "savedPlan" && !urgent.includes(entry) && !(entry.kind === "savedPlanState" && later.has(entry.id)));
     const chosen: OutboxEntry[] = [];
@@ -623,7 +644,10 @@ export class RecordDatabase {
       if (chosen.length > 0) return chosen;
     }
     for (const plan of plans) {
+      // Read once: this runs for each page of an answer, and plans are large.
+      if ((this.planSizes.get(plan.seq!) ?? 0) > room.plans) continue;
       const body = await this.planBody(plan);
+      if (body !== undefined && body !== "too-large") this.planSizes.set(plan.seq!, sizeOf({ body }));
       if (body === undefined || (body !== "too-large" && sizeOf({ body }) > room.plans)) continue;
       chosen.push(plan);
       // One too large for any account is noted as that, and does not go.

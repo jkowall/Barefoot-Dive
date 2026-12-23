@@ -72,6 +72,8 @@ async function run({ store, call, accountId, replace = false, asked = true, chan
   let sending: Sending = "all";
   const free = new Set<string>();
   let refusals = 0;
+  /** After the first refusal everything the server has comes first: a pressure that waits here can be out of date. */
+  let looks: "not-yet" | "done" | Extract<Sending, object> = "not-yet";
   for (;;) {
     if (stopped()) return { kind: "stopped" };
     const batch = await store.nextBatch(accountId, sending);
@@ -104,6 +106,11 @@ async function run({ store, call, accountId, replace = false, asked = true, chan
           break;
         }
         progress();
+        if (typeof looks === "object" && !result.page.more) {
+          sending = looks;
+          looks = "done";
+          if ((await store.overview()).waiting > 0) break;
+        }
         // Each time fewer deletions wait, so this comes to an end.
         if (typeof sending === "object" && batch.changes.some((change) => change.deleted)) {
           sending = "all";
@@ -124,6 +131,10 @@ async function run({ store, call, accountId, replace = false, asked = true, chan
         refusals += 1;
         for (const key of result.free) free.add(versionKeyOf(key));
         sending = refusals > 5 ? "nothing" : { room: result.room, free };
+        if (looks === "not-yet") {
+          looks = sending as Extract<Sending, object>;
+          sending = "nothing";
+        }
         break;
       case "entry-refused":
         await store.refuse(accountId, result.entry, result.reason);
