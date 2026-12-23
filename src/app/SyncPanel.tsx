@@ -7,6 +7,7 @@ import type { Library } from "../storage/library";
 import { fillDifferences, fillWords, type UnitPreferences } from "./helpers";
 import { formatTime, isComplete, type Sync } from "./sync";
 import { HELD_WORDS, SYNC, SYNC_OUTCOMES, fullWords, heldGroup, refusedLine } from "./syncWords";
+import { hasSeenSyncNotice, storeSyncNoticeSeen } from "./syncNotice";
 
 export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
   readonly sync: Sync;
@@ -24,7 +25,7 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
       <p>{SYNC.offer}</p>
       <p>{SYNC.offerDeletes}</p>
       <OutcomeLine sync={sync} />
-      {status.outcome !== undefined && <div className="bf-account__buttons"><Button disabled={held} onClick={() => sync.begin(accountId, false)} variant="secondary">{SYNC.now}</Button></div>}
+      {(status.outcome !== undefined || !hasSeenSyncNotice()) && <div className="bf-account__buttons"><Button disabled={held} onClick={() => { storeSyncNoticeSeen(); sync.begin(accountId, false); }} variant="secondary">{SYNC.now}</Button></div>}
     </> : state.accountId !== accountId ? (
       <Callout actions={<Button disabled={held} onClick={onAskReplace} variant="secondary">{SYNC.otherAdd}</Button>} title={SYNC.otherTitle} tone="caution">
         <p>{SYNC.otherBody}</p>

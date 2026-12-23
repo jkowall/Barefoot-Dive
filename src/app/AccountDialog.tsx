@@ -25,6 +25,7 @@ import type { Library } from "../storage/library";
 import { hasSeenAccounts, type AccountStatus } from "./accountStatus";
 import type { UnitPreferences } from "./helpers";
 import type { Sync } from "./sync";
+import { hasSeenSyncNotice, storeSyncNoticeSeen } from "./syncNotice";
 import { SyncIssues, SyncPanel } from "./SyncPanel";
 import { SYNC, SYNC_OUTCOMES } from "./syncWords";
 
@@ -149,14 +150,13 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
     const next = await readView(seenOn);
     if (ticket !== readCount.current) return;
     onStatus(statusOf(next));
-    // Sync starts by itself only where the diver can read what it does: here, or before the sign-in they come from.
-    if (mayStart && next.kind === "signed-in" && next.sync && (showing.current || arrivedWith === "signed-in")) onSignedIn(next.accountId);
+    if (mayStart && next.kind === "signed-in" && next.sync && hasSeenSyncNotice()) onSignedIn(next.accountId);
     if (!showing.current) return;
     setView(next);
     // A delete confirmation stays open only while the view still shows the session it was opened for.
     if (next.kind !== "signed-in" || next.confirmed) setAsking(false);
     setConfirmingFor((shown) => (next.kind === "signed-in" && next.sessionId === shown ? shown : undefined));
-  }, [arrivedWith, onSignedIn, onStatus]);
+  }, [onSignedIn, onStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -331,6 +331,8 @@ function AccountPanel({ account, sync, library, units, editedCylinder, onAskRepl
   readonly onAskReplace: (accountId: string) => void;
 }) {
   const { view, busy, notice, setConfirmingFor, act, signIn, signInFirst, setSignInFirst, signInAgain, tryAgain } = account;
+  const showsNotice = view.kind === "signed-out" && view.sync && sync.supported && !sync.syncs;
+  useEffect(() => { if (showsNotice) storeSyncNoticeSeen(); }, [showsNotice]);
   return (
     <>
       {notice !== undefined && <Callout announce key={notice.key} title={notice.text} tone={notice.tone} />}

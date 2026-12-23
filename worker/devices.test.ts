@@ -507,8 +507,8 @@ describe("two devices", () => {
     phone.accountId = "account-1";
     const database = phone.library.database!;
     // Only the server's word on who is signed in ends the wait.
-    expect(await database.beginAccount("account-1", false, false)).toBe("other-account");
-    expect(await database.beginAccount("account-1", false)).toBe("continued");
+    expect(await database.beginAccount("account-1", false)).toBe("ask-again");
+    expect(await database.beginAccount("account-1", false, (await database.overview()).state!.elsewhere)).toBe("continued");
     await database.keepDeleted("account-1", (await database.overview()).unclaimedDeletions);
     expect(await phone.sync()).toBe("done");
     expect(phone.shown().cylinders).toMatchObject([{ currentPressureBar: 65 }]);
@@ -1196,6 +1196,47 @@ describe("a full account", () => {
     expect(await phone.sync()).toBe("full");
     await tablet.sync();
     expect(value(tablet.library.tankBank.get(other.id))?.archived).toBe(true);
+  });
+
+  it("sends no pressure that the diver has replaced since, also when each was confirmed on its own", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    const database = phone.library.database!;
+    const confirm = async (pressure: number) => {
+      value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(pressure) }));
+      await phone.library.settled();
+      await database.claim("account-1", "changes");
+    };
+    // Another account was met, and no sync since has ended that.
+    phone.accountId = "account-2";
+    expect(await phone.sync()).toBe("other-account");
+    phone.accountId = "account-1";
+    await confirm(120);
+    await confirm(60);
+    expect((await database.overview()).waiting).toBe(1);
+    world.accountBytes = held() + 900 - 5_000_000;
+    expect(await phone.sync()).toBe("done");
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(60);
+  });
+
+  it("gives no room to an outdated pressure that waits with a rename", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    const other = value(phone.library.tankBank.create(tank("Other")));
+    await settle(phone, tablet);
+    value(phone.library.tankBank.edit(other.id, { name: "Renamed" }));
+    value(phone.library.tankBank.edit(other.id, { currentPressureBar: barGauge(155) }));
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    await phone.library.settled();
+    world.now += 1_000;
+    value(tablet.library.tankBank.edit(other.id, { currentPressureBar: barGauge(150) }));
+    expect(await tablet.sync()).toBe("done");
+    world.accountBytes = held() + 900 - 5_000_000;
+    phone.library.savePreferences({ depth: "imperial", pressure: "psi", cylinderCapacity: "imperial" }, { depth: "metric", pressure: "bar", cylinderCapacity: "metric" });
+    expect(await phone.sync()).toBe("full");
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(65);
+    expect(value(phone.library.tankBank.get(other.id))?.currentPressureBar).toBe(150);
   });
 
   it("goes on waiting with a change when another with its stamp comes back", async () => {

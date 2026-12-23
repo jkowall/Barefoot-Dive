@@ -87,7 +87,7 @@ function SafetyGate({ onAcknowledge }: { readonly onAcknowledge: (storageError?:
 }
 
 const mixWords = (name: string, oxygen: number, helium: number, limit: number): string =>
-  `“${name}”, O₂ ${Number(oxygen.toFixed(1))}%, He ${Number(helium.toFixed(1))}%, maximum PPO₂ ${limit.toFixed(3).replace(/0$/, "")} bar`;
+  `“${name}”, O₂ ${Number(oxygen.toFixed(1))}%, He ${Number(helium.toFixed(1))}%, maximum PPO₂ ${limit.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })} bar`;
 
 function SettingsDialog({
   open,

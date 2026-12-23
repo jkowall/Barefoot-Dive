@@ -631,6 +631,11 @@ describe("gas-planning mode and switch-depth entry", () => {
       // Back digit by digit to what it was, it has its own name again, and no name of a mix in between.
       const through = (values: readonly number[]) => values.reduce((gas, value) => withTyped(gas, "heliumPercent", value), draft.bottomGas).name;
       expect([through([3]), through([3, 0]), through([3, 0, 1]), through([3, 0, 1, 35])]).toEqual(["Tx21/3", "O₂ 21%", "Tx21/1", "Tx21/35"]);
+      // Also after the diver kept the plan's own values.
+      const kept = withKeptCopy({ ...draft, bottomGas: withTyped(draft.bottomGas, "heliumPercent", 0) }, key);
+      expect(states(kept, [now])).toEqual([]);
+      expect(withTyped(kept.bottomGas, "heliumPercent", 35).name).toBe("Tx21/35");
+      expect(withTyped(withTyped(kept.bottomGas, "name", "Mine"), "heliumPercent", 35).name).toBe("Mine");
       // A typed name is the diver's.
       const named = withTyped(withTyped(draft.bottomGas, "name", "Left twin"), "oxygenPercent", 32);
       expect(named.name).toBe("Left twin");
