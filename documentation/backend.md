@@ -8,7 +8,7 @@ The website asks `GET /api/health` once as it opens. While accounts are off, or 
 
 ## One account for three apps
 
-Planner, Choptima, and Blender each have their own Worker, session cookie, and sync table, and all bind one D1 database, `barefoot-choptima`. Google and Apple give a person the same ID in every app of one owner, so the same provider finds the same account. For Apple that holds only if the Services IDs belong to one developer team. A person signs in once in each app.
+Planner, Choptima, and Blender each have their own Worker, session cookie, and sync table, and all bind one D1 database, `barefoot`. Google and Apple give a person the same ID in every app of one owner, so the same provider finds the same account. For Apple that holds only if the Services IDs belong to one developer team. A person signs in once in each app.
 
 - Choptima's repository owns `users`, `identities`, `sessions`, and `oauth_transactions`. Never create or alter them here.
 - This repository owns `planner_versions` and `planner_usage`, created in `migrations/`. Its migration history is in `planner_migrations`, apart from Choptima's. A copy of Choptima's migrations is in `worker/testing/choptima-migrations/`, for the tests only.
@@ -106,7 +106,7 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 
 | Name | Kind | Value or source |
 | --- | --- | --- |
-| `DB` | D1 binding | `barefoot-choptima`, shared by the three apps |
+| `DB` | D1 binding | `barefoot`, shared by the three apps |
 | `AUTH_LIMITER`, `SYNC_LIMITER`, `SESSION_LIMITER` | Rate-limit bindings | Namespaces 1005, 1006, and 1007, which must be unused elsewhere in the account |
 | `APP_ORIGIN` | Variable | `https://planner.barefootdive.app`; redirect URIs derive from it |
 | `AUTH_ENABLED`, `SYNC_ENABLED` | Variables | `"false"`. `"true"` turns each on, and sync also needs sign-in on |
@@ -116,4 +116,4 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 
 Sign-in works on `APP_ORIGIN` only. A branch build binds the live database too, so its code is as trusted as what runs live.
 
-For local development, put `APP_ORIGIN=http://localhost:8787`, the two switches, and the client values in a git-ignored `.dev.vars`. Create the local tables with Choptima's migrations first (`npx wrangler d1 execute barefoot-choptima --local --file worker/testing/choptima-migrations/<file>`), then `npx wrangler d1 migrations apply barefoot-choptima --local`. Only the owner applies a migration with `--remote`.
+For local development, put `APP_ORIGIN=http://localhost:8787`, the two switches, and the client values in a git-ignored `.dev.vars`. Create the local tables with Choptima's migrations first (`npx wrangler d1 execute barefoot --local --file worker/testing/choptima-migrations/<file>`), then `npx wrangler d1 migrations apply barefoot --local`. Only the owner applies a migration with `--remote`.
