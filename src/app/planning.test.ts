@@ -27,6 +27,7 @@ import {
   applyGasToDraft,
   copiesOf,
   withCurrentGases,
+  withoutCopies,
   withGasPlanning,
   withStopGrid,
   withTankSourceSelection,
@@ -603,7 +604,7 @@ describe("gas-planning mode and switch-depth entry", () => {
     expect(withGasPlanning(next, "cylinders", [tank])).toEqual({ ...next, gasPlanning: "cylinders" });
   });
 
-  it("copies a changed mix again when it is taken, but none the diver typed, nor an archived one", () => {
+  it("copies a changed mix again when it is taken, but none the diver typed", () => {
     const draft = withGasPlanning({ ...DEFAULT_PLAN_DRAFT, bottomGas: { ...DEFAULT_PLAN_DRAFT.bottomGas, cylinderId: "doubles" } }, "gas-only", [tank]);
     const now = { ...tank, gas: { ...tank.gas, name: "Tx18/45", oxygen: fraction(0.18), helium: fraction(0.45) } };
     const changed = new Set([tank.id]);
@@ -622,12 +623,17 @@ describe("gas-planning mode and switch-depth entry", () => {
     expect(applyToolPlanPatch(draft, { kind: "best-mix", ...mix }).bottomGas.copied).toBeUndefined();
     expect(copiesOf(draft, changed)).toEqual([tank.id]);
     expect(copiesOf({ ...draft, gasPlanning: "cylinders" }, changed)).toEqual([]);
-    expect(withCurrentGases(draft, changed, [{ ...now, archived: true }])).toEqual(draft);
+    // From an archived one too: the plan calculates with what it copied.
+    expect(withCurrentGases(draft, changed, [{ ...tank, maximumPPO2: barAbsolute(1.1), archived: true }]).bottomGas).toMatchObject({ maximumPPO2Bar: 1.1 });
+    expect(withCurrentGases(draft, changed, [])).toEqual(draft);
+    expect(withCurrentGases(named, changed, [{ ...tank, gas: { ...tank.gas, name: " ", helium: fraction(0) } }]).bottomGas.name).toBe("O₂ 21%");
+    expect(withoutCopies(draft, changed).bottomGas).toEqual({ ...draft.bottomGas, cylinderId: undefined, copied: undefined });
+    expect(copiesOf(withoutCopies(draft, changed), changed)).toEqual([]);
     // One the diver typed stays theirs, also when the cylinder happens to have the same for a while.
     const same = { ...typed, bottomGas: withTyped(typed.bottomGas, "oxygenPercent", draft.bottomGas.oxygenPercent) };
     expect(withCurrentGases(same, changed, [now])).toEqual(same);
-    // An archived one that came back, or one that changed twice, is still a copy.
-    const twice = withCurrentGases(withCurrentGases(draft, changed, [{ ...now, archived: true }]), changed, [now]);
+    // One that changed twice is still a copy.
+    const twice = withCurrentGases(draft, changed, [now]);
     expect(withCurrentGases(twice, changed, [{ ...now, gas: { ...now.gas, helium: fraction(0.5) } }]).bottomGas).toMatchObject({ oxygenPercent: 18, heliumPercent: 50 });
     expect(withCurrentGases(draft, new Set(["another"]), [now])).toEqual(draft);
     expect(withCurrentGases({ ...draft, gasPlanning: "cylinders" }, changed, [now]).bottomGas).toEqual(draft.bottomGas);

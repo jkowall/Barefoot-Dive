@@ -89,6 +89,8 @@ export type TankBankPageProps = {
   readonly onError: (message: string, error?: StorageDiagnostic) => void;
   /** The diver says that the values of a cylinder they called wrong are right now. */
   readonly onConfirmValues?: (record: TankRecord) => void;
+  /** The cylinder the editor has open, so that nothing else settles its values meanwhile. */
+  readonly onEditing?: (id: string | undefined) => void;
   readonly onSelectCylinder?: (record: TankRecord) => void;
   readonly onRecordsChange?: (records: readonly TankRecord[]) => void;
   /** Rises when another device or tab changed records, so the list is read again. */
@@ -102,6 +104,7 @@ export function TankBankPage({
   units,
   onError,
   onConfirmValues,
+  onEditing,
   onSelectCylinder,
   onRecordsChange,
   externalRevision = 0,
@@ -119,6 +122,11 @@ export function TankBankPage({
   const [confirm, setConfirm] = useState<TankRecord>();
   const [quarantined, setQuarantined] = useState<readonly StorageDiagnostic[]>([]);
   const [readError, setReadError] = useState<StorageDiagnostic>();
+  const editedId = editing?.id;
+  useEffect(() => {
+    onEditing?.(editedId);
+    return () => onEditing?.(undefined);
+  }, [editedId, onEditing]);
   const filtered = Boolean(search.trim() || gas.trim() || role);
   const refresh = useCallback(() => {
     const result = store.list({

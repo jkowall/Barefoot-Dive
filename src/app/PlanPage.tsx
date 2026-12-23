@@ -72,6 +72,7 @@ import {
 import { NO_PINNED, withPins, type PinnedTanks } from "./pinnedTanks";
 import { PlanResultView, type ReviewGasSwitch } from "./PlanResultView";
 import type { PlanWorkspaceSession, PlanWorkspaceView } from "./planWorkspace";
+import { SYNC } from "./syncWords";
 import { invalidateForUnavailableSource, workspaceStatus, type WorkspaceStatus } from "./workspaceStatus";
 
 const diagnosticItems = (diagnostics: readonly Diagnostic[], units: UnitPreferences["depth"]): readonly WarningItem[] => diagnostics.map((item, index) => {
@@ -756,6 +757,7 @@ export default function PlanPage({
   plans,
   session,
   pins,
+  inDoubt = false,
   tankRevision,
   onSessionChange,
   onStorageChange,
@@ -769,6 +771,8 @@ export default function PlanPage({
   readonly tankRevision: number;
   /** Cylinders in use that another device or tab changed, as they were. */
   readonly pins?: PinnedTanks;
+  /** Whether the plan holds a copy of values that may be wrong. It is neither calculated nor saved then. */
+  readonly inDoubt?: boolean;
   readonly onSessionChange: Dispatch<SetStateAction<PlanWorkspaceSession>>;
   readonly onStorageChange?: () => void;
 }) {
@@ -821,7 +825,7 @@ export default function PlanPage({
   }, [completion, session.view]);
 
   const run = useCallback((switchToReview: boolean, announce: boolean) => {
-    if (input === undefined || inputSignature === undefined) return;
+    if (inDoubt || input === undefined || inputSignature === undefined) return;
     const result = calculateDivePlan(input);
     const diagnostics = result.ok
       ? [...result.warnings, ...(result.errors ?? [])]
@@ -843,7 +847,7 @@ export default function PlanPage({
     if (result.ok) {
       if (announce) showCompletion("Plan calculation complete", "Current inputs match the displayed result; review all diagnostics before saving.");
     }
-  }, [input, inputSignature, onSessionChange, showCompletion, sourceSignature]);
+  }, [inDoubt, input, inputSignature, onSessionChange, showCompletion, sourceSignature]);
 
   // A source that becomes unavailable supersedes the earlier result, even if it later returns unchanged.
   useEffect(() => {
@@ -887,7 +891,7 @@ export default function PlanPage({
     : statusDescription[status];
 
   const save = async (title: string) => {
-    if (!plans || !session.calculated || !calculatedIsCurrent) return;
+    if (!plans || !session.calculated || !calculatedIsCurrent || inDoubt) return;
     const result = plans.create({
       title,
       normalizedInputSnapshot: session.calculated.input,
@@ -906,7 +910,7 @@ export default function PlanPage({
     }
   };
 
-  const setupAction = status === "draft" || (status === "needs-attention" && !session.calculated)
+  const setupAction = inDoubt ? <ActionButton disabled>{SYNC.waitingAction}</ActionButton> : status === "draft" || (status === "needs-attention" && !session.calculated)
     ? <ActionButton onClick={() => run(true, true)}>Calculate plan</ActionButton>
     : status === "current"
       ? <ActionButton onClick={() => selectView("review")}>Review plan</ActionButton>
@@ -923,7 +927,7 @@ export default function PlanPage({
   const calculatedPlan = calculatedIsCurrent ? session.calculated?.plan : undefined;
   const unsafe = calculatedPlan !== undefined && [calculatedPlan, calculatedPlan.bailoutPlan].some((plan) =>
     plan?.safetyStatus === "unsafe" || plan?.diagnostics.some((item) => item.severity === "error"));
-  const canSaveFromBar = calculatedPlan !== undefined && !unsafe;
+  const canSaveFromBar = calculatedPlan !== undefined && !unsafe && !inDoubt;
   const action = session.view === "review" && stayInReview
     ? canSaveFromBar
       ? <ActionButton onClick={() => setSaveOpen(true)}>Save snapshot</ActionButton>
@@ -971,7 +975,7 @@ export default function PlanPage({
       completion={calculatedIsCurrent && completion
         ? <CompletionNotice containerRef={completionRef} description={completion.description} key={completion.revision} label={completion.label} />
         : undefined}
-      onSave={unsafe ? () => setSaveOpen(true) : undefined}
+      onSave={unsafe && !inDoubt ? () => setSaveOpen(true) : undefined}
       calculatedInput={calculatedIsCurrent ? session.calculated?.input : undefined}
       onToggleReviewGas={toggleReviewGas}
       plan={calculatedIsCurrent ? session.calculated?.plan : undefined}
@@ -985,7 +989,7 @@ export default function PlanPage({
       defaultName={`${draft.mode.toUpperCase()} · ${formatDepth(draft.depthM, preferences.depth)} · ${draft.bottomTimeMinutes} min`}
       onCancel={() => setSaveOpen(false)}
       onSave={save}
-      open={saveOpen}
+      open={saveOpen && !inDoubt}
     />
   </>;
 }

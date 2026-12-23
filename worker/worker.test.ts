@@ -1204,7 +1204,7 @@ describe("sync transport", () => {
       const browser = await signedIn(10_000);
       await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(9000))] });
       const refused = await call(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(1000)), change("cylinder", "c", "3")] });
-      expect([refused.status, await refused.json()]).toEqual([507, { error: "storage-full", room: { plans: 488, small: 5_000_488 } }]);
+      expect([refused.status, await refused.json()]).toEqual([507, { error: "storage-full", room: { plans: 488, small: 5_000_488 }, free: [] }]);
       expect([used(), held()]).toEqual([9512, 9512]);
       await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "c", "3", body(1000))] });
       expect(used()).toBe(9512 + 1512);
@@ -1258,6 +1258,15 @@ describe("sync transport", () => {
       expect(batches).toBe(0);
       expect((await sync(browser, push)).accepted).toBe(1);
       expect([used(), held()]).toEqual([2512, 2512]);
+      // A deletion beside it that frees nothing opens no way around that, and one that makes room does.
+      const beside = (id: string) => ({ deviceId: "d", cursor: 0, changes: [change("savedPlan", id, "3", null), change("savedPlan", "q", "2", body(2000))] });
+      batches = 0;
+      expect((await call(browser, beside("none"))).status).toBe(507);
+      expect(batches).toBe(0);
+      expect((await sync(browser, beside("p"))).room).toEqual({ plans: 488, small: 5_000_488 });
+      // What is there already, and what belongs to a deleted record, is named.
+      const mixed = await call(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(2000)), change("savedPlan", "p", "4"), change("savedPlan", "r", "5", body(2000))] });
+      expect((await mixed.json() as { free: unknown }).free).toEqual([{ kind: "savedPlan", id: "q", hlc: "2" }, { kind: "savedPlan", id: "p", hlc: "4" }]);
     });
 
     it("goes with the account", async () => {
@@ -1284,6 +1293,7 @@ describe("sync transport", () => {
     const touches = plan.filter((line) => /^(SEARCH|SCAN) (planner_versions|stored|gone)\b/.test(line));
     expect(touches.length).toBeGreaterThanOrEqual(6);
     expect(touches.filter((line) => line.startsWith("SCAN") || line.endsWith("(user_id=?)"))).toEqual([]);
+    expect(plan.filter((line) => /^SEARCH gone\b/.test(line)).every((line) => line.includes("planner_versions_gone"))).toBe(true);
     expect(plan.filter((line) => line.includes("oldest"))).toEqual(["SEARCH oldest USING COVERING INDEX planner_versions_marks (user_id=?)"]);
   });
 });

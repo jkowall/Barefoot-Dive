@@ -89,8 +89,10 @@ export type SyncOverview = {
   /** Why each version from another device was kept aside. */
   readonly held: readonly HeldReason[];
 };
-/** What a batch may hold: with a room, what still fits in a full account. */
-export type Sending = "all" | Room | "nothing";
+/** Names one version of a record. */
+export const versionKeyOf = ({ kind, id, hlc }: VersionKey): string => JSON.stringify([kind, id, hlc]);
+/** What a batch may hold: with a room, what still fits in a full account, and which versions take none of it. */
+export type Sending = "all" | "nothing" | { readonly room: Room; readonly free: ReadonlySet<string> };
 /** What a version takes up in an account. */
 export const sizeOf = ({ body }: { readonly body?: string | null }): number => VERSION_BYTES + (typeof body === "string" ? byteLength(body) : 0);
 export type Batch = { readonly accountId: string; /** Which signing-in this is for: a sign-out in any tab begins the next. */ readonly session: string; readonly deviceId: string; readonly cursor: number; readonly changes: readonly PushedChange[]; readonly entries: readonly number[]; /** Nothing is sent before what the server refused for its date is dated again. */ readonly repair?: true };
@@ -592,26 +594,28 @@ export class RecordDatabase {
 
   /**
    * What fits in a full account. Deletions first and alone, since they make room for more than `room`
-   * says and nothing can keep them out, and then what a diver could
-   * be hurt by: what is in each cylinder. A plan goes alone, once nothing smaller is left to go.
+   * says and nothing can keep them out, and then what takes no room. Then what a diver could be hurt
+   * by: what is in each cylinder. While one of those waits nothing else goes, so nothing takes its
+   * room. A plan goes alone, once nothing smaller is left to go.
    */
-  private async fitting(entries: readonly OutboxEntry[], room: Room): Promise<readonly OutboxEntry[]> {
-    const deletions = entries.filter((entry) => entry.deleted);
-    if (deletions.length > 0) return deletions;
+  private async fitting(entries: readonly OutboxEntry[], { room, free }: Exclude<Sending, string>): Promise<readonly OutboxEntry[]> {
+    for (const first of [entries.filter((entry) => entry.deleted), entries.filter((entry) => free.has(versionKeyOf(entry)))]) if (first.length > 0) return first;
     const plans = entries.filter((entry) => entry.kind === "savedPlan");
     // A title goes nowhere before its plan.
     const later = new Set(plans.map((entry) => entry.id));
-    const small = entries.filter((entry) => entry.kind !== "savedPlan" && !(entry.kind === "savedPlanState" && later.has(entry.id)));
-    const groups = [...new Set(small.filter(({ kind }) => kind === "cylinder").map(({ id }) => id))].map((id) => small.filter((entry) => entry.kind === "cylinder" && entry.id === id));
+    const cylinders = entries.filter((entry) => entry.kind === "cylinder");
+    const groups = cylinders.length > 0
+      ? [...new Set(cylinders.map(({ id }) => id))].map((id) => cylinders.filter((entry) => entry.id === id))
+      : entries.filter((entry) => entry.kind !== "savedPlan" && !(entry.kind === "savedPlanState" && later.has(entry.id))).map((entry) => [entry]);
     const chosen: OutboxEntry[] = [];
     let left = room.small;
-    for (const group of [...groups, ...small.filter(({ kind }) => kind !== "cylinder").map((entry) => [entry])]) {
+    for (const group of groups) {
       const size = group.reduce((sum, entry) => sum + sizeOf(entry), 0);
       if (size > left) continue;
       left -= size;
       chosen.push(...group);
     }
-    if (chosen.length > 0) return chosen;
+    if (chosen.length > 0 || cylinders.length > 0) return chosen;
     for (const plan of plans) {
       const body = await this.planBody(plan);
       if (body === undefined || (body !== "too-large" && sizeOf({ body }) > room.plans)) continue;
@@ -634,7 +638,9 @@ export class RecordDatabase {
     const unsent = new Set(outbox.flatMap((entry) => (entry.kind === "savedPlan" && entry.refused !== undefined ? [entry.id] : [])));
     let bytes = 0;
     const all = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined);
-    const ready = sending === "all" ? all : await this.fitting(all, sending);
+    // An account can be full after any batch, so what matters most goes first here too.
+    const rank = ({ deleted, kind }: OutboxEntry) => (deleted ? 0 : kind === "cylinder" ? 1 : kind === "settings" ? 2 : 3);
+    const ready = sending === "all" ? [...all].sort((a, b) => rank(a) - rank(b)) : await this.fitting(all, sending);
     // All that waits of one cylinder goes together, since the other devices would show what came of it.
     const together = [...new Set(ready.map((entry) => (entry.kind === "cylinder" ? entry.id : entry)))].flatMap((one) => (typeof one === "string" ? ready.filter((entry) => entry.kind === "cylinder" && entry.id === one) : [one]));
     for (const [index, entry] of together.entries()) {

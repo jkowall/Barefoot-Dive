@@ -16,6 +16,8 @@ CREATE TABLE planner_usage (
 );
 -- Finds an account's oldest marks.
 CREATE INDEX planner_versions_marks ON planner_versions (user_id, seq) WHERE deleted = 1;
+-- Tells whether a record is deleted without reading all its versions.
+CREATE INDEX planner_versions_gone ON planner_versions (user_id, kind, record_id) WHERE deleted = 1;
 INSERT INTO planner_usage (user_id, bytes, marks)
   SELECT user_id, SUM(CASE deleted WHEN 0 THEN 512 + COALESCE(LENGTH(CAST(body AS BLOB)), 0) ELSE 0 END), SUM(deleted) FROM planner_versions GROUP BY user_id;
 CREATE TRIGGER planner_usage_added AFTER INSERT ON planner_versions BEGIN

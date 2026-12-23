@@ -67,7 +67,7 @@ function OutcomeLine({ sync: { status, overview } }: { readonly sync: Sync }) {
 }
 
 /** What did not come here and what did not go out. Shown signed in or not: the records are on this device. */
-export function SyncIssues({ sync, library, units }: { readonly sync: Sync; readonly library?: Library; readonly units: UnitPreferences }) {
+export function SyncIssues({ sync, library, units, editedCylinder }: { readonly sync: Sync; readonly library?: Library; readonly units: UnitPreferences; readonly editedCylinder?: string }) {
   const held = sync.overview?.held ?? [];
   const refused = sync.overview?.refused ?? [];
   const nameOf = (kind: string, id: string): string | undefined => {
@@ -84,15 +84,16 @@ export function SyncIssues({ sync, library, units }: { readonly sync: Sync; read
       const choice = differences.length > 0;
       return <Callout
         actions={<>
-          <Button onClick={() => sync.settleAside(aside, false)} variant="secondary">{!choice ? SYNC.unsureRight : unsure ? SYNC.unsureKeep : SYNC.asideKeep}</Button>
-          {choice && <Button onClick={() => sync.settleAside(aside, true)} variant="secondary">{unsure ? SYNC.unsureUse : SYNC.asideUse}</Button>}
-          {unsure && !mend && <Button onClick={() => sync.settleAside(aside, "correct")} variant="secondary">{choice ? SYNC.unsureNeither : SYNC.unsureWrong}</Button>}
+          <Button disabled={id === editedCylinder} onClick={() => sync.settleAside(aside, false)} variant="secondary">{!choice ? SYNC.unsureRight : unsure ? SYNC.unsureKeep : SYNC.asideKeep}</Button>
+          {choice && <Button disabled={id === editedCylinder} onClick={() => sync.settleAside(aside, true)} variant="secondary">{unsure ? SYNC.unsureUse : SYNC.asideUse}</Button>}
+          {unsure && !mend && <Button disabled={id === editedCylinder} onClick={() => sync.settleAside(aside, "correct")} variant="secondary">{choice ? SYNC.unsureNeither : SYNC.unsureWrong}</Button>}
         </>}
         key={id}
         title={mend ? SYNC.mendTitle(name) : choice ? SYNC.asideTitle(name) : SYNC.unsureTitle(name)}
         tone="caution"
       >
         <p>{mend ? SYNC.mendBody : !choice ? SYNC.unsureAlone : unsure ? SYNC.unsureBody : SYNC.asideBody}</p>
+        {id === editedCylinder && <p>{SYNC.editingFirst}</p>}
         <ul className="bf-account__issues">
           {choice
             ? differences.map(({ label, a, b }) => <li key={label}>{(unsure ? SYNC.unsureLine : SYNC.asideLine)(label, a, b)}</li>)
