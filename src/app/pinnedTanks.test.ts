@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { barGauge, meters } from "../domain/units";
 import { tank } from "../storage/testing/fixtures";
 import type { TankRecord } from "../storage/types";
-import { NO_PINS, cylindersIn, pinChanged, pinnedRecords, pinsInUse, withPins, withoutPins } from "./pinnedTanks";
+import { NO_PINS, NONE_REPLACED, cylindersIn, noteDiscarded, pinChanged, pinnedRecords, pinsInUse, replacedRecords, withPins, withoutPins } from "./pinnedTanks";
 import { DEFAULT_PLAN_DRAFT, withTankSourceSelection } from "./planning";
 import { offeredTanks } from "./PlanPage";
 
@@ -11,6 +11,21 @@ const record = (id: string, pressure = 200): TankRecord => ({ ...tank(id), id, c
 const draft = (uses: { readonly bottomGas?: string; readonly travelGas?: string; readonly diluent?: string }) => ({
   ...DEFAULT_PLAN_DRAFT,
   ...Object.fromEntries(Object.entries(uses).map(([gas, cylinderId]) => [gas, { ...DEFAULT_PLAN_DRAFT[gas as keyof typeof uses], cylinderId }])),
+});
+
+describe("cylinders whose values were discarded", () => {
+  const used = cylindersIn(draft({ bottomGas: "a" }));
+  const noted = noteDiscarded(NONE_REPLACED, new Map([["a", record("a", 120)], ["b", record("b", 120)]]), used);
+  it("are named once the account's version is here and is another", () => {
+    expect([...noted.keys()]).toEqual(["a"]);
+    expect(replacedRecords(noted, [], NO_PINS)).toEqual([]);
+    expect(replacedRecords(noted, [record("a", 120)], NO_PINS)).toEqual([]);
+    expect(replacedRecords(noted, [record("a", 70), record("b", 70)], NO_PINS)).toEqual([record("a", 70)]);
+  });
+  it("are not named twice when the plan keeps its own values, nor once the plan lets go of them", () => {
+    expect(replacedRecords(noted, [record("a", 70)], pinChanged(NO_PINS, new Map([["a", record("a", 90)]]), used))).toEqual([]);
+    expect(pinsInUse(noted, cylindersIn(draft({ bottomGas: "b" }))).size).toBe(0);
+  });
 });
 
 describe("cylinders pinned to their values from before", () => {

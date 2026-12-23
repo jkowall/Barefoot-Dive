@@ -26,7 +26,7 @@ import { ActionButton } from "./app/controls";
 import { formatDiagnostic } from "./app/diagnosticText";
 import { DEFAULT_PREFERENCES, fillDifferences, type UnitPreferences } from "./app/helpers";
 import { DEFAULT_PLAN_DRAFT, mixNameOf, staleCopies, withCurrentGas, withKeptCopy, type PlanDraft } from "./app/planning";
-import { cylindersIn, NO_PINS, pinChanged, pinnedRecords, pinsInUse, withoutPins, withPins, type Pins } from "./app/pinnedTanks";
+import { cylindersIn, NO_PINS, NONE_REPLACED, noteDiscarded, pinChanged, pinnedRecords, pinsInUse, replacedRecords, withoutPins, withPins, type Pins, type Replaced } from "./app/pinnedTanks";
 import PlanPage from "./app/PlanPage";
 import { buildRecalculation } from "./app/recalculation";
 import { PlanResultView } from "./app/PlanResultView";
@@ -242,6 +242,8 @@ export default function App({ library, libraryError, onRestore }: {
   // Each keeps its own: a plan started now takes a cylinder as it is now, whatever Cave still uses.
   const [planPins, setPlanPins] = useState<Pins>(NO_PINS);
   const [cavePins, setCavePins] = useState<Pins>(NO_PINS);
+  const [planReplaced, setPlanReplaced] = useState<Replaced>(NONE_REPLACED);
+  const [caveReplaced, setCaveReplaced] = useState<Replaced>(NONE_REPLACED);
   /** The cylinder that Tank Bank's editor has open. */
   const [editedCylinder, setEditedCylinder] = useState<string>();
   const sync = useSync(library);
@@ -253,6 +255,10 @@ export default function App({ library, libraryError, onRestore }: {
   if (usedPlanPins !== planPins) setPlanPins(usedPlanPins);
   const usedCavePins = pinsInUse(cavePins, usedInCave);
   if (usedCavePins !== cavePins) setCavePins(usedCavePins);
+  const usedPlanReplaced = pinsInUse(planReplaced, usedInPlan);
+  if (usedPlanReplaced !== planReplaced) setPlanReplaced(usedPlanReplaced);
+  const usedCaveReplaced = pinsInUse(caveReplaced, usedInCave);
+  if (usedCaveReplaced !== caveReplaced) setCaveReplaced(usedCaveReplaced);
   const pinnedInPlan = useMemo(() => pinnedRecords(usedPlanPins), [usedPlanPins]);
   const pinnedInCave = useMemo(() => pinnedRecords(usedCavePins), [usedCavePins]);
   const used = useRef({ plan: usedInPlan, cave: usedInCave });
@@ -263,14 +269,21 @@ export default function App({ library, libraryError, onRestore }: {
       // The question shows a result from before.
       setPendingToolPatch(undefined);
       if (event.kind === "written") {
-        const untouched = (current: Pins) => withoutPins(current, (id) => event.keys.some(([kind, key]) => kind === "cylinder" && key === id));
-        setPlanPins(untouched);
-        setCavePins(untouched);
+        const written = (id: string) => event.keys.some(([kind, key]) => kind === "cylinder" && key === id);
+        setPlanPins((current) => withoutPins(current, written));
+        setCavePins((current) => withoutPins(current, written));
+        setPlanReplaced((current) => withoutPins(current, written));
+        setCaveReplaced((current) => withoutPins(current, written));
       } else if (event.kind === "arrived") {
         const { plan, cave } = used.current;
         const usable = (current: Pins) => withoutPins(current, (id, record) => event.hidden?.has(id) === true || isFill(record, event.discarded?.get(id)));
         setPlanPins((current) => pinChanged(usable(current), event.cylinders, plan));
         setCavePins((current) => pinChanged(usable(current), event.cylinders, cave));
+        const { discarded } = event;
+        if (discarded) {
+          setPlanReplaced((current) => noteDiscarded(current, discarded, plan));
+          setCaveReplaced((current) => noteDiscarded(current, discarded, cave));
+        }
       } else setGlobalError(event.message);
       setExternalRevision((revision) => revision + 1);
       setDataRevision((revision) => revision + 1);
@@ -333,6 +346,7 @@ export default function App({ library, libraryError, onRestore }: {
 
   const useCylinder = (record: TankRecord) => {
     setPlanPins(NO_PINS);
+    setPlanReplaced(NONE_REPLACED);
     setPlanDraft(draftFromCylinder(record));
     setPlanSession(createInitialPlanWorkspaceSession());
     showPlanNotice("Plan started", `Started a new plan with ${record.name}.`);
@@ -346,10 +360,10 @@ export default function App({ library, libraryError, onRestore }: {
     if (asked.inUse.revision !== record.revision || fillDifferences(asked.inUse, record, preferences).length > 0) return reportError(SYNC.confirmChanged);
     sync.settleAside(asked, false);
   };
-  /** The diver takes the pinned cylinders as Tank Bank has them now. */
+  /** The diver takes the cylinders of this plan as Tank Bank has them now. */
   const usePinnedNow = () => {
-    if (route === "plan") setPlanPins(NO_PINS);
-    else setCavePins(NO_PINS);
+    (route === "plan" ? setPlanPins : setCavePins)(NO_PINS);
+    (route === "plan" ? setPlanReplaced : setCaveReplaced)(NONE_REPLACED);
   };
   // What the plan calculates with a copy of, whatever is pinned.
   const listedNow = library?.tankBank.list();
@@ -450,6 +464,9 @@ export default function App({ library, libraryError, onRestore }: {
   }
 
   const pinnedHere = route === "plan" ? planDraft.gasPlanning === "gas-only" ? [] : [...pinnedInPlan.values()] : route === "cave" ? [...pinnedInCave.values()] : [];
+  const listed = listedNow?.ok ? listedNow.value : [];
+  const replacedHere = route === "plan" ? planDraft.gasPlanning === "gas-only" ? [] : replacedRecords(usedPlanReplaced, listed, pinnedInPlan) : route === "cave" ? replacedRecords(usedCaveReplaced, listed, pinnedInCave) : [];
+  const namesOf = (records: readonly TankRecord[]) => records.map((record) => `“${record.name}”`).join(", ");
   return <AppShell
     accountRow={accountStatus === "off" ? undefined : { value: syncRowValue(sync, accountStatus) ?? accountRowValue(accountStatus), ...(needsAttention(sync) ? { attention: SYNC.attention } : {}), onOpen: () => setAccountOpen(true) }}
     activeRoute={route}
@@ -487,7 +504,13 @@ export default function App({ library, libraryError, onRestore }: {
       announce
       title={SYNC.pinnedTitle}
       tone="caution"
-    ><p>{SYNC.pinnedBody(pinnedHere.map((record) => `“${record.name}”`).join(", "))}</p></Callout></div>}
+    ><p>{SYNC.pinnedBody(namesOf(pinnedHere))}</p></Callout></div>}
+    {replacedHere.length > 0 && !openedRecord && <div className="bf-pinned-notice"><Callout
+      actions={<ActionButton onClick={() => (route === "plan" ? setPlanReplaced : setCaveReplaced)(NONE_REPLACED)} quiet>{SYNC.replacedSeen}</ActionButton>}
+      announce
+      title={SYNC.replacedTitle}
+      tone="caution"
+    ><p>{SYNC.replacedBody(namesOf(replacedHere))}</p></Callout></div>}
     {route === "plan" && !openedRecord && stale.map((copy) => <div className="bf-pinned-notice" key={copy.gas.key}><Callout
       actions={copy.state === "in-doubt" ? undefined : <>
         {copy.state === "changed" && <ActionButton onClick={() => setPlanDraft(withCurrentGas(planDraft, copy.gas.key, copy.tank))} quiet>{SYNC.pinnedUse}</ActionButton>}

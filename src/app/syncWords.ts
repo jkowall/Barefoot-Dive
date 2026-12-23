@@ -118,6 +118,10 @@ export const SYNC = {
   pinnedTitle: "A cylinder in this plan changed on another device or in another tab",
   pinnedBody: (names: string) => `This plan still uses the values from before for ${names}. Check the cylinder before you take the new ones.`,
   pinnedUse: "Use the values in Tank Bank now",
+  /** On Plan and Cave, when what they had of a cylinder was discarded and the account's version is another. */
+  replacedTitle: "The values of a cylinder in this plan were replaced",
+  replacedBody: (names: string) => `What this plan had for ${names} was discarded. It now uses this account's size, gas, and pressures. Check the cylinder before you go on.`,
+  replacedSeen: "I have checked it",
 } as const;
 
 const MAKE_ROOM = "To make room, delete saved plans you no longer need. That deletes them on every device that syncs.";
