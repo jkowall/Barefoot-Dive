@@ -169,6 +169,18 @@ test("a gas-only plan takes the mix that Tank Bank has now when the diver says s
   await expect(use).toHaveCount(0);
   await expect(oxygen).toHaveValue("25");
   await expect(page.getByRole("status").filter({ hasText: /^Current$/ })).toHaveCount(0);
+
+  // A change made here does not reach the plan by itself either, and the diver can keep what it has.
+  await nav(page, "Tank bank");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("spinbutton", { name: /O₂|Oxygen/ }).first().fill("28");
+  await page.getByRole("button", { name: "Save cylinder" }).click();
+  await nav(page, "Plan");
+  await expect(page.getByText(/Tank Bank now has O₂ 28%/)).toBeVisible();
+  await expect(oxygen).toHaveValue("25");
+  await page.getByRole("button", { name: "Keep the values in this plan" }).click();
+  await expect(use).toHaveCount(0);
+  await expect(oxygen).toHaveValue("25");
 });
 
 test("a cylinder is checked by the diver when the account changed before everything had come", async ({ page, context }) => {
@@ -270,6 +282,8 @@ test("a gas-only plan and a tool stop trusting a cylinder that waits for the div
   await expect(record.getByRole("button", { name: "Use", exact: true })).toBeVisible();
   await nav(page, "Plan");
   await expect(doubt).toHaveCount(0);
+  await expect(page.getByText("“Left twin” changed in Tank Bank")).toBeVisible();
+  await page.getByRole("button", { name: "Use the values in Tank Bank now" }).click();
   await expect(page.getByRole("spinbutton", { name: "O₂ (%)" }).first()).toHaveValue("25");
   await nav(page, "Tools");
   await expect(result).toHaveText("Live result");
@@ -290,10 +304,11 @@ test("deleting a cylinder that was called wrong does not make its values right a
   await expect(doubt).toHaveCount(0);
   await expect(result).toHaveText("Live result");
   await nav(page, "Plan");
-  await expect(doubt).toBeVisible();
+  const gone = page.getByText(/The cylinder that “.+” came from is not in Tank Bank any more/);
+  await expect(gone).toBeVisible();
   await expect(page.getByRole("button", { name: "Check the cylinder first" })).toBeDisabled();
   await page.getByRole("button", { name: "I have checked them, use them" }).click();
-  await expect(doubt).toHaveCount(0);
+  await expect(gone).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Calculate plan" })).toBeEnabled();
 });
 

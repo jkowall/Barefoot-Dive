@@ -1,6 +1,6 @@
 import { barAbsolute, barGauge, fraction, liters } from "../domain/units";
 import { describe, expect, it } from "vitest";
-import { createInitialToolsSessionState, updateToolsSession, withCurrentTanks } from "./toolsSession";
+import { createInitialToolsSessionState, partlyFrom, updateToolsSession, withCurrentTanks } from "./toolsSession";
 
 describe("Tools session", () => {
   it("starts ephemeral in the library without local persistence", () => {
@@ -23,6 +23,11 @@ describe("Tools session", () => {
     const next = withCurrentTanks(state, new Set(["left"]), [tank]);
     expect(next.drafts.mod).toMatchObject({ tankId: "left", tankRevision: 3, oxygen: 0.21, startingPressureBar: 100, depthM: 20 });
     expect(next.drafts.end).toEqual(state.drafts.end);
+    // One value was typed over: the others still come from the cylinder.
+    const partly = partlyFrom("gas-duration", "left", undefined, ["reservePressureBar"]);
+    const typed = withCurrentTanks({ ...state, drafts: { "gas-duration": { tankId: "", partly, startingPressureBar: 200, reservePressureBar: 40 } } }, new Set(["left"]), [tank]);
+    expect(typed.drafts["gas-duration"]).toMatchObject({ startingPressureBar: 100, reservePressureBar: 40, tankId: "" });
+    expect(partlyFrom("mod", "left", undefined, ["oxygen"])).toBeUndefined();
     expect(withCurrentTanks(state, new Set(["right"]), [tank])).toEqual(state);
   });
 });

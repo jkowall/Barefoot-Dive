@@ -807,8 +807,9 @@ export default function PlanPage({
       });
   const calculatedIsCurrent = status === "current";
   /** Opening Review from Setup still requires a current result; include toggles keep Review open while updating. */
-  const canOpenReview = status === "current";
-  const stayInReview = reviewStaysOpen(status);
+  const canOpenReview = status === "current" && !inDoubt;
+  const stayInReview = reviewStaysOpen(status) && !inDoubt;
+  if (inDoubt && saveOpen) setSaveOpen(false);
   const showCompletion = useCallback((label: string, description: string) => setCompletion((current) => ({
     revision: (current?.revision ?? 0) + 1,
     label,
@@ -959,7 +960,7 @@ export default function PlanPage({
         <small>{description}</small>
       </div>
       <div className="bf-plan-context__actions">
-        <WorkspaceStatusBadge className="bf-plan-status" state={status} tone={statusTone[status]}>{statusLabel[status]}</WorkspaceStatusBadge>
+        <WorkspaceStatusBadge className="bf-plan-status" state={status} tone={inDoubt ? "caution" : statusTone[status]}>{inDoubt ? SYNC.waitingAction : statusLabel[status]}</WorkspaceStatusBadge>
         {action}
       </div>
     </section>
@@ -989,7 +990,7 @@ export default function PlanPage({
       defaultName={`${draft.mode.toUpperCase()} · ${formatDepth(draft.depthM, preferences.depth)} · ${draft.bottomTimeMinutes} min`}
       onCancel={() => setSaveOpen(false)}
       onSave={save}
-      open={saveOpen && !inDoubt}
+      open={saveOpen}
     />
   </>;
 }
