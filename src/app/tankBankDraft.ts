@@ -107,6 +107,12 @@ export function draftStateFromRecord(record: TankRecord): TankBankDraftState {
   };
 }
 
+/** What was typed, on top of the cylinder as another device or tab changed it meanwhile: a name or role that was not touched here is the new one. */
+export function keepTyped(draft: TankBankDraftState, opened: TankRecord, now: TankRecord): TankBankDraftState {
+  const [before, after] = [draftStateFromRecord(opened), draftStateFromRecord(now)];
+  return { ...draft, ...(draft.name === before.name ? { name: after.name } : {}), ...(draft.role === before.role ? { role: after.role } : {}) };
+}
+
 /**
  * Maps the Tank Bank form into a storage draft. Deco and bailout records store
  * `gas.switchDepthM` when set; any other role strips a stored switch depth.

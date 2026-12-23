@@ -180,7 +180,9 @@ function bailsOut(dive: DivePlanInput, result: CavePlanResult): boolean {
   if (dive.mode !== "ccr") return true;
   const failures = result.scenarios.flatMap((scenario) => scenario.kind === "ccr-loop-failure" && scenario.plan !== undefined ? [scenario.plan] : []);
   if (!failures.every(surfacesFromExit)) return false;
-  const atEnd = failures.find((plan) => near(timeIn(plan), timeIn(result.base)));
+  // The times are whole seconds, so one that fails just before the end is told by its depth.
+  const wayIn = ({ segments }: DivePlan) => segments.filter((segment) => segment.kind === "penetration").map(({ durationSeconds, startDepthM, endDepthM }) => [durationSeconds, startDepthM, endDepthM]);
+  const atEnd = failures.find((plan) => same(wayIn(plan), wayIn(result.base)));
   if (atEnd === undefined) return result.gasLedger.length > 0 || result.base.gasLedger.length === 0;
   const isKnown = atEnd.gasLedger.some((entry) => entry.cylinderId !== undefined && entry.startingVolumeL !== undefined && entry.reserveL !== undefined && entry.totalUsedL > 0)
     && !atEnd.diagnostics.some((item) => item.severity === "warning" && (item.code === "CYLINDER_UNASSIGNED" || item.code === "CYLINDER_ASSIGNMENT_AMBIGUOUS"));

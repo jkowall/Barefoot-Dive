@@ -39,6 +39,7 @@ import { PLAN_STOP_INCREMENT_M } from "./planning";
 import {
   draftStateFromRecord,
   EMPTY_TANK_BANK_DRAFT,
+  keepTyped,
   modSwitchDepthM,
   roleStoresSwitchDepth,
   TANK_BANK_ROLES,
@@ -546,7 +547,7 @@ export function TankBankPage({
           {changedElsewhere && <div className="bf-tank-changed"><Callout
             actions={<>
               <ActionButton onClick={() => beginEdit(changedElsewhere)} quiet>{SYNC.editTheirs}</ActionButton>
-              <ActionButton onClick={() => setEditing({ ...editing, opened: changedElsewhere })} quiet>{SYNC.editMine}</ActionButton>
+              <ActionButton onClick={() => setEditing({ ...editing, opened: changedElsewhere, draft: keepTyped(editing.draft, editing.opened!, changedElsewhere) })} quiet>{SYNC.editMine}</ActionButton>
             </>}
             announce
             title={SYNC.editTitle}

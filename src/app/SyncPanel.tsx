@@ -79,16 +79,16 @@ export function SyncIssues({ sync, library, units }: { readonly sync: Sync; read
   return <>
     {sync.asides.map((aside) => <Callout
       actions={<>
-        <Button onClick={() => sync.settleAside(aside, false)} variant="secondary">{SYNC.asideKeep}</Button>
-        <Button onClick={() => sync.settleAside(aside, true)} variant="secondary">{SYNC.asideUse}</Button>
+        <Button onClick={() => sync.settleAside(aside, false)} variant="secondary">{aside.unsure ? SYNC.unsureKeep : SYNC.asideKeep}</Button>
+        <Button onClick={() => sync.settleAside(aside, true)} variant="secondary">{aside.unsure ? SYNC.unsureUse : SYNC.asideUse}</Button>
       </>}
       key={aside.id}
       title={SYNC.asideTitle(aside.name)}
       tone="caution"
     >
-      <p>{SYNC.asideBody}</p>
+      <p>{aside.unsure ? SYNC.unsureBody : SYNC.asideBody}</p>
       <ul className="bf-account__issues">
-        {fillDifferences(aside.inUse, aside.here, units).map(({ label, a, b }) => <li key={label}>{SYNC.asideLine(label, a, b)}</li>)}
+        {fillDifferences(aside.inUse, aside.here, units).map(({ label, a, b }) => <li key={label}>{(aside.unsure ? SYNC.unsureLine : SYNC.asideLine)(label, a, b)}</li>)}
       </ul>
     </Callout>)}
     {sync.partial > 0 && <Callout title={SYNC.partialTitle(sync.partial)} tone="caution"><p>{SYNC.partialBody}</p></Callout>}

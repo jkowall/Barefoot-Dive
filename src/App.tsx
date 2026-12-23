@@ -304,6 +304,7 @@ export default function App({ library, libraryError, onRestore }: {
       setGlobalError(error instanceof Error ? error.message : "The display theme could not be stored.");
     }
   };
+  const older = library?.older();
   const savedCountResult = library?.savedPlans.list({ archived: false });
   const savedCount = savedCountResult?.ok ? savedCountResult.value.length : 0;
   const navigation: readonly NavigationItem[] = [
@@ -443,6 +444,10 @@ export default function App({ library, libraryError, onRestore }: {
     }]} title="Application status" />}
     {libraryError && onRestore && <div className="bf-inline-actions"><ActionButton onClick={onRestore}>Open the old copy</ActionButton></div>}
     {globalError && <div className="bf-inline-actions"><ActionButton onClick={() => setGlobalError(undefined)} quiet>Dismiss error</ActionButton></div>}
+    {older && <>
+      <WarningList items={[{ id: "older-tab", message: older.message, severity: "warning" }]} title="Check these values" />
+      <div className="bf-inline-actions"><ActionButton onClick={() => void library?.olderSeen(older)} quiet>I have checked them</ActionButton></div>
+    </>}
     {route === "plan" && planNotice && <CompletionNotice
       actions={<ActionButton onClick={() => setPlanNotice(undefined)} quiet>Dismiss</ActionButton>}
       description={planNotice.description}

@@ -277,7 +277,7 @@ export function AccountDialog({ open, sync, library, units, hasUnsavedWork, onCl
       title={ACCOUNT.confirmTitle}
     />
     <ConfirmDialog
-      body={SYNC.otherConfirmBody}
+      body={sync.overview?.state?.cutOff ? `${SYNC.otherConfirmBody} ${SYNC.otherConfirmCutOff}` : SYNC.otherConfirmBody}
       confirmLabel={SYNC.otherConfirm}
       onCancel={() => setReplacingFor(undefined)}
       onConfirm={() => {

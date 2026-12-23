@@ -21,6 +21,8 @@ export const SYNC = {
   otherAdd: "Add this device's records to this account",
   otherConfirmTitle: "Add this device's records to this account?",
   otherConfirmBody: "Every cylinder and saved plan on this device, those that came from the other account included, is copied to the account you are signed in to now, and its records come to this device. This device then syncs with this account only. The other account keeps what it has.",
+  /** While part of the other account's records is still to come. */
+  otherConfirmCutOff: "Not everything from the other account had come to this device yet, so a pressure or gas here may be an old one. To be sure of having the latest, sign in to that account and sync first. Otherwise check every cylinder before you use it.",
   otherConfirm: "Add them",
   running: "Syncing now.",
   lastSynced: "Last synced",
@@ -42,6 +44,11 @@ export const SYNC = {
   asideLine: (label: string, inUse: string, here: string) => `${label}: ${inUse} in use, from the other device. ${here} from this device.`,
   asideKeep: "Keep the values in use",
   asideUse: "Use the values from this device",
+  /** After another account was chosen though not everything of the one before had come. */
+  unsureBody: "This device moved to another account before everything from the one before had come, so its size, gas, or pressures here may not be the latest, and neither may those that came. No screen offers the cylinder, and nothing of it is sent, until you choose. Check the cylinder first. If neither is right, choose one and correct it in Tank Bank.",
+  unsureLine: (label: string, here: string, came: string) => `${label}: ${here} on this device. ${came} from the account before.`,
+  unsureKeep: "Use the values on this device",
+  unsureUse: "Use the values that came",
   partialTitle: (count: number) => (count === 1 ? "1 record came here only in part" : `${count} records came here only in part`),
   partialBody: "No screen shows it, because a part is missing. Sync the device it was changed on, and look there under Account for what was not sent.",
   signOutNote: "Signing out stops syncing on this device. Its records stay here, and what you change waits until you sign in again.",

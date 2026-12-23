@@ -241,19 +241,23 @@ describe("two devices", () => {
     for (const device of [tablet, fresh]) expect(device.shown().cylinders).toMatchObject([{ currentPressureBar: 65 }]);
   });
 
-  it.each([["right", 0], ["behind", -36 * 3_600_000]])("carry the pressure to another account that a cut-off answer brought, with a clock that is %s", async (_name, skew) => {
+  // The first page brings the first of these pressures, and the last one is on the next.
+  it.each([
+    ["right", 0, 65, undefined], ["behind", -36 * 3_600_000, 65, undefined], ["right", 0, 220, 200], ["behind", -36 * 3_600_000, 220, 200],
+  ])("ask about a cylinder when the account changes after a cut-off answer, with a clock that is %s", async (_name, skew, came, last) => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);
     world.now += 86_400_000;
-    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(came) }));
     for (let count = 0; count < MAX_CHANGES_PER_PUSH; count += 1) value(phone.library.tankBank.edit(id, { name: `Name ${count}` }));
+    if (last !== undefined) value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(last) }));
     await phone.sync();
     tablet.skew = skew;
     let calls = 0;
     tablet.network = (send) => { calls += 1; return calls > 1 ? offline() : send(); };
     expect(await tablet.sync()).toBe("offline");
     expect(calls).toBe(2);
-    expect(await tablet.library.database!.overview()).toMatchObject({ arriving: true });
+    expect((await tablet.library.database!.overview()).state).toMatchObject({ cutOff: true });
     expect(tablet.shown().cylinders).toMatchObject([{ currentPressureBar: 200 }]);
     tablet.network = (send) => send();
     world.account("account-2");
@@ -262,11 +266,18 @@ describe("two devices", () => {
     expect(await tablet.sync({ replace: true })).toBe("done");
     const fresh = await world.device("account-2");
     await fresh.sync();
-    // Not known while the clock is wrong, and then shown nowhere.
-    if (skew !== 0) for (const device of [tablet, fresh]) expect(device.shown().cylinders).toEqual([]);
+    // Neither is certain, so neither is offered or sent.
+    for (const device of [tablet, fresh]) expect(device.shown().cylinders).toEqual([]);
     tablet.skew = 0;
     await settle(tablet, fresh);
-    for (const device of [tablet, fresh]) expect(device.shown().cylinders).toMatchObject([{ currentPressureBar: 65 }]);
+    for (const device of [tablet, fresh]) expect(device.shown().cylinders).toEqual([]);
+    const [aside] = tablet.library.asides();
+    expect(aside).toMatchObject({ id, unsure: true, here: { currentPressureBar: came }, inUse: { currentPressureBar: 200 } });
+    await tablet.library.settleAside(aside, last === undefined);
+    expect(tablet.library.asides()).toEqual([]);
+    await settle(tablet, fresh);
+    for (const device of [tablet, fresh]) expect(device.shown().cylinders).toMatchObject([{ currentPressureBar: last ?? came }]);
+    expect(fresh.shown()).toEqual(tablet.shown());
   });
 
   it("show in every tab a cylinder that was taken away and came back", async () => {
@@ -620,6 +631,20 @@ describe("accounts", () => {
     await settle(phone, tablet);
     expect(await overview.call(database)).toMatchObject({ unclaimedDeletions: [{ name: "Kept" }] });
     expect(tablet.shown().cylinders.map((one) => one.name).sort()).toEqual(["Kept", "Made"]);
+  });
+
+  it("offer to bring back only what the server can have", async () => {
+    await phone.sync();
+    phone.accountId = "account-2";
+    expect(await phone.sync()).toBe("other-account");
+    const { id } = value(phone.library.tankBank.create(tank("Made and deleted")));
+    const plan = value(phone.library.savedPlans.create(ocPlan()));
+    value(phone.library.tankBank.delete(id));
+    value(phone.library.savedPlans.delete(plan.id));
+    phone.accountId = "account-1";
+    expect(await phone.sync()).toBe("done");
+    expect(await phone.library.database!.overview()).toMatchObject({ unclaimed: 0, unclaimedDeletions: [], waiting: 0 });
+    expect(world.rows()).toEqual([]);
   });
 
   it("change nothing here once the diver signed out in another tab", async () => {
