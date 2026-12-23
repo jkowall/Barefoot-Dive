@@ -59,9 +59,26 @@ export const formatSurfaceGasRate = (litersPerMinute: number, units: UnitPrefere
   `${surfaceGasRateFromCanonical(litersPerMinute, units).toFixed(digits ?? surfaceGasRateDecimals(units))} ${surfaceGasRateUnit(units)}`;
 export const depthToCanonical = (value: number, units: UnitPreferences["depth"]): Meters => meters(units === "imperial" ? value / 3.280839895 : value);
 export const depthFromCanonical = (value: number, units: UnitPreferences["depth"]): number => units === "imperial" ? value * 3.280839895 : value;
-/** What a cylinder holds, on one line. */
-export const fillText = ({ waterVolumeL, workingPressureBar, currentPressureBar, gas }: Pick<Cylinder, "waterVolumeL" | "workingPressureBar" | "currentPressureBar" | "gas">, units: UnitPreferences): string =>
-  `${gas.name} (O₂ ${Number((gas.oxygen * 100).toFixed(1))}%, He ${Number((gas.helium * 100).toFixed(1))}%), ${formatPressure(currentPressureBar, units.pressure)}, ${ratedCapacityFromCanonical(waterVolumeL, workingPressureBar, units.cylinderCapacity).toFixed(1)} ${capacityUnit(units.cylinderCapacity)}`;
+type Fill = Pick<Cylinder, "waterVolumeL" | "workingPressureBar" | "currentPressureBar" | "minimumPressureBar" | "maximumPPO2" | "gas">;
+/** Every value of what is in a cylinder in which two versions differ, in words. Two that round to the same are told apart by the stored values. */
+export function fillDifferences(first: Fill, second: Fill, units: UnitPreferences): readonly { readonly label: string; readonly a: string; readonly b: string }[] {
+  const pressure = (value: number | undefined) => ({ shown: value === undefined ? "none" : formatPressure(value, units.pressure), exact: `${value} bar` });
+  const parts = ({ waterVolumeL, workingPressureBar, currentPressureBar, minimumPressureBar = 0 as Cylinder["currentPressureBar"], maximumPPO2, gas }: Fill) => [
+    { label: "Gas", shown: `${gas.name} (O₂ ${Number((gas.oxygen * 100).toFixed(1))}%, He ${Number((gas.helium * 100).toFixed(1))}%)`, exact: `O₂ ${gas.oxygen * 100}%, He ${gas.helium * 100}%` },
+    { label: "Current pressure", ...pressure(currentPressureBar) },
+    { label: "Minimum pressure", ...pressure(minimumPressureBar) },
+    { label: "Working pressure", ...pressure(workingPressureBar) },
+    { label: "Size", shown: `${ratedCapacityFromCanonical(waterVolumeL, workingPressureBar, units.cylinderCapacity).toFixed(1)} ${capacityUnit(units.cylinderCapacity)}`, exact: `${waterVolumeL} L water volume` },
+    { label: "Maximum PPO₂", shown: `${maximumPPO2.toFixed(2)} bar`, exact: `${maximumPPO2} bar` },
+    { label: "Switch depth", shown: gas.switchDepthM === undefined ? "none" : formatDepth(gas.switchDepthM, units.depth, units.depth === "metric" ? 1 : 0), exact: `${gas.switchDepthM} m` },
+  ];
+  const others = parts(second);
+  return parts(first).flatMap(({ label, shown, exact }, index) => {
+    const other = others[index];
+    if (exact === other.exact && shown === other.shown) return [];
+    return [shown === other.shown ? { label, a: exact, b: other.exact } : { label, a: shown, b: other.shown }];
+  });
+}
 /** Depth inputs show whole feet, or metres to one decimal. */
 const depthInputDecimals = (units: UnitPreferences["depth"]): number => units === "imperial" ? 0 : 1;
 export const depthInputValue = (valueMeters: number, units: UnitPreferences["depth"]): number =>

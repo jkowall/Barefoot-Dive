@@ -19,7 +19,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     /** How often storage heard that another account is signed in. */
     elsewhere: 0,
     calls: [] as Batch[],
-    answer: (): Promise<CallResult> => Promise.resolve({ kind: "page", page: { accepted: 0, cursor: 1, more: false, changes: [] } }),
+    answer: (): Promise<CallResult> => Promise.resolve({ kind: "page", page: { accepted: 0, cursor: 1, more: false, now: 0, changes: [] } }),
     lockedElsewhere: false,
     visible: true,
     statuses: [] as SyncStatus[],
@@ -41,7 +41,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
       world.waiting = 0;
       return Promise.resolve([]);
     },
-    finished: () => Promise.resolve(),
+    finished: () => Promise.resolve(true),
   };
   const exclusive: Exclusive = (work, wait) => (world.lockedElsewhere && !wait ? Promise.resolve("busy" as const) : work());
   const service = createSyncService({

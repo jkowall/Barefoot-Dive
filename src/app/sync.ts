@@ -6,7 +6,7 @@
 import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createAccountClient } from "../auth";
-import type { SyncOverview } from "../storage/database";
+import type { SyncOverview, UnclaimedDeletion } from "../storage/database";
 import type { Aside, Library } from "../storage/library";
 import { createSyncCall } from "../sync/call";
 import { canCompress } from "../sync/compress";
@@ -31,10 +31,10 @@ export type Sync = {
   readonly now: () => void;
   /** The browser signs out: a sync under way ends, and applies nothing more. */
   readonly stop: () => Promise<void>;
-  /** The diver said that what was changed, or deleted, under another account belongs to this one. */
-  readonly claim: (accountId: string, what: "changes" | "deletions") => void;
-  /** The diver said that what was deleted under another account stays in this one. */
-  readonly keepDeleted: (accountId: string) => void;
+  /** The diver said that what was changed, or these deletions made, under another account belongs to this one. */
+  readonly claim: (accountId: string, what: "changes" | readonly UnclaimedDeletion[]) => void;
+  /** The diver said that these, deleted under another account, stay in this one. */
+  readonly keepDeleted: (accountId: string, deletions: readonly UnclaimedDeletion[]) => void;
   /** The diver chose between a fill made here under a wrong clock and the one in use. */
   readonly settleAside: (id: string, use: boolean) => void;
 };
@@ -88,8 +88,8 @@ export function useSync(library: Library | undefined): Sync {
     await library?.database?.endSession().catch(() => undefined);
   }, [library]);
   const then = useCallback((done: Promise<void> | undefined) => { done?.then(() => service.current?.now(), () => undefined); }, []);
-  const claim = useCallback((accountId: string, what: "changes" | "deletions") => then(library?.database?.claim(accountId, what)), [library, then]);
-  const keepDeleted = useCallback((accountId: string) => then(library?.database?.keepDeleted(accountId)), [library, then]);
+  const claim = useCallback((accountId: string, what: "changes" | readonly UnclaimedDeletion[]) => then(library?.database?.claim(accountId, what)), [library, then]);
+  const keepDeleted = useCallback((accountId: string, deletions: readonly UnclaimedDeletion[]) => then(library?.database?.keepDeleted(accountId, deletions)), [library, then]);
   const settleAside = useCallback((id: string, use: boolean) => then(library?.database?.settleAside(id, use).then(() => library.arrived([["cylinder", id]]))), [library, then]);
   const syncs = overview?.state !== undefined;
   // After the screens say it, and not before.

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { capacityInputValue, depthInputStep, depthInputValue, formatDepthBound, formatPressure, formatSurfaceGas, formatSurfaceGasRate, pressureFromCanonical, pressureInputStep, pressureInputToCanonical, pressureInputValue, pressureToCanonical, ratedCapacityFromCanonical, surfaceGasInputStep, surfaceGasInputToCanonical, surfaceGasInputValue, surfaceGasRateInputStep, surfaceGasRateInputToCanonical, surfaceGasRateInputValue, surfaceGasRateUnit, surfaceGasUnit, resolveDepthEntry, waterVolumeFromRatedCapacity } from "./helpers";
+import { barAbsolute, barGauge, meters } from "../domain/units";
+import { tank } from "../storage/testing/fixtures";
+import { capacityInputValue, depthInputStep, depthInputValue, fillDifferences, formatDepthBound, formatPressure, formatSurfaceGas, formatSurfaceGasRate, pressureFromCanonical, pressureInputStep, pressureInputToCanonical, pressureInputValue, pressureToCanonical, ratedCapacityFromCanonical, surfaceGasInputStep, surfaceGasInputToCanonical, surfaceGasInputValue, surfaceGasRateInputStep, surfaceGasRateInputToCanonical, surfaceGasRateInputValue, surfaceGasRateUnit, surfaceGasUnit, resolveDepthEntry, waterVolumeFromRatedCapacity } from "./helpers";
 
 describe("rated cylinder capacity conversions", () => {
   it("round-trips imperial rated cubic feet using working pressure", () => {
@@ -210,5 +212,22 @@ describe("depth entry", () => {
         }
       }
     }
+  });
+});
+
+describe("two versions of what is in a cylinder", () => {
+  const units = { depth: "metric", pressure: "bar", cylinderCapacity: "metric" } as const;
+  const fill = tank();
+  it("differ in every value that is not the same, the ones a plan depends on included", () => {
+    expect(fillDifferences(fill, fill, units)).toEqual([]);
+    const other = { ...fill, minimumPressureBar: barGauge(140), maximumPPO2: barAbsolute(1.2), gas: { ...fill.gas, switchDepthM: meters(21) } };
+    expect(fillDifferences(fill, other, units)).toEqual([
+      { label: "Minimum pressure", a: `${(fill.minimumPressureBar ?? 0).toFixed(1)} bar`, b: "140.0 bar" },
+      { label: "Maximum PPO₂", a: `${fill.maximumPPO2.toFixed(2)} bar`, b: "1.20 bar" },
+      { label: "Switch depth", a: "none", b: "21.0 m" },
+    ]);
+  });
+  it("are told apart also when they round to the same", () => {
+    expect(fillDifferences(fill, { ...fill, currentPressureBar: barGauge(fill.currentPressureBar - 0.01) }, units)).toEqual([{ label: "Current pressure", a: `${fill.currentPressureBar} bar`, b: `${fill.currentPressureBar - 0.01} bar` }]);
   });
 });

@@ -226,7 +226,7 @@ export default function App({ library, libraryError, onRestore }: {
   const [accountOpen, setAccountOpen] = useState(cameBackFromSignIn);
   const [accountStatus, reportAccountStatus] = useAccountStatus(accountOpen);
   const [settingsOpen, setSettingsOpen] = useState<"settings" | "name">();
-  const [globalError, setGlobalError] = useState<string | undefined>(() => library?.notices[0]);
+  const [globalError, setGlobalError] = useState<string | undefined>(() => library?.notices.join(" ") || undefined);
   const [openedRecord, setOpenedRecord] = useState<SavedPlanRecord>();
   const [planDraft, setPlanDraft] = useState<PlanDraft>(() => structuredClone(DEFAULT_PLAN_DRAFT));
   const [planSession, setPlanSession] = useState<PlanWorkspaceSession>(createInitialPlanWorkspaceSession);

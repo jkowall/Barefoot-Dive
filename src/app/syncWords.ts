@@ -39,15 +39,14 @@ export const SYNC = {
   deletedDelete: "Delete them from this account",
   asideTitle: (name: string) => `Which values of “${name}” are right?`,
   asideBody: "Its size, gas, or pressures were changed here while this device's clock was wrong, and on another device too. Nobody can tell which came last. Check the cylinder before you choose.",
-  asideInUse: (values: string) => `In use, from the other device: ${values}`,
-  asideHere: (values: string) => `Changed on this device: ${values}`,
+  asideLine: (label: string, inUse: string, here: string) => `${label}: ${inUse} in use, from the other device. ${here} from this device.`,
   asideKeep: "Keep the values in use",
   asideUse: "Use the values from this device",
   partialTitle: (count: number) => (count === 1 ? "1 record came here only in part" : `${count} records came here only in part`),
   partialBody: "No screen shows it, because a part is missing. Sync the device it was changed on, and look there under Account for what was not sent.",
   signOutNote: "Signing out stops syncing on this device. Its records stay here, and what you change waits until you sign in again.",
   heldTitle: "Some changes from your other devices are missing here",
-  heldBody: "The app could not use them, so what you see here may be out of date.",
+  heldBody: "The app could not use them, so what you see here may be out of date. A cylinder that may have another pressure or gas by now is not shown until they can be used.",
   refusedTitle: "Some records were not sent",
   refusedBody: "They stay on this device and are missing on your other devices.",
   /** The profile menu's row, and what is added to the menu button's name. */
@@ -61,7 +60,8 @@ export const SYNC = {
   deleteEverywhere: "It is also deleted on your other devices that sync, and on the server.",
   /** In Tank Bank's editor, when the cylinder changed elsewhere while it was open. */
   editTitle: "This cylinder changed on another device or in another tab while you edited it",
-  editBody: (values: string) => `It is now stored as ${values}. Check the cylinder, then choose which values to go on with.`,
+  editBody: "Check the cylinder, then choose which values to go on with. Your choice sets its size, gas, and pressures together, those you did not change included.",
+  editLine: (label: string, stored: string, typed: string) => `${label}: ${stored} stored, ${typed} here.`,
   editTheirs: "Load the stored values",
   editMine: "Keep what I typed",
   /** On Plan and Cave, when a cylinder in use changed elsewhere. */

@@ -7,7 +7,7 @@
 import { storageOptions } from "./adapter";
 import { diagnostic, isObject, readJson } from "./codec";
 import { DeletesEverywhere, FillChanged, RecordDatabase, RecordGone, type LegacyRecord, type Operation, type RecordKey, type TakenOver } from "./database";
-import { SETTINGS_ID, changedValues, cylinderOf, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, type Row } from "./fields";
+import { SETTINGS_ID, changedValues, cylinderOf, isOutdated, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, type Row } from "./fields";
 import type { UnitPreferences } from "./preferences";
 import { SAVED_PLANS_KEY, createSavedPlansStore, type SavedPlansStore } from "./savedPlans";
 import { cylinderIssues, isSavedPlan, quarantineDiagnostics, readEntries, type StoredEntry } from "./schema";
@@ -62,7 +62,7 @@ export type Library = {
 };
 
 export type Aside = { readonly id: string; readonly name: string; /** Made here, not in use. */ readonly here: Fill; readonly inUse: Fill };
-export type Fill = Pick<TankRecord, "waterVolumeL" | "workingPressureBar" | "gas" | "currentPressureBar">;
+export type Fill = Pick<TankRecord, "waterVolumeL" | "workingPressureBar" | "gas" | "maximumPPO2" | "currentPressureBar" | "minimumPressureBar">;
 
 const isPreferences = (value: unknown): value is Partial<UnitPreferences> => isObject(value);
 
@@ -90,7 +90,7 @@ function untilMoved(storage: StorageLike): StorageLike {
 }
 
 /** The records in `localStorage`, as every version before this one kept them. */
-function localLibrary(given: StorageOptions): Library {
+function localLibrary(given: StorageOptions, notices: readonly string[] = []): Library {
   const options = { ...given, storage: untilMoved(given.storage) };
   return {
     tankBank: createTankBankStore(options),
@@ -101,7 +101,7 @@ function localLibrary(given: StorageOptions): Library {
     arrived: async () => undefined,
     syncChanged: () => undefined,
     reconcile: async () => undefined,
-    notices: [],
+    notices,
     asides: () => [],
     partial: () => 0,
     tellsOfSync: () => undefined,
@@ -216,8 +216,9 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   const { storage } = stores;
   const listeners = new Set<(event: LibraryEvent) => void>();
   const emit = (event: LibraryEvent) => { for (const listener of [...listeners]) listener(event); };
-  /** Why nothing can be stored any more. What is shown is then the last that was stored. */
+  /** Why nothing can be stored or read any more. A cylinder may be another by now, so none is shown then. */
   let broken: string | undefined;
+  const said: string[] = [];
   const begun = await oneAtATime(async (): Promise<{ readonly database: RecordDatabase; readonly taken: TakenOver } | undefined> => {
     let database: RecordDatabase;
     try {
@@ -232,7 +233,11 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     } catch (error) {
       // Read only now: another tab may have moved the records while this one waited.
       const mark = readMark(storage);
-      if (mark === undefined) return undefined;
+      if (mark === undefined) {
+        // Nothing says that the records ever moved. A browser can lose that note too, or have had no room for it.
+        if (readLegacy(storage).records.some(({ kind }) => kind !== "settings")) said.push("This browser's database did not open, so these are the records from its older storage. If you changed a cylinder lately, check its pressure and gas before you use it.");
+        return undefined;
+      }
       if (mark.state === "moved") throw error;
       // The move began, and nobody can say whether it was done.
       if (options.restore) return undefined;
@@ -243,14 +248,23 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     try {
       generation = await database.generation();
       // Opening a database that is gone makes an empty one, and one with another name has other records.
-      if (mark !== undefined && mark.generation !== generation && !options.restore) throw new RecordsLost(mark.at);
+      if (mark !== undefined && mark.generation !== generation) {
+        if (!options.restore) throw new RecordsLost(mark.at);
+        // The diver was offered the old copy, so that is what opens, and not some other records.
+        if (generation !== undefined) await database.startOver();
+        generation = undefined;
+      }
       const moving: Mark = { state: "moving", generation: crypto.randomUUID(), at: new Date((options.now ?? Date.now)()).toISOString() };
       // Before the records move, so that no database is ever ahead of a mark that could not be written.
       if (generation === undefined) storage.setItem(MOVED_KEY, markText(moving));
       const taken = await database.takeOver(readLegacy(storage).records, moving.generation);
       if (mark?.state !== "moved" || mark.generation !== taken.generation) {
         // Left at "moving" it names this database all the same, and the next start tries again.
-        try { storage.setItem(MOVED_KEY, markText({ ...moving, state: "moved", generation: taken.generation })); } catch { /* See above. */ }
+        try {
+          storage.setItem(MOVED_KEY, markText({ ...moving, state: "moved", generation: taken.generation }));
+        } catch {
+          if (readMark(storage) === undefined) said.push("This browser has no room to note where the saved records are. If its database fails to open one day, old pressures could show. Free some space on this device, then reload this page.");
+        }
       }
       return { database, taken };
     } catch (error) {
@@ -264,7 +278,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       return undefined;
     }
   });
-  if (begun === undefined) return localLibrary(stores);
+  if (begun === undefined) return localLibrary(stores, said);
   const { database, taken } = begun;
   const legacy = readLegacy(storage);
 
@@ -311,8 +325,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     waiting.clear();
   };
   /** Takes these records as they are stored now, and answers with the cylinders that changed, as they were. */
-  const keep = async (keys: readonly RecordKey[]): Promise<Map<string, TankRecord>> => {
-    const stored = await database.read(keys);
+  const keep = (keys: readonly RecordKey[], stored: readonly (Row | undefined)[]): Map<string, TankRecord> => {
     const before = new Map<string, TankRecord>();
     keys.forEach((key, index) => {
       const [kind, id] = key;
@@ -341,8 +354,12 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   const tell = (message: "sync" | readonly RecordKey[]): void => { if (!closed) channel?.postMessage(message); };
 
   /** Shows what others stored. */
-  const take = async (keys: readonly RecordKey[]): Promise<void> => { emit({ kind: "arrived", cylinders: await keep(keys) }); };
-  const cannotRead = () => emit({ kind: "failed", message: "The saved records could not be read again. Reload this page." });
+  const take = async (keys: readonly RecordKey[]): Promise<void> => { emit({ kind: "arrived", cylinders: keep(keys, await database.read(keys)) }); };
+  /** What changed is not known here, so the values from before must not go into a plan. */
+  const cannotRead = (): void => {
+    broken ??= "The saved records could not be read again. Reload this page.";
+    emit({ kind: "failed", message: broken });
+  };
   /** Reads these records again, for example after sync stored them. */
   const readAgain = (keys: readonly RecordKey[]): Promise<void> => next(async () => {
     try { await take(keys); } catch { cannotRead(); }
@@ -402,8 +419,9 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     lastStored = next(async () => {
       const keys = operations.map(({ kind, id }): RecordKey => [kind, id]);
       const unanswered = "This browser stopped answering for the saved records. Reload this page before you change anything.";
+      let stored: readonly (Row | undefined)[];
       try {
-        await database.write(operations);
+        stored = await database.write(operations);
       } catch (error) {
         const quota = isObject(error) || error instanceof Error ? (error as { readonly name?: unknown }).name === "QuotaExceededError" : false;
         pending -= 1;
@@ -419,14 +437,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       isStored = true;
       tell(keys);
       pending -= 1;
-      let before: Map<string, TankRecord>;
-      try {
-        before = await keep(keys);
-      } catch {
-        broken ??= unanswered;
-        emit({ kind: "failed", message: "Your last change was saved, but the saved records could not be read again. Reload this page, and do not save it a second time." });
-        return;
-      }
+      const before = keep(keys, stored);
       emit({ kind: "written", keys });
       // The record may hold more than was changed here, such as a pressure from another tab this one has not heard of.
       const others = new Map([...before].filter(([id, was]) => {
@@ -440,14 +451,19 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   const refusal = (key: string): StorageResult<never> | undefined => (broken === undefined ? undefined : unreadable(diagnostic("STORAGE_UNAVAILABLE", key, broken)));
 
   const nameOf = ([kind, id]: RecordKey): string => (kind === "settings" ? "the unit settings" : `“${(kind === "cylinder" ? shown.cylinders.get(id)?.name : shown.plans.get(id)?.title) ?? "a record"}”`);
-  const notices = taken.conflicts.length === 0 ? [] : [`An older version of Planner in another tab changed ${[...new Set(taken.conflicts.map(nameOf))].join(", ")} after it was changed here. What was changed here was kept. Close the older tab, and check the values before you use them.`];
+  const notices = taken.conflicts.length === 0 ? said : [...said, `An older version of Planner in another tab changed ${[...new Set(taken.conflicts.map(nameOf))].join(", ")} after it was changed here. What was changed here was kept. Close the older tab, and check the values before you use them.`];
 
+  /** An old key that cannot be read counts only while the database has nothing of its kind. */
+  const lost = (kind: "cylinder" | "savedPlan", error: StorageDiagnostic | undefined) => ([...rows.values()].some((row) => row.kind === kind) ? undefined : error);
   const unreadable = (error: StorageDiagnostic): StorageResult<never> => ({ ok: false, error, diagnostics: [error] });
   const deletions = (kind: "cylinder" | "savedPlan", known: ReadonlyMap<string, unknown>, kept: ReadonlySet<string>): Operation[] =>
     [...known.keys()].filter((id) => !kept.has(id)).map((id) => ({ kind, id, deleted: true, told }));
 
   const readTanks = ({ cylinders }: Records) => (): StorageResult<readonly StoredEntry<TankRecord>[]> => {
-      if (legacy.errors.cylinders) return unreadable(legacy.errors.cylinders);
+      const refused = refusal(TANK_BANK_KEY);
+      if (refused) return refused;
+      const error = lost("cylinder", legacy.errors.cylinders);
+      if (error) return unreadable(error);
       const entries = [...[...cylinders.values()].sort(byCreation).map((record): StoredEntry<TankRecord> => ({ valid: true, record })), ...legacy.cylinders];
       return { ok: true, value: entries, diagnostics: quarantineDiagnostics(TANK_BANK_KEY, entries) };
   };
@@ -478,7 +494,8 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     },
   };
   const readPlans = ({ plans }: Records) => (): StorageResult<readonly SavedPlanRecord[]> => {
-      if (legacy.errors.plans) return unreadable(legacy.errors.plans);
+      const error = lost("savedPlan", legacy.errors.plans);
+      if (error) return unreadable(error);
       const diagnostics = legacy.plans.map((_, index) => diagnostic("STORAGE_RECORD_QUARANTINED", SAVED_PLANS_KEY, `Saved plan ${index + 1} of an earlier version failed validation and was left as it was.`));
       return { ok: true, value: [...plans.values()].sort(byCreation), diagnostics };
   };
@@ -522,9 +539,12 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     },
     database,
     arrived: async (keys) => {
-      if (keys.length === 0) return;
-      tell(keys);
-      await readAgain(keys);
+      if (keys.length > 0) {
+        tell(keys);
+        await readAgain(keys);
+      }
+      // Then what is stored is not what the screens have, and no sync may call itself done.
+      if (broken !== undefined) throw new Error(broken);
     },
     syncChanged: () => tell("sync"),
     reconcile,
@@ -533,7 +553,8 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       const inUse = shown.cylinders.get(row.id);
       return row.kind !== "cylinder" || row.aside === undefined || inUse === undefined ? [] : [{ id: row.id, name: inUse.name, here: row.aside as Fill, inUse }];
     }),
-    partial: () => [...rows.values()].filter((row) => row.deleted === undefined && ((row.kind === "cylinder" && !shown.cylinders.has(row.id)) || (row.kind === "savedPlan" && !shown.plans.has(row.id)))).length,
+    partial: () => [...rows.values()].filter((row) => row.deleted === undefined && !isOutdated(row) && (row.kind === "cylinder" ? !shown.cylinders.has(row.id)
+      : row.kind === "savedPlan" ? !shown.plans.has(row.id) : row.kind === "savedPlanState" && !rows.has(pathOf("savedPlan", row.id)))).length,
     tellsOfSync: (tells) => { told = tells; },
     settled: () => last,
     close,

@@ -225,6 +225,7 @@ export async function routeSync(request: Request, env: Env, path: string[], deps
     accepted: parsed.changes.length,
     cursor,
     more,
+    now,
     changes: page.map((row) => ({
       seq: row.seq,
       kind: row.kind,

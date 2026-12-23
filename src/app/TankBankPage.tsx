@@ -25,7 +25,7 @@ import {
   depthUnit,
   formatDepth,
   formatDepthBound,
-  fillText,
+  fillDifferences,
   formatPressure,
   pressureInputStep,
   pressureInputToCanonical,
@@ -551,7 +551,9 @@ export function TankBankPage({
             announce
             title={SYNC.editTitle}
             tone="caution"
-          ><p>{SYNC.editBody(fillText(changedElsewhere, units))}</p></Callout></div>}
+          ><p>{SYNC.editBody}</p>
+            <ul className="bf-account__issues">{fillDifferences(changedElsewhere, toTankDraft(editing.draft, editing.opened), units).map(({ label, a, b }) => <li key={label}>{SYNC.editLine(label, a, b)}</li>)}</ul>
+          </Callout></div>}
           <div className="bf-inline-actions bf-inline-actions--start">
             <ActionButton disabled={Boolean(readError) || changedElsewhere !== undefined} onClick={save}>Save cylinder</ActionButton>
             <ActionButton onClick={() => setEditing(undefined)} quiet>

@@ -44,11 +44,11 @@ function isChange(value: unknown): value is PulledChange {
 
 /** The page, or undefined when the answer is not one for this batch. */
 function pageFrom(body: unknown, batch: Batch): SyncPage | undefined {
-  if (!isRecord(body) || body.accepted !== batch.changes.length || typeof body.more !== "boolean" || !Array.isArray(body.changes) || !body.changes.every(isChange)) return undefined;
+  if (!isRecord(body) || body.accepted !== batch.changes.length || typeof body.more !== "boolean" || !Number.isSafeInteger(body.now) || !Array.isArray(body.changes) || !body.changes.every(isChange)) return undefined;
   if (!Number.isSafeInteger(body.cursor) || (body.cursor as number) < batch.cursor) return undefined;
   // A page that says more is to come and moves the cursor nowhere would be asked for forever.
   if (body.more && body.cursor === batch.cursor) return undefined;
-  return { accepted: batch.changes.length, cursor: body.cursor as number, more: body.more, changes: body.changes };
+  return { accepted: batch.changes.length, cursor: body.cursor as number, more: body.more, now: body.now as number, changes: body.changes };
 }
 
 function resultFrom(status: number, body: unknown, batch: Batch): CallResult {

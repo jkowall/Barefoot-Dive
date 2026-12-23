@@ -28,11 +28,11 @@ Values that are only safe together are one field, so a merge never shows a gas, 
 
 A change and its place in the outbox are one transaction, and so are the last page of an answer, everything put aside before it, and the cursor. `localStorage` promises that only within one key, and its roughly 5 MB hold only a few long plans.
 
-`src/storage/library.ts` holds the records in memory, so screens read them at once. Screens and calculations get only what is stored: a change shows once it is, and if it cannot be stored, the app says so. No plan is calculated from a pressure that was not saved. When the browser stops answering, the app goes on showing what was last stored and takes no more changes until it is reloaded.
+`src/storage/library.ts` holds the records in memory, so screens read them at once. Screens and calculations get only what is stored: a change shows once it is, and if it cannot be stored, the app says so. No plan is calculated from a pressure that was not saved. The answer to a change holds its record as it was stored, from the same transaction. When the browser stops answering, or another tab updated the app, a cylinder may have changed without this tab knowing it. Then no cylinder is offered or used in a plan, and no change is taken, until the page is reloaded.
 
 A `BroadcastChannel` tells the other tabs which records changed, and that syncing changed. A tab that was asleep compares the token when it comes back into view, and reads again what it missed.
 
-A new size, gas, or pressure is stored only over the one it was made to. When another device or tab stored a different one meanwhile, nothing is saved. With Tank Bank's editor open, it shows the stored values and the diver chooses which to go on with. While a cylinder is being stored, nothing else on that page can be pressed or typed.
+A new size, gas, or pressure is stored only over the one it was made to. When another device or tab stored a different one meanwhile, nothing is saved. With Tank Bank's editor open, it lists every value that differs, and the diver chooses which to go on with. While a cylinder is being stored, nothing else on that page can be pressed or typed.
 
 ### The move from `localStorage`
 
@@ -40,9 +40,9 @@ The first start of this version copies `barefoot-dive:tank-bank`, `barefoot-dive
 
 - A tab that still runs the older version can go on writing the keys. What it changed is taken over at the next start, unless the same value was also changed here: then the one here stays, and the app names the cylinder. A record missing there is not deleted here.
 - A cylinder or plan that fails validation stays in its key and is reported as before.
-- A key that cannot be read as a whole is reported as before, and nothing of that kind can be changed.
-- A browser that opens no database goes on with `localStorage`, without sync. Once the records have moved, a database that does not open is an error on screen, and the old copy is not shown as current.
-- When the browser has lost the database, holds another one than the mark names, or cannot open one while the mark says `moving`, the app says so, with the time of the old copy, and opens that copy only when the diver asks. A database of a build from before the release counts as lost: it has another name and is left alone.
+- A key that cannot be read as a whole is reported as before, and nothing of that kind can be changed, while the database has no record of that kind. Once it has some, a key damaged later is ignored.
+- A browser that opens no database goes on with `localStorage`, without sync. If there are records, the app says where they come from and to check them, since the mark itself can be lost. It also says when there is no room to write the mark for a database that is in use. Once the records have moved, a database that does not open is an error on screen, and the old copy is not shown as current.
+- When the browser has lost the database, holds another one than the mark names, or cannot open one while the mark says `moving`, the app says so, with the time of the old copy, and opens that copy only when the diver asks. Whatever records another database held are then put away in its `meta` store, and nothing reads them. A database of a build from before the release counts as lost: it has another name and is left alone.
 - A tab that went on with `localStorage` shows and changes nothing there once another tab has moved the records.
 - Unit choices are taken over only where they are there and can be read.
 - An older version of the app does not see changes made since the move. Going back to one shows the records as they were at the move.
@@ -54,23 +54,23 @@ The first start of this version copies `barefoot-dive:tank-bank`, `barefoot-dive
 - What was saved before the move has a stamp earlier than any change since. A unit choice equal to the default counts as never chosen.
 - A deletion is final, also against an edit made later on a device that had not heard of it, and whatever its date.
 - `revision` counts the changes to a record on this device, those from other devices included. Plan and Tools use it to tell that a cylinder changed.
-- Everything pulled is checked before it is used (`fields.ts`, `planShape.ts`). A version from a newer format, dated more than a day ahead, or unreadable is kept aside, counted in the Account dialog, and tried again once the app is newer or the date is reached.
-- A cylinder has to pass what Tank Bank's editor asks (`cylinderRules.ts`). A plan has to be whole and agree with itself: a schedule from the surface and back without a gap, with the stops and times its summary names, on gases of its own dive.
+- Everything pulled is checked before it is used (`fields.ts`, `planShape.ts`). A version from a newer format, dated more than a day ahead, or unreadable is kept aside, counted in the Account dialog, and tried again once the app is newer or the date is reached. While a kept version of a cylinder is later than the size, gas, and pressures here, no screen offers that cylinder.
+- A cylinder has to pass what Tank Bank's editor asks (`cylinderRules.ts`). A plan has to be whole and agree with itself: a schedule from the surface and back without a gap, with the stops and times its summary names, on gases and from cylinders of its own dive, with every gas breathed in the ledger. A cave plan has a route, and its way out is that route turned round.
 - A saved plan shows once both its records are here, and a cylinder once all its parts are. The Account dialog counts those that lack one.
 
 ## The plan on screen
 
-A cylinder that another device or tab changes does not change a Plan or Cave that uses it (`src/app/pinnedTanks.ts`). The plan keeps the values from before and says so, until the diver takes the new ones, edits the cylinder on this device, stops using it, or chooses it for another gas. Unit choices from another device apply when the app next opens.
+A cylinder that another device or tab changes does not change a Plan or Cave that uses it (`src/app/pinnedTanks.ts`). The plan keeps the values from before and says so, until the diver takes the new ones, edits the cylinder on this device, stops using it, or chooses it for another gas. A gas always chooses from the cylinders as they are now. Unit choices from another device apply when the app next opens.
 
 ## When it runs
 
 Nothing is sent before the diver presses "Start syncing this device" in the Account dialog, and signing in alone never starts it. After that a tab syncs when the app opens, five seconds after a change, when the app comes back into view or online, and every five minutes in view (`src/sync/service.ts`). One tab syncs at a time. The native apps never sync.
 
-- **Another account.** A device remembers the account it synced with. Signed in to another, it stops and asks before anything is sent. What was not sent before that, what is changed meanwhile, and later changes to the same records wait: back in the first account, the Account dialog asks whether they belong to it. It asks about deletions on their own and by name. Those the diver does not want come back from the server. When the diver adds the device's records to the other account, deletions made before are not sent there.
+- **Another account.** A device remembers the account it synced with. Signed in to another, it stops and asks before anything is sent. What was not sent before that, what is changed meanwhile, and later changes to the same records wait: back in the first account, the Account dialog asks whether they belong to it. It asks about deletions on their own and by name, and the answer counts only for those it listed. Those the diver does not want come back from the server. When the diver adds the device's records to the other account, deletions made before are not sent there.
 - **The first sync.** Every tab hears of it before anything is sent. A deletion confirmed on a screen that did not yet say that it reaches other devices is refused.
-- **Signing out.** A sync under way ends in every tab, and an answer that still comes is not used. The database keeps count of it, so a sign-out and the storing of an answer cannot cross.
+- **Signing out.** A sync under way ends in every tab, and an answer that still comes is not used. The database keeps count of it, so a sign-out and the storing of an answer cannot cross. A sync that is signed out of at its very end is not noted as finished.
 - **A long answer.** The server sends every version there was, oldest first. Until the last page is here, everything is put aside, so that no screen shows a pressure that has long been used, or a plan without its title. Then all of it becomes the records in one transaction. A version that was held and can be used now waits for the end of the next sync too.
-- **A clock that is ahead.** The server refuses changes dated more than ten minutes after its own time, since they would win over every later one. The app asks the diver to set the clock, then takes everything the server has, gives those changes a new stamp, in the order they were made, and sends them. Nobody can tell when they were really made. Where another device changed the same cylinder's size, gas, or pressures since, that device's values are used, and the Account dialog shows both and asks.
+- **A clock that is ahead.** The server refuses changes dated more than ten minutes after its own time, since they would win over every later one. The device notes the refusal, so such a change does not go out later by itself, once enough time has passed. The app asks the diver to set the clock, then takes everything the server has, gives those changes a new stamp, in the order they were made, and sends them. Nobody can tell when they were really made. Where another device changed the same cylinder's size, gas, or pressures since, that device's values are used, and the Account dialog shows both and asks.
 - **A lost answer.** The batch is sent again with the same stamps, and the server stores nothing twice.
 - **Too large.** A plan over 1,000,000 bytes as sent, or 8,000,000 unpacked, stays on the device, and the Account dialog names it.
 - **Compression.** Plans travel as gzip in base64 and may unpack to at most 8,000,000 bytes. A browser without `CompressionStream` (Safari before 16.4) is not offered sync.
