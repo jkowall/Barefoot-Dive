@@ -6,7 +6,7 @@
  */
 import { MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, maxBodyBytes, type PulledChange, type PushedChange, type SyncPage, type VersionKey } from "../sync/transport";
 import { MAX_UNPACKED_BYTES, pack, unpack } from "../sync/compress";
-import { DAY_MS, cylinderHeld, cylinderOf, cylinderValues, isOutdated, mergeFields, mergeRow, otherFill, readBody, settled, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
+import { DAY_MS, askedOf, cylinderOf, cylinderValues, isOutdated, mergeFields, mergeRow, otherFill, readBody, settled, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
 import { formatHlc, laterHlc, nextHlc, parseHlc, unknownTime } from "./hlc";
 
 /** Not "barefoot-planner": builds of this version before its release kept other fields there. */
@@ -145,7 +145,6 @@ const fillOf = (row: Row | undefined): string => {
 };
 /** What a body made here holds. */
 const fieldsIn = (body: string): Fields => (JSON.parse(body) as { readonly fields: Fields }).fields;
-const heldFill = (row: Row): unknown => { const cylinder = cylinderHeld(row); return cylinder === undefined ? undefined : cylinderValues(cylinder).fill; };
 const newDeviceId = (): string => [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => (byte % 36).toString(36)).join("");
 const isKind = (kind: string): kind is RecordKind => kind === "settings" || kind === "cylinder" || kind === "savedPlan" || kind === "savedPlanState";
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
@@ -308,8 +307,8 @@ export class RecordDatabase {
     tx.objectStore("outbox").add({ ...entry, ...(unclaimed ? { unclaimed } : {}) } satisfies OutboxEntry);
   }
 
-  /** Stores one change with its note to send it, when this device syncs. */
-  private async change(tx: IDBTransaction, operation: Operation): Promise<void> {
+  /** Stores one change with its note to send it, when this device syncs. `isRight`: the diver says that this is what is in the cylinder. */
+  private async change(tx: IDBTransaction, operation: Operation, isRight = false): Promise<void> {
     const { kind, id } = operation;
     const row = await this.row(tx, kind, id);
     const gone = row === undefined ? !("create" in operation && operation.create === true) : row.deleted !== undefined;
@@ -333,8 +332,8 @@ export class RecordDatabase {
     const fields = stamped(operation.values, hlc);
     const merged = mergeRow(row, { kind, id, fields });
     if (row?.unsure) {
-      // Only what the diver says is in it lets it out, and then all of it goes.
-      const next = Object.hasOwn(fields, "fill") ? settled(merged) : merged;
+      // Only the diver's word lets it out, and then all of it goes. A change to it can be to its role alone.
+      const next = isRight ? settled(merged) : merged;
       this.put(tx, next);
       return this.queueWhole(tx, next, false, stampOf(row, "fill"));
     }
@@ -402,7 +401,7 @@ export class RecordDatabase {
           const clock = await this.clock(tx);
           const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
           meta.put({ ...clock, last: hlc } satisfies Clock, "clock");
-          this.put(tx, { ...row!, pending: { s: hlc, x: fill[1] }, revision: row!.revision + 1 });
+          this.put(tx, askedOf(row!, { s: hlc, x: fill[1] }));
           changed.push([kind, id]);
           free = free.filter((one) => one !== fill);
         }
@@ -721,7 +720,7 @@ export class RecordDatabase {
     const { fill, ...rest } = fields;
     const merged = mergeRow(row, { kind, id, fields: rest });
     if (fill === undefined || fill.s <= (row.pending?.s ?? stampOf(row, "fill") ?? "")) return merged;
-    return { ...merged, pending: fill, revision: row.revision + 1 };
+    return askedOf({ ...merged, revision: row.revision }, fill);
   }
 
   /** Notes with each cylinder the latest version of it that was kept aside, and adds those where that changed. `hidden`: those not shown until now. */
@@ -906,20 +905,19 @@ export class RecordDatabase {
   }
 
   /**
-   * The diver chose between the fill of a cylinder and the one put aside, as both were `seen`. When
-   * either is another by now, the choice was not about it. `correct`: neither is right, and what is
-   * here shows again to be corrected, but goes nowhere before that.
+   * The diver chose between the fill of a cylinder and the one put aside. When the cylinder is not
+   * at the `version` they saw any more, the choice was not about it, or another tab has their answer.
+   * `correct`: neither is right, and what is here shows in Tank Bank to be corrected.
    */
-  public settleAside(id: string, use: boolean | "correct", seen: { readonly here?: unknown; readonly inUse: unknown }): Promise<Row | undefined> {
+  public settleAside(id: string, use: boolean | "correct", version: string | undefined): Promise<Row | undefined> {
     return this.transaction("readwrite", async (tx) => {
       const row = await this.row(tx, "cylinder", id);
       const other = row === undefined ? undefined : otherFill(row);
-      if (row === undefined || (other === undefined && !row.unsure) || JSON.stringify(other) !== JSON.stringify(seen.here) || JSON.stringify(heldFill(row)) !== JSON.stringify(seen.inUse)) throw new FillChanged();
-      if (use === "correct") this.put(tx, { ...row, mend: true, revision: row.revision + 1 });
+      if (row === undefined || (other === undefined && !row.unsure) || versionOf(row) !== version) throw new FillChanged();
+      if (use === "correct") this.put(tx, { ...settled(row), unsure: true, mend: true, revision: row.revision + 1 });
       else {
-        // `change` lets go of one that was unsure.
         if (!row.unsure) this.put(tx, { ...settled(row), revision: row.revision + 1 });
-        if (use || row.unsure) await this.change(tx, { kind: "cylinder", id, values: { fill: use && other !== undefined ? other : row.fields.fill.x } });
+        if (use || row.unsure) await this.change(tx, { kind: "cylinder", id, values: { fill: use && other !== undefined ? other : row.fields.fill.x } }, true);
       }
       return this.row(tx, "cylinder", id);
     });

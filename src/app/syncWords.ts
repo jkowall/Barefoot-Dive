@@ -55,9 +55,10 @@ export const SYNC = {
   unsureAlone: "This device moved to another account before everything from the one before had come, so its size, gas, or pressures here may not be the latest. No screen offers the cylinder, and nothing of it is sent, until you have checked them.",
   unsureRight: "They are right",
   unsureWrong: "They are wrong",
-  /** After "wrong", until the cylinder is corrected. */
+  /** After "wrong", until the diver says that the values are right. */
   mendTitle: (name: string) => `Correct “${name}” in Tank Bank`,
-  mendBody: "The cylinder shows in Tank Bank again, still with the values below. Edit its size, gas, or pressures there before you plan with it. Nothing of it is sent to your other devices until you do.",
+  mendBody: "Tank Bank shows the cylinder again, with the values below. Edit its size, gas, and pressures there. No plan or tool offers it, and nothing of it is sent, until you say that they are right.",
+  uncheckedNote: "You said that these values are wrong. Edit them. No plan or tool offers this cylinder, and nothing of it is sent to your other devices, until you say that they are right.",
   partialTitle: (count: number) => (count === 1 ? "1 record came here only in part" : `${count} records came here only in part`),
   partialBody: "No screen shows it, because a part is missing. Sync the device it was changed on, and look there under Account for what was not sent.",
   signOutNote: "Signing out stops syncing on this device. Its records stay here, and what you change waits until you sign in again.",

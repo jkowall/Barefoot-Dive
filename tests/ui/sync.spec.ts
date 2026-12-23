@@ -198,8 +198,16 @@ test("a cylinder is checked by the diver when the account changed before everyth
   await expect(dialog.getByText("Correct “Left twin” in Tank Bank")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "They are wrong" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).click();
-  expect(state.versions).toEqual([]);
+  await nav(page, "Tank bank");
+  const record = page.locator(".bf-record");
+  await expect(record).toContainText("You said that these values are wrong.");
+  await expect(record.getByRole("button", { name: "Use" })).toHaveCount(0);
   await editPressure(page, "1000");
+  await syncNow(page);
+  expect(state.versions).toEqual([]);
+  await nav(page, "Tank bank");
+  await record.getByRole("button", { name: "They are right" }).click();
+  await expect(record).not.toContainText("You said that these values are wrong.");
   await syncNow(page);
   expect(state.versions).toHaveLength(1);
   await openAccount(page);

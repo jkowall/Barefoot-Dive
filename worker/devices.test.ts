@@ -162,7 +162,7 @@ describe("two devices", () => {
     phone.library.subscribe((event) => { events.push(event); });
     // Filled again elsewhere since the question was shown: the choice was not about that.
     world.now += 5;
-    await phone.library.settleAside({ ...aside, inUse: { ...aside.inUse, currentPressureBar: barGauge(70) } }, true);
+    await phone.library.settleAside({ ...aside, version: "x" }, true);
     expect(events).toMatchObject([{ kind: "failed" }]);
     expect(phone.library.asides()).toHaveLength(1);
     // A change made here, so that a plan does not keep the fill the diver turned down.
@@ -408,7 +408,7 @@ describe("two devices", () => {
     expect(tablet.shown().cylinders).toMatchObject([{ name: "Name 19", currentPressureBar: 65 }]);
   });
 
-  it("send a cylinder the diver says is wrong only once it is corrected", async () => {
+  it("send and plan with a cylinder the diver says is wrong only once they say that it is right", async () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);
     for (const pressure of [100, 90]) {
@@ -416,14 +416,25 @@ describe("two devices", () => {
       await phone.sync();
     }
     await cutOff();
-    await tablet.library.settleAside(tablet.library.asides()[0], "correct");
-    expect(tablet.shown().cylinders).toMatchObject([{ currentPressureBar: 200 }]);
+    const [asked] = tablet.library.asides();
+    await tablet.library.settleAside(asked, "correct");
+    // Another tab that has not heard of it says the opposite.
+    await tablet.library.settleAside(asked, false);
+    expect(tablet.shown().cylinders).toEqual([]);
+    expect(value(tablet.library.tankBank.list({ unchecked: true }))).toMatchObject([{ unchecked: true, currentPressureBar: 200 }]);
+    expect(tablet.library.tankBank.duplicate(id).ok).toBe(false);
     expect(tablet.library.asides()).toMatchObject([{ mend: true }]);
     const before = world.rows().length;
     value(tablet.library.tankBank.edit(id, { name: "Renamed" }));
+    // A role is stored with the gas, so this changes the values too, but not the pressure.
+    const held = value(tablet.library.tankBank.get(id, { unchecked: true }))!;
+    value(tablet.library.tankBank.edit(id, { role: "deco", gas: { ...held.gas, role: "deco" } }));
     await tablet.sync();
     expect(world.rows()).toHaveLength(before);
     value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    await tablet.sync();
+    expect(world.rows()).toHaveLength(before);
+    await tablet.library.settleAside(tablet.library.asides()[0], false);
     const fresh = await world.device("account-2");
     await settle(tablet, fresh);
     expect(tablet.library.asides()).toEqual([]);

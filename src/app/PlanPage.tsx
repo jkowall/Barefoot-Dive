@@ -62,6 +62,7 @@ import {
   withGasPlanning,
   withStopGrid,
   withTankSourceSelection,
+  withTyped,
   type GasDraft,
   type PlanDraft,
   type ReserveDraft,
@@ -195,7 +196,7 @@ function GasEditor({
   const sharedWith = selected ? otherGases(selected.id) : [];
   const sharedError = sharedWith.length > 0 ? sharedTankSourceText(sharedWith) : undefined;
   const gas = selected?.gas;
-  const change = <K extends keyof GasDraft>(key: K, next: GasDraft[K]) => onChange({ ...value, [key]: next });
+  const change = <K extends keyof GasDraft>(key: K, next: GasDraft[K]) => onChange(withTyped(value, key, next));
   const included = value.enabled !== false;
   const policyFraction = reserveKind === "thirds" ? 1 / 3 : reserveKind === "sixths" ? 2 / 3 : undefined;
   const policyMinimumBar = policyFraction === undefined ? undefined : value.currentPressureBar * policyFraction;

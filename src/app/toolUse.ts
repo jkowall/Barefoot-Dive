@@ -83,6 +83,7 @@ export function applyToolPlanPatch(currentDraft: PlanDraft, patch: ToolPlanPatch
           oxygenPercent: patch.oxygenPercent,
           heliumPercent: patch.heliumPercent,
           cylinderId: patch.preserveCylinderId,
+          copied: undefined,
         },
       };
     case "rmv":

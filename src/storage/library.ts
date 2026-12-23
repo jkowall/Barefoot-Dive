@@ -74,9 +74,11 @@ export type Aside = {
   /** Put aside: made here under a wrong clock, or, where `unsure`, what came since from an account. */
   readonly here?: Fill;
   readonly inUse: TankRecord;
+  /** Which state of the cylinder the diver is asked about. */
+  readonly version?: string;
   /** Nothing of it is used before the diver chose. Without `here`, they only have to say whether what is here is right. */
   readonly unsure?: true;
-  /** The diver said that it is wrong. It shows in Tank Bank, to be corrected there. */
+  /** The diver said that it is wrong. It shows in Tank Bank, to be corrected there, and waits for their word that it is right. */
   readonly mend?: true;
 };
 export type Fill = Pick<TankRecord, "waterVolumeL" | "workingPressureBar" | "gas" | "maximumPPO2" | "currentPressureBar" | "minimumPressureBar">;
@@ -363,7 +365,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       const path = pathOf(kind, id);
       const row = stored[index];
       const was = kind === "cylinder" ? shown.cylinders.get(id) : undefined;
-      if (was !== undefined && versionOf(row) !== versionOf(rows.get(path))) before.set(id, was);
+      if (was !== undefined && !was.unchecked && versionOf(row) !== versionOf(rows.get(path))) before.set(id, was);
       if (row === undefined) rows.delete(path);
       else rows.set(path, row);
       readInto(shown, kind, id);
@@ -389,7 +391,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   const take = async (keys: readonly RecordKey[]): Promise<void> => {
     older = await database.older();
     const before = keep(keys, await database.read(keys));
-    const hidden = new Set(keys.flatMap(([kind, id]) => { const row = rows.get(pathOf(kind, id)); return row !== undefined && isOutdated(row) ? [id] : []; }));
+    const hidden = new Set(keys.flatMap(([kind, id]) => { const row = rows.get(pathOf(kind, id)); return row !== undefined && (row.unsure || isOutdated(row)) ? [id] : []; }));
     emit({ kind: "arrived", cylinders: new Map([...before].filter(([id]) => !hidden.has(id))), ...(hidden.size > 0 ? { hidden } : {}) });
   };
   /** What changed is not known here, so the values from before must not go into a plan. */
@@ -514,7 +516,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       const others = new Map([...before].flatMap(([id, was]) => {
         const now = shown.cylinders.get(id);
         const own = operations.find((operation) => operation.kind === "cylinder" && operation.id === id);
-        if (now === undefined || own === undefined || !("values" in own)) return [];
+        if (now === undefined || now.unchecked || own === undefined || !("values" in own)) return [];
         const [old, stored] = [cylinderValues(was), cylinderValues(now)];
         if (!Object.keys(changedValues(old, stored)).some((name) => name !== "created" && !Object.hasOwn(own.values, name))) return [];
         // As it was, but for what was changed here: a plan must not go back to a pressure that the diver has just replaced.
@@ -636,13 +638,13 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       const here = otherFill(row);
       // Not while a later one is here that cannot be read: nobody could choose that.
       const inUse = row.kind !== "cylinder" || (here === undefined && !row.unsure) || (isUnread(row) && row.unread! > (row.pending?.s ?? "")) ? undefined : cylinderHeld(row);
-      return inUse === undefined ? [] : [{ id: row.id, name: inUse.name, inUse, ...(here === undefined ? {} : { here: here as Fill }), ...(row.unsure ? { unsure: true as const } : {}), ...(row.mend ? { mend: true as const } : {}) }];
+      return inUse === undefined ? [] : [{ id: row.id, name: inUse.name, inUse, version: versionOf(row), ...(here === undefined ? {} : { here: here as Fill }), ...(row.unsure ? { unsure: true as const } : {}), ...(row.mend ? { mend: true as const } : {}) }];
     }),
-    settleAside: ({ id, here, inUse }, use) => next(async () => {
+    settleAside: ({ id, version }, use) => next(async () => {
       if (broken !== undefined) return;
       const keys: RecordKey[] = [["cylinder", id]];
       try {
-        const stored = await database.settleAside(id, use, { here, inUse: cylinderValues(inUse).fill });
+        const stored = await database.settleAside(id, use, version);
         tell(keys);
         keep(keys, [stored]);
         emit({ kind: "written", keys });

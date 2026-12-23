@@ -25,7 +25,10 @@ export type StorageResult<T> =
   | { readonly ok: true; readonly value: T; readonly diagnostics: readonly StorageDiagnostic[] }
   | { readonly ok: false; readonly error: StorageDiagnostic; readonly diagnostics: readonly StorageDiagnostic[] };
 export type TankDraft = Omit<Cylinder, "id" | "revision" | "archived"> & { readonly archived?: boolean };
-export type TankRecord = Cylinder & { readonly createdAt: string; readonly updatedAt: string; readonly archivedAt?: string };
+export type TankRecord = Cylinder & { readonly createdAt: string; readonly updatedAt: string; readonly archivedAt?: string;
+  /** The diver said that its values are wrong and has not confirmed new ones. Only Tank Bank shows it, and it is not stored with the cylinder. */
+  readonly unchecked?: true;
+};
 export type SavedPlanRecord = {
   readonly id: string; readonly title: string; readonly createdAt: string; readonly updatedAt: string;
   readonly archived: boolean; readonly archivedAt?: string; readonly revision: number; readonly lineageId: string;

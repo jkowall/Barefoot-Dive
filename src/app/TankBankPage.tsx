@@ -86,6 +86,8 @@ export type TankBankPageProps = {
   readonly store: TankBankStore;
   readonly units: UnitPreferences;
   readonly onError: (message: string, error?: StorageDiagnostic) => void;
+  /** The diver says that the values of a cylinder they called wrong are right now. */
+  readonly onConfirmValues?: (record: TankRecord) => void;
   readonly onSelectCylinder?: (record: TankRecord) => void;
   readonly onRecordsChange?: (records: readonly TankRecord[]) => void;
   /** Rises when another device or tab changed records, so the list is read again. */
@@ -98,6 +100,7 @@ export function TankBankPage({
   store,
   units,
   onError,
+  onConfirmValues,
   onSelectCylinder,
   onRecordsChange,
   externalRevision = 0,
@@ -118,6 +121,7 @@ export function TankBankPage({
   const filtered = Boolean(search.trim() || gas.trim() || role);
   const refresh = useCallback(() => {
     const result = store.list({
+      unchecked: true,
       archived,
       search,
       gas,
@@ -184,7 +188,7 @@ export function TankBankPage({
     }
   };
   // Another device or tab changed the size, gas, or pressures since the editor opened, and so did the diver.
-  const stored = editing?.opened && !saving ? store.get(editing.opened.id) : undefined;
+  const stored = editing?.opened && !saving ? store.get(editing.opened.id, { unchecked: true }) : undefined;
   const changedElsewhere = editing?.opened && stored?.ok && stored.value
     && fillConflicts(stored.value, toTankDraft(editing.draft, editing.opened), { record: editing.opened, draft: toTankDraft(draftStateFromRecord(editing.opened), editing.opened) })
     ? stored.value
@@ -279,28 +283,35 @@ export function TankBankPage({
             <RecordRow
               key={record.id}
               title={record.name}
+              note={record.unchecked ? SYNC.uncheckedNote : undefined}
               eyebrow={`${record.gas.name} · ${record.role ?? record.gas.role}`}
               actions={
                 <>
-                  <ActionButton
-                    small
-                    onClick={() => onSelectCylinder?.(record)}
-                    quiet
-                    disabled={!onSelectCylinder}
-                  >
-                    Use
-                  </ActionButton>
+                  {record.unchecked ? (
+                    <ActionButton small onClick={() => onConfirmValues?.(record)} quiet>
+                      {SYNC.unsureRight}
+                    </ActionButton>
+                  ) : (
+                    <ActionButton
+                      small
+                      onClick={() => onSelectCylinder?.(record)}
+                      quiet
+                      disabled={!onSelectCylinder}
+                    >
+                      Use
+                    </ActionButton>
+                  )}
                   <ActionButton small onClick={() => beginEdit(record)} quiet>
                     Edit
                   </ActionButton>
                   <MoreActions label={`More actions for ${record.name}`}>
-                    <ActionButton
+                    {!record.unchecked && <ActionButton
                       small
                       onClick={() => mutate(store.duplicate(record.id))}
                       quiet
                     >
                       Duplicate
-                    </ActionButton>
+                    </ActionButton>}
                     {archived ? (
                       <ActionButton
                         small
