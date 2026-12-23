@@ -144,18 +144,19 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
   const showing = useRef(false);
 
   /** Reads the account and shows it, unless a newer read started meanwhile. */
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (mayStart = true) => {
     const ticket = ++readCount.current;
     const next = await readView(seenOn);
     if (ticket !== readCount.current) return;
     onStatus(statusOf(next));
-    if (next.kind === "signed-in" && next.sync) onSignedIn(next.accountId);
+    // Sync starts by itself only where the diver can read what it does: here, or before the sign-in they come from.
+    if (mayStart && next.kind === "signed-in" && next.sync && (showing.current || arrivedWith === "signed-in")) onSignedIn(next.accountId);
     if (!showing.current) return;
     setView(next);
     // A delete confirmation stays open only while the view still shows the session it was opened for.
     if (next.kind !== "signed-in" || next.confirmed) setAsking(false);
     setConfirmingFor((shown) => (next.kind === "signed-in" && next.sessionId === shown ? shown : undefined));
-  }, [onSignedIn, onStatus]);
+  }, [arrivedWith, onSignedIn, onStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -202,7 +203,8 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
     setNotice({ ...(result.ok ? done(result.value) : failureNotice(result.failure)), key: noticeCount.current });
     if (!result.ok && result.failure === "confirm-first") setAsking(true);
     setView({ kind: "checking", again: true });
-    await refresh();
+    // Signing out or deleting the account can have failed. Then it is no moment to start syncing with it.
+    await refresh(false);
     setBusy(false);
   };
 

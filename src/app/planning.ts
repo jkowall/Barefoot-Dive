@@ -231,8 +231,8 @@ export function withTyped<K extends keyof GasDraft>(gas: GasDraft, key: K, value
   const copied = { ...gas.copied };
   delete copied[key as "name"];
   if ((key !== "oxygenPercent" && key !== "heliumPercent") || copied.name === undefined) return { ...next, copied };
-  const name = nameOfMix(next.name, next.oxygenPercent, next.heliumPercent);
-  return { ...next, name, copied: { ...copied, name } };
+  // From the cylinder's own name each time, so that a mix typed back to what it was has it again.
+  return { ...next, name: nameOfMix(copied.name, next.oxygenPercent, next.heliumPercent), copied };
 }
 
 const usableTank = (tanks: readonly TankRecord[], { cylinderId }: GasDraft): TankRecord | undefined =>

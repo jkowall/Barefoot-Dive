@@ -18,6 +18,8 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     sessions: 0,
     /** How often storage heard that another account is signed in. */
     elsewhere: 0,
+    /** Another tab met another account, and no server's word ended that since. */
+    noted: false,
     calls: [] as Batch[],
     answer: (): Promise<CallResult> => Promise.resolve({ kind: "page", page: { accepted: 0, cursor: 1, more: false, now: 0, changes: [] } }),
     lockedElsewhere: false,
@@ -26,7 +28,9 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
   };
   const store = {
     overview: () => Promise.resolve({ ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, unclaimedDeletions: [], arriving: false, held: [], refused: [] }),
-    beginAccount: (accountId: string, replace: boolean) => {
+    beginAccount: (accountId: string, replace: boolean, asked = true) => {
+      if (world.noted && !asked) return Promise.resolve("other-account" as const);
+      world.noted = false;
       if (world.state !== undefined && world.state.accountId !== accountId && !replace) {
         world.elsewhere += 1;
         return Promise.resolve("other-account" as const);
@@ -114,6 +118,30 @@ describe("when this tab syncs", () => {
     expect(world.calls).toHaveLength(2);
     expect(world.elsewhere).toBe(1);
     expect(world.statuses.at(-1)).toEqual({ running: false, outcome: "other-account" });
+  });
+
+  it("asks the server again when another tab met another account, though the last sync went well", async () => {
+    const { world, service } = setUp({ state: synced });
+    await service.now();
+    world.noted = true;
+    world.account = "a-2";
+    const { sessions } = world;
+    await pass(REGULAR_MS);
+    expect(world.sessions).toBe(sessions + 1);
+    expect(world.calls).toHaveLength(1);
+    expect(world.statuses.at(-1)?.outcome).toBe("other-account");
+  });
+
+  it("does not tie the device to an account that is signed out while it is asked for", async () => {
+    const { world, service } = setUp();
+    const starting = service.signedIn("a-1");
+    service.stop();
+    await starting;
+    const again = service.begin("a-1", false);
+    service.stop();
+    await again;
+    expect(world.state).toBeUndefined();
+    expect(world.calls).toEqual([]);
   });
 
   it("does not start when another tab signed in to another account since", async () => {
