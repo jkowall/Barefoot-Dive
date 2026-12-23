@@ -6,7 +6,7 @@
  */
 import { MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, maxBodyBytes, type PulledChange, type PushedChange, type SyncPage, type VersionKey } from "../sync/transport";
 import { MAX_UNPACKED_BYTES, pack, unpack } from "../sync/compress";
-import { DAY_MS, cylinderOf, cylinderValues, isOutdated, mergeRow, readBody, stampOf, stamped, valueOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
+import { DAY_MS, cylinderOf, cylinderValues, isOutdated, mergeRow, readBody, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
 import { formatHlc, laterHlc, nextHlc, parseHlc, unknownTime } from "./hlc";
 
 /** Not "barefoot-planner": builds of this version before its release kept other fields there. */
@@ -44,6 +44,8 @@ export type TakenOver = {
   readonly changed: readonly RecordKey[];
   /** Changed by an older version of the app after they were changed here. The older version's change was not taken. */
   readonly conflicts: readonly RecordKey[];
+  /** The diver chose the old copy over what was here, and no screen has shown it since. */
+  readonly restored: boolean;
 };
 
 export type SyncState = {
@@ -218,7 +220,7 @@ export class RecordDatabase {
   }
   /** Every change to a row goes through here or `drop`, so that a tab that slept can tell that it missed something. */
   private put(tx: IDBTransaction, row: Row): void {
-    tx.objectStore("rows").put(row);
+    tx.objectStore("rows").put(row.born === undefined ? { ...row, born: newDeviceId() } : row);
     tx.objectStore("meta").put(newDeviceId(), "token");
   }
   private drop(tx: IDBTransaction, kind: RecordKind, id: string): void {
@@ -230,11 +232,11 @@ export class RecordDatabase {
   private async outbox(tx: IDBTransaction): Promise<readonly OutboxEntry[]> { return await requested(tx.objectStore("outbox").getAll()) as OutboxEntry[]; }
 
   public rows(): Promise<readonly Row[]> { return this.transaction("readonly", async (tx) => await requested(tx.objectStore("rows").getAll()) as Row[]); }
-  /** How often each row changed, by `kind id`. No more than one row is in memory. */
-  public revisions(): Promise<ReadonlyMap<string, { readonly key: RecordKey; readonly revision: number }>> {
+  /** Which state each row is in, by `kind id`. No more than one row is in memory. */
+  public versions(): Promise<ReadonlyMap<string, { readonly key: RecordKey; readonly version: string | undefined }>> {
     return this.transaction("readonly", async (tx) => {
-      const found = new Map<string, { readonly key: RecordKey; readonly revision: number }>();
-      await each<Row>(tx.objectStore("rows"), ({ kind, id, revision }) => { found.set(pathOf(kind, id), { key: [kind, id], revision }); });
+      const found = new Map<string, { readonly key: RecordKey; readonly version: string | undefined }>();
+      await each<Row>(tx.objectStore("rows"), (row) => { found.set(pathOf(row.kind, row.id), { key: [row.kind, row.id], version: versionOf(row) }); });
       return found;
     });
   }
@@ -257,6 +259,7 @@ export class RecordDatabase {
     for (const store of ["rows", "outbox", "bodies", "staged", "held"] as const) tx.objectStore(store).clear();
     for (const key of ["generation", "taken", "sync"]) meta.delete(key);
     meta.put(rows, `put away ${generation}`);
+    meta.put(true, "restored");
     meta.put(newDeviceId(), "token");
   }
 
@@ -362,8 +365,13 @@ export class RecordDatabase {
         changed.push([kind, id]);
       }
       meta.put(taken, "taken");
-      return { generation: known ?? generation, changed, conflicts };
+      return { generation: known ?? generation, changed, conflicts, restored: await requested(meta.get("restored")) === true };
     });
+  }
+
+  /** The screens show the old copy that the diver chose, so nobody has to be told of it any more. */
+  public restoredShown(): Promise<void> {
+    return this.transaction("readwrite", async (tx) => { tx.objectStore("meta").delete("restored"); });
   }
 
   /** Notes that all of a record has to be sent. Its fields keep the stamps they have. */
@@ -424,12 +432,18 @@ export class RecordDatabase {
         }
         return "other-account";
       }
+      // What part of an answer brought of the cylinders here is later than what they hold, and the rest
+      // of it never comes now. Without it, this account would get a pressure from before.
+      for (const [kind, id] of await requested(tx.objectStore("staged").getAllKeys()) as [RecordKind, string][]) {
+        const row = kind === "cylinder" ? await this.row(tx, kind, id) : undefined;
+        if (row === undefined || row.deleted !== undefined) tx.objectStore("staged").delete([kind, id]);
+      }
+      await this.publish(tx);
       for (const store of ["outbox", "bodies"] as const) tx.objectStore(store).clear();
-      // One that hides a cylinder here stays, also when it can be used by now and waits to be: its pressure may be an old one with any account.
+      // One that hides a cylinder here stays: its pressure may be an old one with any account.
       const outdated = new Set<string>();
       await each<Row>(tx.objectStore("rows"), (row) => { if (isOutdated(row)) outdated.add(row.id); }, allOfKind("cylinder"));
       for (const key of await requested(tx.objectStore("held").getAllKeys()) as [string, string][]) if (key[0] !== "cylinder" || !outdated.has(key[1])) tx.objectStore("held").delete(key);
-      for (const key of await requested(tx.objectStore("staged").getAllKeys()) as [string, string][]) if (key[0] !== "cylinder" || !outdated.has(key[1])) tx.objectStore("staged").delete(key);
       meta.put({ accountId, cursor: 0, ...(state?.refusedAfter === undefined ? {} : { refusedAfter: state.refusedAfter }) } satisfies SyncState, "sync");
       await each<Row>(tx.objectStore("rows"), async (row) => {
         if (row.kind === "cylinder" && outdated.has(row.id)) return;
@@ -791,14 +805,18 @@ export class RecordDatabase {
     });
   }
 
-  /** The diver chose between the fill in use and the one made here under a wrong clock. */
-  public settleAside(id: string, use: boolean): Promise<void> {
+  /**
+   * The diver chose between the fill in use and the one made here under a wrong clock, as both were
+   * `seen`. When either is another by now, the choice was not about it.
+   */
+  public settleAside(id: string, use: boolean, seen: { readonly here: unknown; readonly inUse: unknown }): Promise<Row | undefined> {
     return this.transaction("readwrite", async (tx) => {
       const row = await this.row(tx, "cylinder", id);
-      if (row?.aside === undefined) return;
+      if (row?.aside === undefined || JSON.stringify(row.aside) !== JSON.stringify(seen.here) || fillOf(row) !== JSON.stringify(seen.inUse)) throw new FillChanged();
       const { aside, ...rest } = row;
       this.put(tx, { ...rest, revision: row.revision + 1 });
       if (use) await this.change(tx, { kind: "cylinder", id, values: { fill: aside } });
+      return this.row(tx, "cylinder", id);
     });
   }
 

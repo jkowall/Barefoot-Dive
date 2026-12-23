@@ -50,11 +50,22 @@ const cave: CavePlanInput = {
 
 export const ocPlan = (title = "Wreck"): SavedPlanDraft => draftOf(title, openWater);
 export const ccrPlan = (title = "Wall"): SavedPlanDraft => draftOf(title, closed);
-export function cavePlan(title = "Cave"): SavedPlanDraft {
-  const calculated = calculateCavePlan(cave);
+const closedCave: CavePlanInput = {
+  mode: "ccr", reserve: { kind: "custom", reserveVolumeL: liters(500) },
+  dive: {
+    ...closed, depthM: meters(30), bottomTimeSeconds: seconds(300), bailoutGases: [{ ...AIR, id: "bo", name: "Bailout air", role: "bailout", cylinderId: "bailout" }],
+    diluent: { ...AIR, id: "dil", role: "diluent", cylinderId: "diluent" },
+    cylinders: [{ id: "diluent", name: "Diluent", waterVolumeL: liters(3), workingPressureBar: barGauge(200), currentPressureBar: barGauge(200), gas: { ...AIR, id: "dil", role: "diluent" }, maximumPPO2: barAbsolute(1.4), revision: 1 }, { id: "bailout", name: "Bailout", waterVolumeL: liters(11), workingPressureBar: barGauge(200), currentPressureBar: barGauge(200), gas: { ...AIR, id: "bo", name: "Bailout air", role: "bailout" }, maximumPPO2: barAbsolute(1.6), revision: 1 }],
+  },
+  route: [{ id: "in", startDepthM: meters(10), endDepthM: meters(30), durationSeconds: seconds(300), distanceM: meters(60), propulsion: "fins", accessibleCylinderIds: ["diluent", "bailout"] }],
+};
+function caveDraftOf(title: string, input: CavePlanInput): SavedPlanDraft {
+  const calculated = calculateCavePlan(input);
   if (!calculated.ok) throw new Error(calculated.errors.map((item) => `${item.code} ${item.message}`).join(", "));
-  return { title, normalizedInputSnapshot: cave.dive, calculatedPlan: calculated.value.base, warnings: calculated.warnings, caveInputSnapshot: cave, caveResultSnapshot: calculated.value };
+  return { title, normalizedInputSnapshot: input.dive, calculatedPlan: calculated.value.base, warnings: calculated.warnings, caveInputSnapshot: input, caveResultSnapshot: calculated.value };
 }
+export const cavePlan = (title = "Cave"): SavedPlanDraft => caveDraftOf(title, cave);
+export const ccrCavePlan = (title = "Sump"): SavedPlanDraft => caveDraftOf(title, closedCave);
 
 /** Numbers that look random and are the same on every run. */
 export function seeded(seed: number): (below: number) => number {

@@ -53,9 +53,13 @@ export class Device {
   public readonly sent: PushedChange[] = [];
   constructor(private readonly world: World, private readonly storage: MemoryStorage, private readonly factory: IDBFactory, public accountId: string, public cookie: string) {}
 
-  public async open(): Promise<void> {
+  public async open(): Promise<void> { this.library = await this.tab(); }
+  /** Another tab of this browser, which this one does not hear of. */
+  public async tab(): Promise<Library> {
     const now = () => this.world.now + this.skew;
-    this.library = await openLibrary({ storage: this.storage, factory: this.factory, now, clock: () => new Date(now()).toISOString(), channel: () => undefined });
+    const library = await openLibrary({ storage: this.storage, factory: this.factory, now, clock: () => new Date(now()).toISOString(), channel: () => undefined });
+    library.tellsOfSync((await library.database!.overview()).state !== undefined);
+    return library;
   }
   public async sync(options: { readonly replace?: boolean; readonly stopped?: () => boolean } = {}): Promise<SyncResult["kind"]> {
     await this.library.settled();

@@ -7,7 +7,7 @@
 import { storageOptions } from "./adapter";
 import { diagnostic, isObject, readJson } from "./codec";
 import { DeletesEverywhere, FillChanged, RecordDatabase, RecordGone, type LegacyRecord, type Operation, type RecordKey, type TakenOver } from "./database";
-import { SETTINGS_ID, stamped, changedValues, cylinderOf, isOutdated, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, type Row } from "./fields";
+import { SETTINGS_ID, stamped, changedValues, cylinderOf, isOutdated, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, versionOf, type Row } from "./fields";
 import { unknownTime } from "./hlc";
 import type { UnitPreferences } from "./preferences";
 import { SAVED_PLANS_KEY, createSavedPlansStore, type SavedPlansStore } from "./savedPlans";
@@ -30,6 +30,8 @@ export type LibraryEvent =
   | { readonly kind: "arrived"; readonly cylinders: ReadonlyMap<string, TankRecord>; /** Not shown any more, since another device has a later version that cannot be used here. No plan may go on with them. */ readonly hidden?: ReadonlySet<string> }
   /** A change made here could not be stored. */
   | { readonly kind: "failed"; readonly message: string }
+  /** The diver has to know this of the records. */
+  | { readonly kind: "notice"; readonly message: string }
   /** Another tab started or changed syncing on this device. */
   | { readonly kind: "sync" }
   | { readonly kind: "written"; readonly keys: readonly RecordKey[] };
@@ -53,6 +55,8 @@ export type Library = {
   readonly notices: readonly string[];
   /** Fills made here under a clock that was ahead, where another device changed the cylinder too. */
   readonly asides: () => readonly Aside[];
+  /** The diver chose between the two fills of one of those. A plan that uses the cylinder goes on with the choice, as after any change made here. */
+  readonly settleAside: (aside: Aside, use: boolean) => Promise<void>;
   /** Records of which only a part is here, so that no screen shows them. */
   readonly partial: () => number;
   /** Whether the screens say that a deletion reaches the other devices. While they do not and it would, none is made. */
@@ -62,7 +66,7 @@ export type Library = {
   readonly close: () => void;
 };
 
-export type Aside = { readonly id: string; readonly name: string; /** Made here, not in use. */ readonly here: Fill; readonly inUse: Fill };
+export type Aside = { readonly id: string; readonly name: string; /** Made here, not in use. */ readonly here: Fill; readonly inUse: TankRecord };
 export type Fill = Pick<TankRecord, "waterVolumeL" | "workingPressureBar" | "gas" | "maximumPPO2" | "currentPressureBar" | "minimumPressureBar">;
 
 const isPreferences = (value: unknown): value is Partial<UnitPreferences> => isObject(value);
@@ -104,6 +108,7 @@ function localLibrary(given: StorageOptions, notices: readonly string[] = []): L
     reconcile: async () => undefined,
     notices,
     asides: () => [],
+    settleAside: async () => undefined,
     partial: () => 0,
     tellsOfSync: () => undefined,
     settled: async () => undefined,
@@ -141,6 +146,9 @@ function readLegacy(storage: StorageLike): Legacy {
     errors: { ...(cylinders.ok ? {} : { cylinders: cylinders.error }), ...(plans.ok ? {} : { plans: plans.error }) },
   };
 }
+
+/** The old keys as they are, to tell later whether a tab with an older version wrote them since. */
+const legacyTexts = (storage: StorageLike): string => JSON.stringify(RECORD_KEYS.map((key) => storage.getItem(key)));
 
 /** Freezes a plan through and through, so that it can be handed out without a copy. */
 function frozen<T>(value: T): T {
@@ -220,6 +228,8 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   /** Why nothing can be stored or read any more. A cylinder may be another by now, so none is shown then. */
   let broken: string | undefined;
   const said: string[] = [];
+  /** The old keys as they were when they were last taken over. */
+  let texts = "";
   const begun = await oneAtATime(async (): Promise<{ readonly database: RecordDatabase; readonly taken: TakenOver } | undefined> => {
     let database: RecordDatabase;
     try {
@@ -260,6 +270,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       const moving: Mark = { state: "moving", generation: crypto.randomUUID(), at: new Date((options.now ?? Date.now)()).toISOString() };
       // Before the records move, so that no database is ever ahead of a mark that could not be written.
       if (generation === undefined) storage.setItem(MOVED_KEY, markText(moving));
+      texts = legacyTexts(storage);
       const taken = await database.takeOver(readLegacy(storage).records, moving.generation, anew);
       if (mark?.state !== "moved" || mark.generation !== taken.generation) {
         // Left at "moving" it names this database all the same, and the next start tries again.
@@ -285,7 +296,8 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   });
   if (begun === undefined) return localLibrary(stores, said);
   const { database, taken } = begun;
-  const legacy = readLegacy(storage);
+  if (taken.restored && !options.restore) said.push("The old copy of the records that you chose is in use. What was changed since it was made is not in it, so check every pressure and gas before you use it.");
+  let legacy = readLegacy(storage);
 
   /** The records as they are stored. */
   const rows = new Map<string, Row>();
@@ -337,7 +349,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       const path = pathOf(kind, id);
       const row = stored[index];
       const was = kind === "cylinder" ? shown.cylinders.get(id) : undefined;
-      if (was !== undefined && row?.revision !== rows.get(path)?.revision) before.set(id, was);
+      if (was !== undefined && versionOf(row) !== versionOf(rows.get(path))) before.set(id, was);
       if (row === undefined) rows.delete(path);
       else rows.set(path, row);
       readInto(shown, kind, id);
@@ -377,14 +389,35 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   const takeMissed = async (): Promise<void> => {
     const now = await database.token();
     if (now === token) return;
-    const stored = await database.revisions();
-    const missed = [...new Set([...rows.keys(), ...stored.keys()])].filter((path) => rows.get(path)?.revision !== stored.get(path)?.revision);
+    const stored = await database.versions();
+    const missed = [...new Set([...rows.keys(), ...stored.keys()])].filter((path) => versionOf(rows.get(path)) !== stored.get(path)?.version);
     if (missed.length > 0) await take(missed.map((path): RecordKey => { const row = rows.get(path); return stored.get(path)?.key ?? [row!.kind, row!.id]; }));
     token = now;
   };
+  const nameOf = ([kind, id]: RecordKey): string => (kind === "settings" ? "the unit settings" : `“${(kind === "cylinder" ? shown.cylinders.get(id)?.name : shown.plans.get(id)?.title) ?? "a record"}”`);
+  const conflictNotice = (conflicts: readonly RecordKey[]): string => `An older version of Planner in another tab changed ${[...new Set(conflicts.map(nameOf))].join(", ")} after it was changed here. What was changed here was kept. Close the older tab, and check the values before you use them.`;
+  /** Takes over what a tab that still runs an older version stored since. It writes only the old keys, and tells nobody. */
+  const takeOlder = async (): Promise<void> => {
+    const now = legacyTexts(storage);
+    if (now === texts) return;
+    legacy = readLegacy(storage);
+    const { changed, conflicts } = await database.takeOver(legacy.records, taken.generation);
+    texts = now;
+    if (changed.length > 0) {
+      tell(changed);
+      await take(changed);
+    }
+    if (conflicts.length === 0) return;
+    // Until the app listens, it goes with what is said of the opening.
+    if (listeners.size === 0) said.push(conflictNotice(conflicts));
+    else emit({ kind: "notice", message: conflictNotice(conflicts) });
+  };
   const reconcile = (): Promise<void> => next(async () => {
     if (broken !== undefined) return;
-    try { await takeMissed(); } catch { cannotRead(); }
+    try {
+      await takeOlder();
+      await takeMissed();
+    } catch { cannotRead(); }
   });
   // Before the first read, so that nothing another tab stores falls between the two.
   channel?.addEventListener("message", (event: MessageEvent<unknown>) => {
@@ -393,9 +426,12 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   });
   // A tab the browser put to sleep hears nothing.
   const onReturn = () => { if (document.visibilityState === "visible") void reconcile(); };
+  // Sent to every other tab when one writes there, and only a tab with an older version does.
+  const onStorage = ({ key }: StorageEvent) => { if (key !== null && RECORD_KEYS.includes(key)) void reconcile(); };
   if (typeof document !== "undefined") {
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("pageshow", onReturn);
+    window.addEventListener("storage", onStorage);
   }
   const close = (): void => {
     closed = true;
@@ -403,6 +439,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("pageshow", onReturn);
+      window.removeEventListener("storage", onStorage);
     }
     channel?.close();
     database.close();
@@ -416,6 +453,10 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     throw error;
   }
   if (taken.changed.length > 0) tell(taken.changed);
+  // The screens show it from here on. Where this fails, the next start says it once more.
+  if (taken.restored) await database.restoredShown().catch(() => undefined);
+  // An older tab may have written between the move and the first moment this one could hear of it.
+  if (legacyTexts(storage) !== texts) await reconcile();
 
   /** Whether the diver was told that a deletion reaches the other devices. */
   let told = false;
@@ -464,8 +505,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   };
   const refusal = (key: string): StorageResult<never> | undefined => (broken === undefined ? undefined : unreadable(diagnostic("STORAGE_UNAVAILABLE", key, broken)));
 
-  const nameOf = ([kind, id]: RecordKey): string => (kind === "settings" ? "the unit settings" : `“${(kind === "cylinder" ? shown.cylinders.get(id)?.name : shown.plans.get(id)?.title) ?? "a record"}”`);
-  const notices = taken.conflicts.length === 0 ? said : [...said, `An older version of Planner in another tab changed ${[...new Set(taken.conflicts.map(nameOf))].join(", ")} after it was changed here. What was changed here was kept. Close the older tab, and check the values before you use them.`];
+  const notices = taken.conflicts.length === 0 ? said : [...said, conflictNotice(taken.conflicts)];
 
   /** An old key that cannot be read counts only while the database has nothing of its kind. */
   const lost = (kind: "cylinder" | "savedPlan", error: StorageDiagnostic | undefined) => ([...rows.values()].some((row) => row.kind === kind) ? undefined : error);
@@ -565,6 +605,19 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     asides: () => [...rows.values()].flatMap((row) => {
       const inUse = shown.cylinders.get(row.id);
       return row.kind !== "cylinder" || row.aside === undefined || inUse === undefined ? [] : [{ id: row.id, name: inUse.name, here: row.aside as Fill, inUse }];
+    }),
+    settleAside: ({ id, here, inUse }, use) => next(async () => {
+      if (broken !== undefined) return;
+      const keys: RecordKey[] = [["cylinder", id]];
+      try {
+        const stored = await database.settleAside(id, use, { here, inUse: cylinderValues(inUse).fill });
+        tell(keys);
+        keep(keys, [stored]);
+        emit({ kind: "written", keys });
+      } catch (error) {
+        try { await takeMissed(); } catch { return cannotRead(); }
+        emit({ kind: "failed", message: error instanceof FillChanged ? `${error.message} Your choice was not saved. Look at the values again.` : "Your choice was not saved. Reload this page and try again." });
+      }
     }),
     partial: () => [...rows.values()].filter((row) => row.deleted === undefined && !isOutdated(row) && (row.kind === "cylinder" ? !shown.cylinders.has(row.id)
       : row.kind === "savedPlan" ? !shown.plans.has(row.id) : row.kind === "savedPlanState" && !rows.has(pathOf("savedPlan", row.id)))).length,

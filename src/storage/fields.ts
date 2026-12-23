@@ -30,6 +30,8 @@ export type Row = {
    * Tools tell by it that a cylinder changed. It is not synced and orders nothing.
    */
   readonly revision: number;
+  /** Which row with this name this is. One that was taken away and came back counts from the start again, and is another. */
+  readonly born?: string;
   /**
    * The latest fill from another device that lost against one made here that is not sent yet. It
    * counts only when that one turns out to have been made under a clock that was ahead.
@@ -96,7 +98,7 @@ export function mergeRow(row: Row | undefined, version: { readonly kind: RecordK
   const { kind, id } = version;
   if (version.deleted !== undefined) {
     if (row?.deleted !== undefined && row.deleted <= version.deleted) return row;
-    return { kind, id, fields: {}, deleted: version.deleted, revision: (row?.revision ?? 0) + 1 };
+    return { kind, id, fields: {}, deleted: version.deleted, revision: (row?.revision ?? 0) + 1, ...(row?.born === undefined ? {} : { born: row.born }) };
   }
   if (row === undefined) return { kind, id, fields: version.fields, revision: 1 };
   if (row.deleted !== undefined) return row;
@@ -148,6 +150,9 @@ export function stamped(values: Values, stamp: string): Fields {
 export function changedValues(current: Values, next: Values): Values {
   return Object.fromEntries(Object.entries(next).filter(([name, value]) => !Object.hasOwn(current, name) || !sameValue(current[name], value)));
 }
+
+/** Differs between any two states of a row that the screens show differently. */
+export const versionOf = (row: Row | undefined): string | undefined => (row === undefined ? undefined : `${row.born ?? ""} ${row.revision}`);
 
 export const valueOf = (row: Row | undefined, name: string): unknown => (row !== undefined && Object.hasOwn(row.fields, name) ? row.fields[name].x : undefined);
 

@@ -19,7 +19,7 @@ function start(restore: boolean): void {
       const lost = error instanceof RecordsLost;
       const message = lost
         ? `This browser no longer has your latest saved cylinders, plans, and unit settings, or cannot tell whether it has them. An old copy ${error.movedAt === "" ? "from before an update" : `from ${new Date(error.movedAt).toLocaleString()}`} is left. What was saved, changed, or deleted since then may not be in it, so check every pressure and gas before you use it.`
-        : `Saved cylinders, plans, and unit settings could not be opened. They were not changed. Reload this page to try again. ${error instanceof Error ? error.message : ""}`.trim();
+        : `Saved cylinders, plans, and unit settings could not be opened. ${restore ? "The old copy may be in use already, so check every pressure and gas once they open." : "They were not changed."} Reload this page to try again. ${error instanceof Error ? error.message : ""}`.trim();
       root.render(<StrictMode><App key="closed" libraryError={message} {...(lost ? { onRestore: () => start(true) } : {})} /></StrictMode>);
     },
   );

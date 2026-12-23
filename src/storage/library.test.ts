@@ -1,11 +1,12 @@
 import { IDBFactory } from "fake-indexeddb";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { barGauge, fraction, liters } from "../domain/units";
+import { RecordDatabase } from "./database";
 import { savedPlanIssues } from "./planShape";
 import { MOVED_KEY, PREFERENCES_KEY, RecordsLost, openLibrary, type Library, type LibraryEvent } from "./library";
 import { SAVED_PLANS_KEY, SavedPlansStore } from "./savedPlans";
 import { TANK_BANK_KEY, TankBankStore } from "./tankBank";
-import { MemoryStorage, cavePlan, ccrPlan, ocPlan, tank } from "./testing/fixtures";
+import { MemoryStorage, cavePlan, ccrCavePlan, ccrPlan, ocPlan, tank } from "./testing/fixtures";
 import type { StorageResult } from "./types";
 
 let storage: MemoryStorage;
@@ -107,6 +108,29 @@ describe("the move from localStorage", () => {
     }
   });
 
+  it("takes over what an older tab writes while this one is open, before a new plan can use the value from before", async () => {
+    const { tanks } = older();
+    const [record, other] = [value(tanks.create(tank())), value(tanks.create(tank("Other")))];
+    const library = await open();
+    const events = heard(library);
+    value(tanks.edit(record.id, { currentPressureBar: barGauge(65) }));
+    const added = value(tanks.create(tank("New there")));
+    await library.reconcile();
+    expect(value(library.tankBank.get(record.id))?.currentPressureBar).toBe(65);
+    expect(value(library.tankBank.get(added.id))?.name).toBe("New there");
+    // A plan on screen keeps what it was made with, as after any other tab's change.
+    expect(events).toMatchObject([{ kind: "arrived", cylinders: new Map([[record.id, expect.objectContaining({ currentPressureBar: 200 })]]) }]);
+    // Nothing is taken twice, and a value changed here since stays.
+    await library.reconcile();
+    expect(events).toHaveLength(1);
+    value(library.tankBank.edit(other.id, { currentPressureBar: barGauge(100) }));
+    await library.settled();
+    value(tanks.edit(other.id, { currentPressureBar: barGauge(220) }));
+    await library.reconcile();
+    expect(value(library.tankBank.get(other.id))?.currentPressureBar).toBe(100);
+    expect(events.at(-1)).toEqual({ kind: "notice", message: expect.stringContaining("“Other”") });
+  });
+
   it("takes a unit set back to the default in an older tab, and none that was never chosen", async () => {
     storage.setItem(PREFERENCES_KEY, JSON.stringify({ depth: "metric", pressure: "psi", cylinderCapacity: "imperial" }));
     let library = await open();
@@ -197,6 +221,22 @@ describe("the move from localStorage", () => {
     opened.push(library);
     expect(value(library.tankBank.get(record.id))?.currentPressureBar).toBe(65);
     expect(library.notices).toEqual([expect.stringContaining("latest records after all")]);
+  });
+
+  it("says that the old copy is in use when it could not be shown after the diver chose it", async () => {
+    const { tanks } = older();
+    const record = value(tanks.create(tank()));
+    (await open()).close();
+    storage.setItem(MOVED_KEY, storage.getItem(MOVED_KEY)!.replace(/^moved \S+/, "moved another"));
+    const rows = vi.spyOn(RecordDatabase.prototype, "rows").mockRejectedValueOnce(new Error("The database refused a request."));
+    await expect(openLibrary({ storage, factory, now: () => now, restore: true })).rejects.toThrow("refused");
+    rows.mockRestore();
+    let library = await open();
+    expect(value(library.tankBank.get(record.id))?.currentPressureBar).toBe(200);
+    expect(library.notices).toEqual([expect.stringContaining("The old copy of the records that you chose is in use")]);
+    library.close();
+    library = await open();
+    expect(library.notices).toEqual([]);
   });
 
   it("says so when the move cannot be noted, and that the old copy may be old when there is no note", async () => {
@@ -386,7 +426,7 @@ describe("records in the database", () => {
     const made = value(library.tankBank.create(tank()));
     expect(await library.tankBank.stored()).toBe(true);
     library.database!.write = () => Promise.reject(new Error("gone"));
-    library.database!.revisions = () => Promise.reject(new Error("gone"));
+    library.database!.versions = () => Promise.reject(new Error("gone"));
     value(library.tankBank.edit(made.id, { name: "Lost" }));
     value(library.savedPlans.create(ocPlan()));
     await library.settled();
@@ -592,6 +632,21 @@ describe("the check of a plan from another device", () => {
     expect(without((copy) => { copy.caveResultSnapshot.exitTimeline[0].accessibleCylinderIds = ["unknown"]; })).toEqual(["caveInputSnapshot"]);
     expect(without((copy) => { copy.caveResultSnapshot.gasLedger = []; })).toEqual(["caveInputSnapshot"]);
     expect(without((copy) => { copy.caveResultSnapshot.exitTimeline = [{}]; })).toEqual(["caveResultSnapshot"]);
+  });
+
+  it("passes a real CCR cave plan, and not one whose bailout does not fit it", () => {
+    const record = JSON.parse(JSON.stringify(value(older().plans.create(ccrCavePlan())))) as Record<string, unknown>;
+    expect(savedPlanIssues(record)).toEqual([]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const after = (change: (result: any) => void) => {
+      const copy = structuredClone(record);
+      change(copy.caveResultSnapshot);
+      return savedPlanIssues(copy);
+    };
+    expect(after((result) => { result.scenarios[0].plan.summary.ttsSeconds = 0; })).toEqual(["caveResultSnapshot"]);
+    expect(after((result) => { result.gasLedger = []; })).toEqual(["caveResultSnapshot"]);
+    expect(after((result) => { result.gasLedger[0].gasId = "unknown"; })).toEqual(["caveResultSnapshot"]);
+    expect(after((result) => { result.gasLedger[0].totalUsedL = 1; })).toEqual(["caveResultSnapshot"]);
   });
 
   it("passes a gas whose own name looks like a setpoint", () => {
