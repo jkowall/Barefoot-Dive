@@ -38,7 +38,7 @@ Planner, Choptima, and Blender each have their own Worker, session cookie, and s
 | Method and path | What it does |
 | --- | --- |
 | `GET /api/health` | `{ ok, accounts, sync, providers }`: whether each switch is on, and which providers are set up. The app offers only those |
-| `GET /api/auth/google/start`, `GET /api/auth/apple/start` | Redirects to the provider. `?link=1&session=<id>` links the provider to the signed-in account instead of signing in, when `id` is the session the browser carries |
+| `GET /api/auth/google/start`, `GET /api/auth/apple/start` | Redirects to the provider. `?link=1&session=<id>` links the provider to the signed-in account instead of signing in, when `id` is the session the browser carries. `?confirm=1&session=<id>` signs in again to that session's account ([A recent sign-in](#a-recent-sign-in)) |
 | `GET /api/auth/google/callback` | Google returns here with a code |
 | `POST /api/auth/apple/callback` | Apple posts its ID token here (`response_mode=form_post`) |
 | `GET /api/auth/session` | `{ signedIn, sessionId, accountId, providers }`. `accountId` is the account's random ID, which the sync client names in every call |
@@ -49,13 +49,21 @@ Planner, Choptima, and Blender each have their own Worker, session cookie, and s
 | `DELETE /api/account` | Deletes the account for all three Barefoot apps: its identities, its sessions, and every app's synced record versions |
 | `POST /api/sync` | Pushes a device's changes and pulls other devices' changes after a cursor |
 
-A callback ends with a 303 back to the app at `/?account=<outcome>`, where the outcome is one of `signed-in`, `linked`, `cancelled`, `expired`, `failed`, `uncertain`, `identity-in-use`, `provider-already-linked`, `signed-out`, `session-changed`, or `rate-limited`.
+A callback ends with a 303 back to the app at `/?account=<outcome>`, where the outcome is one of `signed-in`, `linked`, `confirmed`, `confirm-other`, `cancelled`, `expired`, `failed`, `uncertain`, `identity-in-use`, `provider-already-linked`, `signed-out`, `session-changed`, or `rate-limited`.
 
-A start is a full-page navigation, so it never answers with JSON either. A start that cannot go to the provider sends the browser back the same way: `unavailable` when the provider is not configured, `rate-limited` past the limit, `signed-out` for a link with no session, and `session-changed` for a link that names no session or another than the cookie carries. A refused start stores no transaction. It leaves the transaction cookie alone, because that may belong to a sign-in another tab has under way (see "Cookies are never cleared" below).
+A start is a full-page navigation, so it never answers with JSON either. A start that cannot go to the provider sends the browser back the same way: `unavailable` when the provider is not configured, `rate-limited` past the limit, `signed-out` for a link with no session, and `session-changed` for a link that names no session or another than the cookie carries, and `confirm-first` for a link without a recent sign-in. A refused start stores no transaction. It leaves the transaction cookie alone, because that may belong to a sign-in another tab has under way (see "Cookies are never cleared" below).
 
 Starts and callbacks send the browser back whatever goes wrong, so a person never lands on a page of JSON. While `AUTH_ENABLED` is off they go to `/?account=unavailable`, on the address the browser is on, and every other account endpoint answers 503. When something fails unexpectedly, the outcome says what is known: `failed` when the failure came before the account was touched, so nothing changed, and `uncertain` when it came while the sign-in or link was being stored. A database write can be stored although its answer was lost, so the app then says that the result is not known and shows the account as the server now reports it.
 
 Every write that ends or changes a session or the account (sign-out, ending a session, unlinking, deleting the account) carries the `X-Planner-Session` header: the session ID the app showed when the person chose the action. When the cookie now carries another session, as after another tab signed in to another account, the Worker refuses the write with 409 `session-changed` and changes nothing; the app reads the account again and asks for the action, and for a deletion its confirmation, again. A link is a navigation, which cannot carry a header, so its start names the session in the `session` query parameter under the same rule. A sign-out with no session needs no header. With no session, the other writes answer 401 before the header is read.
+
+### A recent sign-in
+
+Linking a sign-in method and deleting the account need a sign-in from the last ten minutes (`FRESH_SIGN_IN_MS` in `worker/sessions.ts`), by the session's `created_at`. Without one, a link start ends as `confirm-first`, `DELETE /api/account` answers 403 `confirm-first`, nothing changes, and the app offers "Sign in again first". `GET /api/auth/session` says in `confirmed` whether the sign-in is recent enough.
+
+A start with `?confirm=1&session=<id>` is an ordinary trip to the provider, with the same checks as a sign-in. When the identity that comes back is linked to that session's account, a new session takes the old one's place and the outcome is `confirmed`; the person then chooses the action again. Any other identity ends as `confirm-other`, changes nothing, and never makes an account. The transaction names the session by a hash at the start of its `state`, so nothing in Choptima's tables had to change, and a Worker without this rule takes it for an ordinary sign-in.
+
+A link checks at its start, and its answer is due within ten minutes of that. Unlinking and ending a session need no recent sign-in. The provider decides whether it asks for a password: where the person is still signed in to Google or Apple, confirming can be a tap or two.
 
 The app reads an account in two requests, `GET /api/auth/session` and then `GET /api/account/sessions`, and another tab can replace the cookie between them. The app shows the two together only when the list's current session is the session the first answer named. Otherwise it shows neither, says that the sign-in changed, and offers to read again. A session time past the range of a JavaScript Date is an answer the app cannot read, and an answer whose body has not arrived in full within the app's 10 second limit counts as no answer.
 

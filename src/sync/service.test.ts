@@ -50,7 +50,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     session: () => {
       world.sessions += 1;
       if (world.session !== undefined) return Promise.resolve(world.session);
-      return ok(world.account === undefined ? { signedIn: false } : { signedIn: true, sessionId: "s", accountId: world.account, providers: [] });
+      return ok(world.account === undefined ? { signedIn: false } : { signedIn: true, sessionId: "s", accountId: world.account, confirmed: true, providers: [] });
     },
     exclusive,
     changed: () => Promise.resolve(),
