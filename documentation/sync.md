@@ -1,6 +1,6 @@
 # Sync and stored records
 
-Sync copies a diver's cylinders, saved plans, and unit choices between their devices through the account. It is switched off (`SYNC_ENABLED` in `wrangler.jsonc`). The Worker's side is in [backend.md](backend.md#sync-transport); this file covers the device. Sync is not a backup: a deletion reaches every device and the server.
+Sync copies a diver's cylinders, saved plans, and unit choices between their devices through the account. `SYNC_ENABLED` in `wrangler.jsonc` switches it on and off. The Worker's side is in [backend.md](backend.md#sync-transport); this file covers the device. Sync is not a backup: a deletion reaches every device and the server.
 
 ## What syncs
 

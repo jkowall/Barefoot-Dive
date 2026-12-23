@@ -499,7 +499,7 @@ test("deleting the account asks first, with no primary button and the focus on C
   const account = await openAccount(page);
   await account.getByRole("button", { name: "Delete the account" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete the account for all three apps?" });
-  await expect(dialog).toContainText("for Planner, Choptima, and Blender: its sign-in methods, all its sessions, and every record that any of the three apps synced to it. It cannot be undone.");
+  await expect(dialog).toContainText("for Planner, Choptima, and Blender: its sign-in methods, all its sessions, every record that any of the three apps synced to it, and any email address and shared settings it holds. It cannot be undone.");
   await expect(dialog).toContainText("Records on this device stay as they are.");
   await expect(dialog.locator(".bf-button--primary")).toHaveCount(0);
   await expect(dialog.locator("[data-dialog-cancel]")).toBeFocused();

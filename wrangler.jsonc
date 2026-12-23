@@ -40,11 +40,12 @@
     { "name": "SYNC_LIMITER", "namespace_id": "1006", "simple": { "limit": 60, "period": 60 } }
   ],
   // Public configuration only. The Google client secret is set with `wrangler secret put`.
-  // GOOGLE_CLIENT_ID joins these once the owner has created the web client for this app.
+  // The Google client is Planner's own, "Planner web", in the Google Cloud project the Barefoot apps share.
   "vars": {
     "APP_ORIGIN": "https://planner.barefootdive.app",
-    "AUTH_ENABLED": "false",
-    "SYNC_ENABLED": "false",
+    "AUTH_ENABLED": "true",
+    "SYNC_ENABLED": "true",
+    "GOOGLE_CLIENT_ID": "358454280641-qncrsvqkjt6kc18hfas1m0doqkefr7ca.apps.googleusercontent.com",
     "APPLE_SERVICES_ID": "com.trimixblender.barefootplanner.web"
   },
   // Invocation logs are off: they would record request URLs, and a Google callback URL carries

@@ -1,6 +1,6 @@
 # Web deployment
 
-Barefoot Planner is deployed as a Cloudflare Worker that serves the generated `dist/` bundle and answers `/api/*`. Calculations, Tank Bank records, and saved plans stay in the browser: the API is for sign-in and sync, which are switched off ([backend.md](backend.md)).
+Barefoot Planner is deployed as a Cloudflare Worker that serves the generated `dist/` bundle and answers `/api/*`. Calculations, Tank Bank records, and saved plans stay in the browser unless the diver signs in, which starts syncing ([backend.md](backend.md)).
 
 ## Repository configuration
 
@@ -20,7 +20,7 @@ Cloudflare owns the deployment credential and connects directly to the GitHub re
 | Production branch | `main` |
 | Root directory | `/` |
 | Build command | `npm run check` |
-| Deploy command | `npx wrangler deploy` |
+| Deploy command | `npx wrangler d1 migrations apply barefoot --remote && npx wrangler deploy` |
 | Non-production deploy command | `npx wrangler versions upload` |
 
 A successful Cloudflare build from `main` promotes the resulting Worker version. Other branches upload versions but do not replace production. They get no address of their own, because every version binds the live database. No Cloudflare token, account identifier, or application secret belongs in the repository or client bundle.

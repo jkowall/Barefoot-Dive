@@ -1,0 +1,8 @@
+/* The privacy page. It is a static document, so it does not load the app's styles. */
+:root { color-scheme: dark; }
+body { margin: 0; background: #131615; color: #f5f2ea; font: 1.0625rem/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 44rem; margin: 0 auto; padding: 32px 16px 64px; }
+a { color: #fde0b0; }
+h1, h2 { line-height: 1.2; }
+section { margin-top: 32px; }
+li { margin-top: 8px; }

@@ -41,6 +41,8 @@ const projectLinks = [
   { label: "Changelog", href: "https://github.com/jkowall/Barefoot-Planner/blob/main/CHANGELOG.md" },
   { label: "Roadmap", href: "https://github.com/jkowall/Barefoot-Planner/blob/main/ROADMAP.md" },
   { label: "Validation notes", href: "https://github.com/jkowall/Barefoot-Planner/blob/main/documentation/reference-validation.md" },
+  // In full, so that the iOS and Android apps open the website's page.
+  { label: "Privacy", href: "https://planner.barefootdive.app/privacy/" },
   { label: "Apache 2.0 license", href: "https://github.com/jkowall/Barefoot-Planner/blob/main/LICENSE" },
   { label: "Report an issue", href: "https://github.com/jkowall/Barefoot-Planner/issues/new" },
 ] as const;

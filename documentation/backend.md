@@ -2,7 +2,7 @@
 
 The Worker in `worker/` answers `/api/*`. It holds Google sign-in and Sign in with Apple, sessions, account linking and deletion, and a sync transport that stores record versions. It is a port of Barefoot Choptima's Worker, changed where Planner differs.
 
-**Everything here is switched off.** `AUTH_ENABLED` and `SYNC_ENABLED` in `wrangler.jsonc` are `"false"`. While one is off, its endpoints answer 503, except that sign-in starts and callbacks send the browser back to the app (303). The device's side of sync is in [sync.md](sync.md). Calculations never use this Worker, and nothing here is a backup.
+`AUTH_ENABLED` and `SYNC_ENABLED` in `wrangler.jsonc` switch sign-in and sync on; `"false"` and a deploy switch one off again. While one is off, its endpoints answer 503, except that sign-in starts and callbacks send the browser back to the app (303). The device's side of sync is in [sync.md](sync.md). Calculations never use this Worker, and nothing here is a backup.
 
 The website asks `GET /api/health` once as it opens. While accounts are off, or nothing answers, the profile menu has no account row. When they are on, the row opens the Account dialog (`src/app/AccountDialog.tsx`, `src/auth/`): sign-in, linking and unlinking, sessions, sign-out, and account deletion. The app remembers in `barefoot-dive:accounts-on` that accounts were on, so the row stays while offline. The native apps have no sign-in and never ask.
 
@@ -69,7 +69,7 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 
 ## Trust boundary
 
-- **What the account holds.** A random user ID, the provider and subject ID of each linked sign-in, sessions, and the record versions each app synced. No name, email address, or profile: Google is asked only for `openid`, and Apple for no scope.
+- **What the account holds.** A random user ID, the provider and subject ID of each linked sign-in, sessions, and the record versions each app synced. Planner adds no name, email address, or profile: Google is asked only for `openid`, and Apple for no scope. Choptima and Blender can add an email address to a linked sign-in, email choices, and shared settings. Planner reads and writes none of these, and deleting the account deletes them too.
 - **Sign-in transactions.** Each start stores a single-use row with a random `state`, a random `nonce`, and for Google a PKCE verifier. The browser holds a random value in `__Host-planner_oauth` (Secure, HttpOnly, SameSite=None because Apple returns with a cross-site POST), and D1 stores only its SHA-256 hash, taken with this app's name. A callback must carry that cookie and the matching `state`, for the same provider, within ten minutes, once: the row is taken by a single delete that returns it, so two racing callbacks cannot both use it. The provider and `state` are checked before anything is deleted (for Apple, after its form is read, because the `state` is in it). A callback refused before that point, by the rate limit, by its form, or because its `state` is not the one the cookie's transaction holds, uses nothing up: the cookie may name a newer sign-in from another tab, which can still complete. The cookie holds one transaction, so of two sign-ins started in one browser only the newer can complete, and the older one's callback ends as `failed` or `expired`. A link records the session that started it, and is dropped if that session has ended by the time the provider answers.
 - **ID tokens.** Verified in `worker/idToken.ts`: RS256 only (refuses `none` and any other algorithm), a key from the provider's key set by `kid`, issuer, the configured client ID as the only audience, expiry and issue time with 60 seconds of skew, and the nonce this Worker issued. The Google token is verified even though it arrives from Google's token endpoint. Key sets are cached by their `Cache-Control` max-age and fetched again early for an unknown key ID at most once a minute. An empty key set is never cached. A provider has 5 seconds to answer.
 - **Sessions.** 32 random bytes in `__Host-planner_session` (Secure, HttpOnly, SameSite=Lax), 90 days from sign-in; D1 stores only the SHA-256 hash, taken with this app's name, so a session token of Choptima or Blender names no session here. Sign-in has never been on in Planner with another hash, so no session needs moving. A session ends when its row is deleted (sign-out, ending the session, deleting the account) or its 90 days pass.
@@ -109,9 +109,9 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 | `DB` | D1 binding | `barefoot`, shared by the three apps |
 | `AUTH_LIMITER`, `SYNC_LIMITER`, `SESSION_LIMITER` | Rate-limit bindings | Namespaces 1005, 1006, and 1007, which must be unused elsewhere in the account |
 | `APP_ORIGIN` | Variable | `https://planner.barefootdive.app`; redirect URIs derive from it |
-| `AUTH_ENABLED`, `SYNC_ENABLED` | Variables | `"false"`. `"true"` turns each on, and sync also needs sign-in on |
-| `GOOGLE_CLIENT_ID` | Variable | Not set: the owner has yet to create the web client |
-| `APPLE_SERVICES_ID` | Variable | `com.trimixblender.barefootplanner.web`, a proposed name the owner has yet to create |
+| `AUTH_ENABLED`, `SYNC_ENABLED` | Variables | `"true"`. Any other value turns each off, and sync also needs sign-in on |
+| `GOOGLE_CLIENT_ID` | Variable | Planner's own client, "Planner web", in the `barefoot-choptima` Google Cloud project. Its secret is `GOOGLE_CLIENT_SECRET`, on this Worker only |
+| `APPLE_SERVICES_ID` | Variable | `com.trimixblender.barefootplanner.web`, in Choptima's developer team and grouped with its primary App ID |
 | `GOOGLE_CLIENT_SECRET` | Secret | Set by the owner: `npx wrangler secret put GOOGLE_CLIENT_SECRET` |
 
 Sign-in works on `APP_ORIGIN` only. A branch build binds the live database too, so its code is as trusted as what runs live.

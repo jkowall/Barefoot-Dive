@@ -20,7 +20,8 @@ export const ACCOUNT = {
   unavailable: "Accounts are not available yet. The app works fully without one.",
   /** What an account is, shown whenever sign-in is offered. */
   intro: "An account is optional. One account works in all three Barefoot apps: Planner, Choptima, and Blender. You sign in once in each app.",
-  holds: "The account holds a random identifier, the ID each linked provider gives you, your sessions, and any records synced from one of the apps. It holds no name and no email address.",
+  holds: "The account holds a random identifier, the ID each linked provider gives you, your sessions, and any records synced from one of the apps. Planner asks for no name or email address. If you use the account in Choptima or Blender too, it can also hold your email address, whether you want emails, and the name, theme, and units those apps share.",
+  privacy: "How Barefoot Planner handles your data",
   recordsStay: "Signing in here does not copy, back up, or sync anything from Planner. Your saved plans and cylinders stay in this browser only, as they do without an account.",
   signIn: (provider: string) => `Sign in with ${provider}`,
   signInHint: "Opens the provider's sign-in page, then brings you back here. Planner starts fresh then, so save your work first.",
@@ -51,7 +52,7 @@ export const ACCOUNT = {
   deleteIntro: "Deleting the account deletes it for all three Barefoot apps. What is saved on your devices stays.",
   deleteButton: "Delete the account",
   confirmTitle: "Delete the account for all three apps?",
-  confirmBody: "This deletes your Barefoot account for Planner, Choptima, and Blender: its sign-in methods, all its sessions, and every record that any of the three apps synced to it. It cannot be undone. Records on this device stay as they are.",
+  confirmBody: "This deletes your Barefoot account for Planner, Choptima, and Blender: its sign-in methods, all its sessions, every record that any of the three apps synced to it, and any email address and shared settings it holds. It cannot be undone. Records on this device stay as they are.",
   confirmLabel: "Delete for all three apps",
   /** Before linking a method or deleting the account, when the last sign-in is over 10 minutes old. */
   confirmFirstTitle: "Sign in again first",
