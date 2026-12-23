@@ -6,8 +6,7 @@ import { Button, Callout } from "barefoot-design";
 import type { Library } from "../storage/library";
 import { fillDifferences, fillWords, type UnitPreferences } from "./helpers";
 import { formatTime, isComplete, type Sync } from "./sync";
-import { HELD_WORDS, SYNC, SYNC_OUTCOMES, heldGroup, refusedLine } from "./syncWords";
-import { hasSeenSyncNotice, storeSyncNoticeSeen } from "./syncNotice";
+import { HELD_WORDS, SYNC, SYNC_OUTCOMES, fullWords, heldGroup, refusedLine } from "./syncWords";
 
 export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
   readonly sync: Sync;
@@ -18,6 +17,8 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
   const { status, overview } = sync;
   const state = overview?.state;
   const held = disabled || status.running;
+  /** Another tab met another account, so this view may be out of date until the server says who is signed in. */
+  const asks = held || state?.elsewhere !== undefined;
   const deletions = overview?.unclaimedDeletions ?? [];
   return <div className="bf-account__part">
     <h3 className="bf-account__heading">{SYNC.title}</h3>
@@ -25,7 +26,7 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
       <p>{SYNC.offer}</p>
       <p>{SYNC.offerDeletes}</p>
       <OutcomeLine sync={sync} />
-      {(status.outcome !== undefined || !hasSeenSyncNotice()) && <div className="bf-account__buttons"><Button disabled={held} onClick={() => { storeSyncNoticeSeen(); sync.begin(accountId, false); }} variant="secondary">{SYNC.now}</Button></div>}
+      <div className="bf-account__buttons"><Button disabled={held} onClick={() => sync.begin(accountId, false)} variant="secondary">{SYNC.now}</Button></div>
     </> : state.accountId !== accountId ? (
       <Callout actions={<Button disabled={held} onClick={onAskReplace} variant="secondary">{SYNC.otherAdd}</Button>} title={SYNC.otherTitle} tone="caution">
         <p>{SYNC.otherBody}</p>
@@ -36,13 +37,13 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
         <div><dt>{SYNC.waiting}</dt><dd>{overview?.waiting ?? 0}</dd></div>
       </dl>
       <OutcomeLine sync={sync} />
-      {(overview?.unclaimed ?? 0) > 0 && <Callout actions={<Button disabled={held} onClick={() => sync.claim(accountId, "changes")} variant="secondary">{SYNC.unclaimedAdd}</Button>} title={SYNC.unclaimedTitle(overview!.unclaimed)} tone="caution">
+      {(overview?.unclaimed ?? 0) > 0 && <Callout actions={<Button disabled={asks} onClick={() => sync.claim(accountId, overview!.unclaimedChanges)} variant="secondary">{SYNC.unclaimedAdd}</Button>} title={SYNC.unclaimedTitle(overview!.unclaimed)} tone="caution">
         <p>{SYNC.unclaimedBody}</p>
       </Callout>}
       {deletions.length > 0 && <Callout
         actions={<>
-          <Button disabled={held} onClick={() => sync.keepDeleted(accountId, deletions)} variant="secondary">{SYNC.deletedKeep}</Button>
-          <Button disabled={held} onClick={() => sync.claim(accountId, deletions)} variant="secondary">{SYNC.deletedDelete}</Button>
+          <Button disabled={asks} onClick={() => sync.keepDeleted(accountId, deletions)} variant="secondary">{SYNC.deletedKeep}</Button>
+          <Button disabled={asks} onClick={() => sync.claim(accountId, deletions)} variant="secondary">{SYNC.deletedDelete}</Button>
         </>}
         title={SYNC.deletedTitle(deletions.length)}
         tone="caution"
@@ -59,12 +60,12 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
 }
 
 /** That a sync runs, or why the last one did not finish. Nothing after one that did: its time says so. */
-function OutcomeLine({ sync: { status } }: { readonly sync: Sync }) {
+function OutcomeLine({ sync: { status, overview } }: { readonly sync: Sync }) {
   if (status.running) return <p className="bf-field__hint" role="status">{SYNC.running}</p>;
   if (status.outcome === undefined || status.outcome === "done" || status.outcome === "stopped") return null;
   // No connection is ordinary at a dive site, so only what waits for the diver is marked.
-  const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage" || status.outcome === "clock";
-  return <Callout announce title={SYNC_OUTCOMES[status.outcome]} tone={waits ? "caution" : "info"} />;
+  const waits = status.outcome === "signed-out" || status.outcome === "other-account" || status.outcome === "storage" || status.outcome === "clock" || status.outcome === "full";
+  return <Callout announce title={status.outcome === "full" ? fullWords(overview?.waitingKinds ?? []) : SYNC_OUTCOMES[status.outcome]} tone={waits ? "caution" : "info"} />;
 }
 
 /** What did not come here and what did not go out. Shown signed in or not: the records are on this device. */

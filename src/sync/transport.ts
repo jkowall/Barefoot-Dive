@@ -31,6 +31,20 @@ export const PULL_PAGE_BYTES = 4_000_000;
 const MAX_SAVED_PLAN_BYTES = 1_000_000;
 const MAX_BODY_BYTES = 65_536;
 export const MAX_REQUEST_BYTES = 1_500_000;
+/**
+ * What one account may hold here: each version's body, and VERSION_BYTES for its row. A push with a
+ * saved plan has to stay under it. One without may pass it by SMALL_SPARE_BYTES, so that a full account
+ * still gets a cylinder's new pressure to the other devices. A deletion always goes through: its mark
+ * is counted apart, and of an account with more than MAX_ACCOUNT_MARKS the oldest are dropped.
+ */
+export const MAX_ACCOUNT_BYTES = 50_000_000;
+export const SMALL_SPARE_BYTES = 5_000_000;
+/** The last of it takes only what is in a cylinder and whether it is in use, so no name or setting can keep a new pressure out. */
+export const FILLS_ONLY_BYTES = 1_000_000;
+export const VERSION_BYTES = 512;
+export const MAX_ACCOUNT_MARKS = 20_000;
+/** What a full account still takes, in bytes: for a push with a saved plan in it, for one without, and for one that only says what is in cylinders or whether they are in use. */
+export type Room = { readonly plans: number; readonly small: number; readonly fills: number };
 
 /** The largest body of a kind, in UTF-8 bytes. */
 export function maxBodyBytes(kind: SyncKind): number {
@@ -75,6 +89,8 @@ export interface SyncPage {
   /** The server's time, by which a device tells whether its clock is right again. */
   readonly now: number;
   readonly changes: readonly PulledChange[];
+  /** After a push: what the account still takes. */
+  readonly room?: Room;
 }
 
 /** Names one version of a record in an answer that refuses it. */

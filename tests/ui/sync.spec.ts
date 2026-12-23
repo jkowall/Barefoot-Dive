@@ -15,12 +15,14 @@ interface Server {
   offline: boolean;
   /** The next answer says that more is to come, and then the connection is gone. */
   breaksOff?: boolean;
+  /** No room is left for anything new. */
+  full?: boolean;
 }
 const server = (): Server => ({ sync: true, accountId: "a-1", signedIn: true, versions: [], calls: [], offline: false });
 
 /** `noticeRead`: as on a device where the diver read, before they signed in, what syncing does. */
 async function connect(context: BrowserContext, state: Server, noticeRead = state.signedIn): Promise<void> {
-  if (noticeRead) await context.addInitScript(() => localStorage.setItem("barefoot-planner:sync-notice-shown", "true"));
+  if (noticeRead) await context.addInitScript(() => sessionStorage.setItem("barefoot-planner:sync-notice-shown", "true"));
   await context.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
   await context.route("**/api/**", async (route) => {
     const request = route.request();
@@ -37,6 +39,7 @@ async function connect(context: BrowserContext, state: Server, noticeRead = stat
     if (pathname === "/api/account/sessions") return reply({ sessions: [{ id: "s", client: "web", createdAt: 1, lastSeenAt: 1, expiresAt: 2, current: true }] });
     if (!state.signedIn) return reply({ error: "signed-out" }, 401);
     const { deviceId, cursor, changes } = request.postDataJSON() as { deviceId: string; cursor: number; changes: Omit<Server["versions"][number], "seq" | "deviceId">[] };
+    if (state.full && changes.length > 0) return reply({ error: "storage-full", room: { plans: 0, small: 0, fills: 0 }, free: [] }, 507);
     for (const change of changes) state.versions.push({ ...change, seq: state.versions.length + 1, deviceId });
     const more = state.breaksOff === true;
     if (more) Object.assign(state, { breaksOff: false, offline: true });
@@ -88,9 +91,12 @@ test("sync starts by itself once signed in, and the sign-in says what that does"
   await expect(before).toContainText("A cylinder or saved plan deleted on one device is deleted on every device that syncs");
   await expect(before).not.toContainText("Signing in here does not copy");
   expect(state.calls).not.toContain("/api/sync");
-  // As the provider sends the diver back.
-  state.signedIn = true;
-  await page.goto("/?account=signed-in");
+  // The provider signs the diver in and sends them back.
+  await context.route("**/api/auth/google/start", (route) => {
+    state.signedIn = true;
+    return route.fulfill({ status: 200, contentType: "text/html", body: "<script>location.replace('/?account=signed-in')</script>" });
+  });
+  await before.getByRole("button", { name: /Google/ }).click();
   const dialog = account(page);
   await expect(dialog).toContainText("Sync is not a backup.");
   await expect(dialog.getByText("Waiting to be sent")).toBeVisible();
@@ -505,6 +511,24 @@ test("signing out pauses sync, marks the menu button, and keeps the records", as
   await expect(page.locator(".bf-record")).toHaveCount(1);
 });
 
+test("a sign-out that failed sends nothing by itself", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await context.route("**/api/auth/signout", (route) => route.fulfill({ status: 500, contentType: "application/json", body: "{}" }));
+  await page.goto("/");
+  await startSync(page);
+  const dialog = await openAccount(page);
+  await expect(dialog.getByRole("button", { name: "Sign out" })).toBeEnabled();
+  const syncs = () => state.calls.filter((path) => path === "/api/sync").length;
+  const before = syncs();
+  const reads = state.calls.length;
+  await dialog.getByRole("button", { name: "Sign out" }).click();
+  await expect.poll(() => state.calls.length).toBeGreaterThan(reads);
+  await expect(dialog.getByRole("button", { name: "Sign out" })).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(syncs()).toBe(before);
+});
+
 test("offline is no error: the plan and the records work, and what changed waits", async ({ page, context }) => {
   const state = server();
   await connect(context, state);
@@ -512,10 +536,10 @@ test("offline is no error: the plan and the records work, and what changed waits
   await addCylinder(page, "Left twin");
   await startSync(page);
   state.offline = true;
+  const asked = state.calls.length;
   await addCylinder(page, "Right twin");
   await expect.poll(async () => (await storedRecords(page, "cylinder")).length).toBe(2);
-  // It tries by itself a few seconds after the change.
-  const asked = state.calls.length;
+  // It tries by itself a second after the change.
   await expect.poll(() => state.calls.length, { timeout: 15_000 }).toBeGreaterThan(asked);
   await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeVisible();
   await expect(page.locator(".bf-warnings, .bf-callout")).toHaveCount(0);
@@ -539,4 +563,23 @@ test("another account asks before it takes this device's records", async ({ page
   await page.getByRole("dialog", { name: "Add this device's records to this account?" }).getByRole("button", { name: "Add them" }).click();
   await expect.poll(() => state.versions.length).toBe(1);
   await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+});
+
+test("a full account says what does not go out, and marks the menu", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await startSync(page);
+  state.full = true;
+  await addCylinder(page, "Left twin");
+  await syncNow(page);
+  const dialog = await openAccount(page);
+  await expect(dialog.getByText(/Your account is full, and changes to your cylinders may not have been sent\. Your other devices may show earlier gases and pressures/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("button", { name: /^Menu.+/ })).toBeVisible();
+  state.full = false;
+  await syncNow(page);
+  await openAccount(page);
+  await expect(dialog.getByText(/Your account is full/)).toHaveCount(0);
+  expect(state.versions).toHaveLength(1);
 });

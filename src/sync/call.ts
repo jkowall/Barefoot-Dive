@@ -6,7 +6,7 @@
 import type { FetchLike } from "../auth/client";
 import type { Batch } from "../storage/database";
 import { ACCOUNT_HEADER } from "./transport";
-import type { PulledChange, SyncPage, SyncRequest, VersionKey } from "./transport";
+import type { Room, PulledChange, SyncPage, SyncRequest, VersionKey } from "./transport";
 
 export type CallResult =
   | { readonly kind: "page"; readonly page: SyncPage }
@@ -16,6 +16,8 @@ export type CallResult =
   | { readonly kind: "conflicting-version"; readonly conflicts: readonly VersionKey[] }
   /** This device made changes while its clock was ahead of the server's. */
   | { readonly kind: "clock-ahead"; readonly now: number }
+  /** The account holds all it may, so nothing of the batch was stored. `free` of it take no room: the server has them already, or needs them no more. */
+  | { readonly kind: "full"; readonly room: Room; readonly free: readonly VersionKey[] }
   | { readonly kind: "account-changed" | "signed-out" | "rate-limited" | "off" | "offline" | "server" };
 
 export type SyncCall = (batch: Batch) => Promise<CallResult>;
@@ -42,14 +44,18 @@ function isChange(value: unknown): value is PulledChange {
   return isKey(value) && isRecord(value) && Number.isSafeInteger(value.seq) && typeof value.deviceId === "string" && typeof value.deleted === "boolean" && (value.body === null || typeof value.body === "string");
 }
 
+const isSize = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const isRoom = (value: unknown): value is Room => isRecord(value) && isSize(value.plans) && isSize(value.small) && isSize(value.fills);
+
 /** The page, or undefined when the answer is not one for this batch. */
 function pageFrom(body: unknown, batch: Batch): SyncPage | undefined {
   if (!isRecord(body) || body.accepted !== batch.changes.length || typeof body.more !== "boolean" || !Number.isSafeInteger(body.now) || !Array.isArray(body.changes) || !body.changes.every(isChange)) return undefined;
   if (!Number.isSafeInteger(body.cursor) || (body.cursor as number) < batch.cursor) return undefined;
   // A page that says more is to come and moves the cursor nowhere would be asked for forever.
   if (body.more && body.cursor === batch.cursor) return undefined;
-  return { accepted: batch.changes.length, cursor: body.cursor as number, more: body.more, now: body.now as number, changes: body.changes };
+  return { accepted: batch.changes.length, cursor: body.cursor as number, more: body.more, now: body.now as number, changes: body.changes, ...(isRoom(body.room) ? { room: body.room } : {}) };
 }
+
 
 function resultFrom(status: number, body: unknown, batch: Batch): CallResult {
   const server = { kind: "server" } as const;
@@ -61,6 +67,11 @@ function resultFrom(status: number, body: unknown, batch: Batch): CallResult {
   if (status === 401) return { kind: "signed-out" };
   if (status === 429) return { kind: "rate-limited" };
   if (status === 503 && (code === "sync-disabled" || code === "accounts-disabled")) return { kind: "off" };
+  if (status === 507 && code === "storage-full" && isRecord(body)) {
+    const { room, free } = body;
+    // Of nothing sent, nothing can be too much.
+    return isRoom(room) && Array.isArray(free) && free.every(isKey) && batch.changes.length > 0 ? { kind: "full", room, free } : server;
+  }
   if (status === 409 && code === "account-changed") return { kind: "account-changed" };
   if (status === 409 && code === "clock-ahead" && isRecord(body) && Number.isSafeInteger(body.now)) return { kind: "clock-ahead", now: body.now as number };
   if (status === 409 && code === "conflicting-version" && isRecord(body) && Array.isArray(body.conflicts) && body.conflicts.every(isKey)) return { kind: "conflicting-version", conflicts: body.conflicts };

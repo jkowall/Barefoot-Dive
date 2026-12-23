@@ -41,6 +41,10 @@ import { appleIdentity, authorizeUrl, clientId, googleIdentity, isProviderName, 
 import { SESSION_APP, SESSION_COOKIE, createSession, currentSession, isFresh, replaceSession, type Session } from "./sessions";
 
 export interface Deps {
+  /** What an account may hold; MAX_ACCOUNT_BYTES when absent. Tests ask for less. */
+  readonly accountBytes?: number;
+  /** How many marks of deleted records an account keeps; MAX_ACCOUNT_MARKS when absent. */
+  readonly accountMarks?: number;
   readonly now: () => number;
   readonly fetch: typeof fetch;
   /** Versions in one page of a pull; PULL_PAGE when absent. Tests ask for smaller ones. */
@@ -381,6 +385,7 @@ async function deleteAccount(env: Env, session: Session): Promise<Response> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM oauth_transactions WHERE EXISTS (SELECT 1 FROM json_each(?) AS mark WHERE substr(state, 1, length(mark.value)) = mark.value)").bind(marks),
     env.DB.prepare("DELETE FROM planner_versions WHERE user_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM planner_usage WHERE user_id = ?").bind(id),
     env.DB.prepare("DELETE FROM oauth_transactions WHERE link_session_id IN (SELECT id FROM sessions WHERE user_id = ?)").bind(id),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
     env.DB.prepare("DELETE FROM identities WHERE user_id = ?").bind(id),

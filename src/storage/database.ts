@@ -4,7 +4,7 @@
  * other, and a page from the server is applied whole or not at all. `localStorage` promises that
  * only within one key, and holds about 5 MB, which a few long plans fill.
  */
-import { MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, maxBodyBytes, type PulledChange, type PushedChange, type SyncPage, type VersionKey } from "../sync/transport";
+import { MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, VERSION_BYTES, maxBodyBytes, type PulledChange, type PushedChange, type Room, type SyncPage, type VersionKey } from "../sync/transport";
 import { MAX_UNPACKED_BYTES, pack, unpack } from "../sync/compress";
 import { DAY_MS, askedOf, cylinderOf, cylinderValues, isOutdated, mergeFields, mergeRow, otherFill, readBody, settled, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
 import { formatHlc, laterHlc, nextHlc, parseHlc, unknownTime } from "./hlc";
@@ -71,22 +71,36 @@ export type SyncState = {
 export type UnclaimedDeletion = { /** Names this deletion, and no later one. */ readonly seq: number; readonly name: string };
 export type HeldReason = BodyProblem | "unknown-kind";
 export type RefusedReason = "too-large" | "invalid";
+/** One change that waits for the diver's word, by its place in the outbox. A later change to the same record takes another. */
+export type UnclaimedChange = { readonly seq: number };
 export type SyncOverview = {
+  /** Which signing-in this is. It changes when the browser signs out, in any tab. */
+  readonly session: string;
   /** Undefined on a device where syncing was never started. */
   readonly state?: SyncState;
   /** Changes that wait to be sent. */
   readonly waiting: number;
   /** Records whose changes were not sent before the browser was signed in to another account. They wait for the diver's word. */
   readonly unclaimed: number;
+  /** Each of those changes, for `claim`: only what the diver was shown. */
+  readonly unclaimedChanges: readonly UnclaimedChange[];
   /** Those deleted then. Sending that deletes them everywhere, so it is asked on its own. */
   readonly unclaimedDeletions: readonly UnclaimedDeletion[];
   /** Whether part of what the server had is here and the rest is still to come. */
   readonly arriving: boolean;
   /** Records too large or otherwise not taken by the server. They stay on this device. */
   readonly refused: readonly { readonly kind: RecordKind; readonly id: string; readonly reason: RefusedReason }[];
+  /** The kinds of what waits to be sent. */
+  readonly waitingKinds: readonly RecordKind[];
   /** Why each version from another device was kept aside. */
   readonly held: readonly HeldReason[];
 };
+/** Names one version of a record. */
+export const versionKeyOf = ({ kind, id, hlc }: VersionKey): string => JSON.stringify([kind, id, hlc]);
+/** What a batch may hold: with a room, what still fits in a full account, and which versions take none of it. */
+export type Sending = "all" | "nothing" | { readonly room: Room; readonly free: ReadonlySet<string> };
+/** What a version takes up in an account. */
+export const sizeOf = ({ body }: { readonly body?: string | null }): number => VERSION_BYTES + (typeof body === "string" ? byteLength(body) : 0);
 export type Batch = { readonly accountId: string; /** Which signing-in this is for: a sign-out in any tab begins the next. */ readonly session: string; readonly deviceId: string; readonly cursor: number; readonly changes: readonly PushedChange[]; readonly entries: readonly number[]; /** Nothing is sent before what the server refused for its date is dated again. */ readonly repair?: true };
 
 /**
@@ -143,6 +157,13 @@ const fillOf = (row: Row | undefined): string => {
 };
 /** What a body made here holds. */
 const fieldsIn = (body: string): Fields => (JSON.parse(body) as { readonly fields: Fields }).fields;
+/** Whether a cylinder's entry says what is in it (`fill`), or whether it is in use (`archive`). */
+const says = ({ kind, body }: OutboxEntry, name: "fill" | "archive"): boolean => kind === "cylinder" && body !== undefined && fieldsIn(body)[name] !== undefined;
+/** Two changes to one record as one, under the stamp of the later. */
+function joined(earlier: OutboxEntry, later: OutboxEntry): OutboxEntry {
+  const was = [earlier.was, later.was].filter((stamp) => stamp !== undefined).sort()[0];
+  return { ...later, body: writeBody(mergeFields(fieldsIn(earlier.body!), fieldsIn(later.body!))), ...(was === undefined ? {} : { was }), ...(earlier.create ? { create: true } : {}), ...(earlier.tried ? { tried: true } : {}) };
+}
 const newDeviceId = (): string => [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => (byte % 36).toString(36)).join("");
 const isKind = (kind: string): kind is RecordKind => kind === "settings" || kind === "cylinder" || kind === "savedPlan" || kind === "savedPlanState";
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
@@ -274,6 +295,7 @@ export class RecordDatabase {
   private unqueue(tx: IDBTransaction, seq: number): void {
     tx.objectStore("outbox").delete(seq);
     tx.objectStore("bodies").delete(seq);
+    this.planSizes.delete(seq);
   }
 
   /** Nothing of a deleted record waits to be sent, and nothing kept aside can bring it back. */
@@ -289,17 +311,15 @@ export class RecordDatabase {
    * the diver. `fresh`: none waits yet. What waits of the same record goes into this one, also what
    * was given out before and may have arrived: this one has all of it, or something later. Sent one
    * after the other, a connection that fails in between would leave the other devices with a pressure
-   * from before.
+   * from before. So of each record one change waits at most, and all of it for the diver if any of it does.
    */
   private async queue(tx: IDBTransaction, state: SyncState, made: OutboxEntry, fresh = false): Promise<void> {
     const others = fresh ? [] : (await this.outbox(tx)).filter((other) => other.id === made.id);
     const unclaimed = state.elsewhere !== undefined || others.some((other) => other.unclaimed === true);
     let entry = made;
     for (const other of others) {
-      if (other.kind !== made.kind || made.body === undefined || other.body === undefined || other.refused !== undefined || (other.unclaimed === true) !== unclaimed) continue;
-      const fields = mergeFields(fieldsIn(other.body), fieldsIn(entry.body!));
-      const was = [other.was, entry.was].filter((stamp) => stamp !== undefined).sort()[0];
-      entry = { ...entry, body: writeBody(fields), ...(was === undefined ? {} : { was }), ...(other.create ? { create: true } : {}), ...(other.tried ? { tried: true } : {}) };
+      if (other.kind !== made.kind || made.body === undefined || other.body === undefined || other.refused !== undefined) continue;
+      entry = joined(other, entry);
       this.unqueue(tx, other.seq!);
     }
     tx.objectStore("outbox").add({ ...entry, ...(unclaimed ? { unclaimed } : {}) } satisfies OutboxEntry);
@@ -457,16 +477,36 @@ export class RecordDatabase {
       const held: HeldReason[] = [];
       for (const reason of ["ahead", "invalid", "newer", "unknown-kind"] as const) held.push(...Array<HeldReason>(await requested(tx.objectStore("held").index("reason").count(reason))).fill(reason));
       const refused = outbox.flatMap(({ kind, id, refused: reason }) => reason === undefined ? [] : [{ kind, id, reason }]);
+      const waiting = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined);
       return {
+        session: await this.session(tx),
         ...(state === undefined ? {} : { state }),
-        waiting: outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined).length,
+        waiting: waiting.length,
+        waitingKinds: [...new Set(waiting.map(({ kind }) => kind))],
         unclaimed: new Set(outbox.flatMap((entry) => (entry.unclaimed === undefined || entry.deleted ? [] : [entry.id]))).size,
+        unclaimedChanges: outbox.flatMap(({ seq, unclaimed, deleted }) => (unclaimed === undefined || deleted ? [] : [{ seq: seq! }])),
         unclaimedDeletions: outbox.flatMap((entry) => (entry.unclaimed === undefined || !entry.deleted ? [] : [{ seq: entry.seq!, name: entry.name ?? "" }])),
         // A plan that was not sent says it for its title too.
         refused: refused.filter((one) => one.kind !== "savedPlanState" || !refused.some((other) => other.kind === "savedPlan" && other.id === one.id)),
         arriving: state?.incomplete === true,
         held,
       };
+    });
+  }
+
+  /** Another account is signed in: what waits, and what is changed from now on, waits for the diver. */
+  private async noteAnother(tx: IDBTransaction, state: SyncState): Promise<void> {
+    // A new note each time, so that an answer from before this one ends nothing.
+    tx.objectStore("meta").put({ ...state, elsewhere: newDeviceId() } satisfies SyncState, "sync");
+    if (state.elsewhere !== undefined) return;
+    for (const entry of await this.outbox(tx)) if (entry.refused === undefined) tx.objectStore("outbox").put({ ...entry, unclaimed: true } satisfies OutboxEntry);
+  }
+
+  /** The server refused a call for this account, since another one is signed in. */
+  public accountChanged(accountId: string): Promise<void> {
+    return this.transaction("readwrite", async (tx) => {
+      const state = await this.syncState(tx);
+      if (state?.accountId === accountId) await this.noteAnother(tx, state);
     });
   }
 
@@ -493,11 +533,7 @@ export class RecordDatabase {
         return "continued";
       }
       if (state !== undefined && !replace) {
-        // A new note each time, so that an answer from before this one ends nothing.
-        meta.put({ ...state, elsewhere: newDeviceId() } satisfies SyncState, "sync");
-        if (!state.elsewhere) {
-          for (const entry of await this.outbox(tx)) if (entry.refused === undefined) tx.objectStore("outbox").put({ ...entry, unclaimed: true } satisfies OutboxEntry);
-        }
+        await this.noteAnother(tx, state);
         return "other-account";
       }
       // What had come of the cylinders here goes into them, or this account would get a pressure from
@@ -529,14 +565,15 @@ export class RecordDatabase {
   }
 
   /**
-   * The diver said that what was changed under another account, or these deletions made then, belong
-   * to this one. Only those the diver was shown: another tab may have deleted more since.
+   * The diver said that these, changed or deleted under another account, belong to this one. Only what
+   * they were shown: another tab may have changed more since. Not while another account is signed in.
    */
-  public claim(accountId: string, what: "changes" | readonly UnclaimedDeletion[]): Promise<void> {
+  public claim(accountId: string, shown: readonly UnclaimedChange[]): Promise<void> {
     return this.transaction("readwrite", async (tx) => {
-      if ((await this.syncState(tx))?.accountId !== accountId) return;
+      const state = await this.syncState(tx);
+      if (state?.accountId !== accountId || state.elsewhere !== undefined) return;
       for (const entry of await this.outbox(tx)) {
-        if (entry.unclaimed === undefined || (what === "changes" ? entry.deleted : !entry.deleted || !what.some(({ seq }) => seq === entry.seq))) continue;
+        if (entry.unclaimed === undefined || !shown.some(({ seq }) => seq === entry.seq)) continue;
         const claimed = { ...entry };
         delete (claimed as { unclaimed?: true }).unclaimed;
         tx.objectStore("outbox").put(claimed);
@@ -548,7 +585,7 @@ export class RecordDatabase {
   public keepDeleted(accountId: string, deletions: readonly UnclaimedDeletion[]): Promise<void> {
     return this.transaction("readwrite", async (tx) => {
       const state = await this.syncState(tx);
-      if (state?.accountId !== accountId) return;
+      if (state?.accountId !== accountId || state.elsewhere !== undefined) return;
       for (const entry of await this.outbox(tx)) {
         if (entry.unclaimed === undefined || !entry.deleted || !deletions.some(({ seq }) => seq === entry.seq)) continue;
         this.unqueue(tx, entry.seq!);
@@ -563,6 +600,9 @@ export class RecordDatabase {
   public endSession(): Promise<void> {
     return this.transaction("readwrite", async (tx) => { tx.objectStore("meta").put(newDeviceId(), "session"); });
   }
+
+  /** What each waiting plan takes in the account, by its place in the outbox. */
+  private readonly planSizes = new Map<number, number>();
 
   /** The body of a saved plan as it is sent, made once and kept. Undefined when it is gone, or why it cannot go. */
   private async planBody(entry: OutboxEntry): Promise<string | "too-large" | undefined> {
@@ -586,18 +626,60 @@ export class RecordDatabase {
     });
   }
 
-  /** What to send next, or undefined when this device no longer syncs with the account. `takeOnly`: send nothing. */
-  public async nextBatch(accountId: string, takeOnly = false): Promise<Batch | undefined> {
+  /**
+   * What fits in a full account. Deletions first and alone, since they make room for more than `room`
+   * says and nothing can keep them out, and then what takes no room. Then what a diver could be hurt
+   * by: what is in each cylinder, and whether it is in use. The server keeps room for those alone, so
+   * nothing else can take it, whatever goes first. A plan goes alone, once nothing smaller is left to go.
+   */
+  private async fitting(entries: readonly OutboxEntry[], { room, free }: Exclude<Sending, string>): Promise<readonly OutboxEntry[]> {
+    for (const first of [entries.filter((entry) => entry.deleted), entries.filter((entry) => free.has(versionKeyOf(entry)))]) if (first.length > 0) return first;
+    const plans = entries.filter((entry) => entry.kind === "savedPlan");
+    // A title goes nowhere before its plan.
+    const later = new Set(plans.map((entry) => entry.id));
+    const fills = entries.filter((entry) => says(entry, "fill"));
+    const urgent = [...fills, ...entries.filter((entry) => says(entry, "archive") && !fills.includes(entry))];
+    const others = entries.filter((entry) => entry.kind !== "savedPlan" && !urgent.includes(entry) && !(entry.kind === "savedPlanState" && later.has(entry.id)));
+    const chosen: OutboxEntry[] = [];
+    for (const [some, space] of [[urgent, room.fills], [others, room.small]] as const) {
+      let left = space;
+      for (const entry of some) {
+        const size = sizeOf(entry);
+        if (size > left) continue;
+        left -= size;
+        chosen.push(entry);
+      }
+      // Each kind alone: together, the server would hold both to the smaller limit.
+      if (chosen.length > 0) return chosen;
+    }
+    for (const plan of plans) {
+      // Read once: this runs for each page of an answer, and plans are large.
+      if ((this.planSizes.get(plan.seq!) ?? 0) > room.plans) continue;
+      const body = await this.planBody(plan);
+      if (body !== undefined && body !== "too-large") this.planSizes.set(plan.seq!, sizeOf({ body }));
+      if (body === undefined || (body !== "too-large" && sizeOf({ body }) > room.plans)) continue;
+      chosen.push(plan);
+      // One too large for any account is noted as that, and does not go.
+      if (body !== "too-large") break;
+    }
+    return chosen;
+  }
+
+  /** What to send next of `sending`, or undefined when this device no longer syncs with the account. */
+  public async nextBatch(accountId: string, sending: Sending = "all"): Promise<Batch | undefined> {
     const read = await this.transaction("readwrite", async (tx) => ({ state: await this.syncState(tx), session: await this.session(tx), clock: await this.clock(tx) }));
     if (read.state?.accountId !== accountId) return undefined;
     const repair = read.state.refusedAfter !== undefined;
-    if (takeOnly || repair) return { accountId, session: read.session, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes: [], entries: [], ...(repair ? { repair } : {}) };
+    if (sending === "nothing" || repair) return { accountId, session: read.session, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes: [], entries: [], ...(repair ? { repair } : {}) };
     const outbox = await this.transaction("readonly", (tx) => this.outbox(tx));
     const changes: PushedChange[] = [];
     const entries: number[] = [];
     const unsent = new Set(outbox.flatMap((entry) => (entry.kind === "savedPlan" && entry.refused !== undefined ? [entry.id] : [])));
     let bytes = 0;
-    const ready = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined);
+    const all = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined);
+    // An account can be full after any batch, so what matters most goes first here too.
+    const rank = (entry: OutboxEntry) => (entry.deleted ? 0 : says(entry, "fill") ? 1 : says(entry, "archive") ? 2 : entry.kind === "cylinder" ? 3 : entry.kind === "settings" ? 4 : 5);
+    const ready = sending === "all" ? [...all].sort((a, b) => rank(a) - rank(b)) : await this.fitting(all, sending);
     // All that waits of one cylinder goes together, since the other devices would show what came of it.
     const together = [...new Set(ready.map((entry) => (entry.kind === "cylinder" ? entry.id : entry)))].flatMap((one) => (typeof one === "string" ? ready.filter((entry) => entry.kind === "cylinder" && entry.id === one) : [one]));
     for (const [index, entry] of together.entries()) {
@@ -634,12 +716,12 @@ export class RecordDatabase {
       return true;
     });
     // Changed again in another tab meanwhile, and that is in one of its entries now.
-    if (!given) return this.nextBatch(accountId);
+    if (!given) return this.nextBatch(accountId, sending);
     return { accountId, session: read.session, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes, entries };
   }
 
   /** Reads a version, the text of its body given. */
-  private decoded(change: PulledChange, text: string | undefined): Decoded {
+  private decoded(change: Pick<PulledChange, "kind" | "id" | "hlc" | "deleted">, text: string | undefined): Decoded {
     const { kind, hlc, deleted } = change;
     if (!isKind(kind)) return { reason: "unknown-kind" };
     const stamp = parseHlc(hlc);
@@ -678,6 +760,51 @@ export class RecordDatabase {
     tx.objectStore("meta").put({ ...clock, last: Object.values(decoded.fields).reduce((last, field) => laterHlc(last, field.s), laterHlc(clock.last, hlc)) } satisfies Clock, "clock");
   }
 
+  /**
+   * Takes out of what waits here all that the server has: what got there though its answer was lost,
+   * and what a later value there has replaced. Answers with the changes of which nothing is left. A
+   * value with the same stamp has to be the same, since a copied browser profile can make another.
+   */
+  private async arrived(tx: IDBTransaction, changes: readonly (PushedChange | PulledChange)[]): Promise<readonly number[]> {
+    if (changes.length === 0) return [];
+    const there = new Map<string, (PushedChange | PulledChange)[]>();
+    for (const change of changes) there.set(pathOf(change.kind, change.id), [...there.get(pathOf(change.kind, change.id)) ?? [], change]);
+    const arrived: number[] = [];
+    for (const entry of await this.outbox(tx)) {
+      const versions = there.get(pathOf(entry.kind, entry.id));
+      if (versions === undefined || entry.refused !== undefined) continue;
+      if (entry.deleted || entry.kind === "savedPlan") {
+        const same = versions.filter((change) => change.hlc === entry.hlc && change.deleted === entry.deleted);
+        if (!entry.tried || same.length === 0) continue;
+        const body = entry.deleted ? null : await requested(tx.objectStore("bodies").get(entry.seq!)) as string | undefined;
+        if (same.some((change) => change.body === body)) arrived.push(entry.seq!);
+        continue;
+      }
+      const left = { ...fieldsIn(entry.body!) };
+      const all = Object.keys(left).length;
+      for (const change of versions) {
+        const read = change.deleted || change.body === null ? undefined : this.decoded(change, change.body);
+        if (read === undefined || !("fields" in read)) continue;
+        for (const [name, theirs] of Object.entries(read.fields)) {
+          const mine = left[name];
+          if (mine !== undefined && (theirs.s > mine.s || (theirs.s === mine.s && markOf(theirs.x) === markOf(mine.x)))) delete left[name];
+        }
+      }
+      const count = Object.keys(left).length;
+      if (count === 0) arrived.push(entry.seq!);
+      else if (count < all) {
+        const clock = await this.clock(tx);
+        // A new stamp, since the server may know the whole of it under the old one.
+        const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
+        tx.objectStore("meta").put({ ...clock, last: hlc } satisfies Clock, "clock");
+        const { was, create, ...rest } = entry;
+        void create;
+        tx.objectStore("outbox").put({ ...rest, hlc, body: writeBody(left), ...(was === undefined || left.fill === undefined ? {} : { was }) } satisfies OutboxEntry);
+      }
+    }
+    return arrived;
+  }
+
   /** The earliest fill that this device's unsent changes to each cylinder replaced. */
   private async replaced(tx: IDBTransaction): Promise<ReadonlyMap<string, string>> {
     const was = new Map<string, string>();
@@ -689,6 +816,8 @@ export class RecordDatabase {
   private async publish(tx: IDBTransaction): Promise<readonly RecordKey[]> {
     const changed: RecordKey[] = [];
     const was = await this.replaced(tx);
+    // This device's own fill from before, which comes back after a lost answer, is no other device's.
+    const clock = await this.clock(tx);
     const hidden = new Set<string>();
     await each<Row>(tx.objectStore("rows"), (row) => { if (isOutdated(row)) hidden.add(row.id); }, allOfKind("cylinder"));
     // In the order of their kinds, so a plan's deletion comes before its state.
@@ -700,7 +829,7 @@ export class RecordDatabase {
       const incoming = Object.hasOwn(version.fields, "fill") ? version.fields.fill : undefined;
       const mine = stampOf(merged, "fill");
       const base = was.get(id);
-      if (incoming !== undefined && mine !== undefined && incoming.s < mine && base !== undefined && incoming.s > base && incoming.s > (merged.rival?.s ?? "")) {
+      if (incoming !== undefined && mine !== undefined && incoming.s < mine && base !== undefined && incoming.s > base && incoming.s > (merged.rival?.s ?? "") && parseHlc(incoming.s)?.deviceId !== clock.deviceId) {
         const rival = { ...merged, rival: incoming };
         if (merged === row) tx.objectStore("rows").put(rival);
         else this.put(tx, rival);
@@ -781,7 +910,9 @@ export class RecordDatabase {
       // Before what was sent is forgotten: until then it says which fill this device started from.
       const changed = page.more ? [] : await this.publish(tx);
       const sent = new Set<string>();
-      for (const seq of batch.entries) {
+      // What was sent is there too: a change made meanwhile can hold it again.
+      const arrived = await this.arrived(tx, [...page.changes, ...batch.changes]);
+      for (const seq of new Set([...batch.entries, ...arrived])) {
         const entry = await requested(tx.objectStore("outbox").get(seq)) as OutboxEntry | undefined;
         if (entry?.was !== undefined) sent.add(entry.id);
         this.unqueue(tx, seq);

@@ -18,6 +18,9 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     sessions: 0,
     /** How often storage heard that another account is signed in. */
     elsewhere: 0,
+    /** How often storage heard that the server refused this account. */
+    met: 0,
+    signingIn: "",
     calls: [] as Batch[],
     answer: (): Promise<CallResult> => Promise.resolve({ kind: "page", page: { accepted: 0, cursor: 1, more: false, now: 0, changes: [] } }),
     lockedElsewhere: false,
@@ -25,7 +28,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     statuses: [] as SyncStatus[],
   };
   const store = {
-    overview: () => Promise.resolve({ ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, unclaimedDeletions: [], arriving: false, held: [], refused: [] }),
+    overview: () => Promise.resolve({ session: world.signingIn, unclaimedChanges: [], ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, unclaimedDeletions: [], arriving: false, held: [], refused: [] }),
     beginAccount: (accountId: string, replace: boolean, known?: string) => {
       if (world.state?.elsewhere !== undefined && world.state.accountId === accountId && world.state.elsewhere !== known) return Promise.resolve("ask-again" as const);
       if (world.state !== undefined && world.state.accountId !== accountId && !replace) {
@@ -35,6 +38,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
       if (world.state?.accountId !== accountId) world.state = { accountId, cursor: 0 };
       return Promise.resolve("started" as const);
     },
+    accountChanged: () => { world.met += 1; return Promise.resolve(); },
     retryHeld: () => Promise.resolve([]),
     nextBatch: () => Promise.resolve({ accountId: world.state?.accountId ?? "", session: "", deviceId: "d", cursor: 0, changes: [], entries: [] }),
     applyPage: (_batch: Batch, _page: unknown, stopped: () => boolean) => {
@@ -113,6 +117,7 @@ describe("when this tab syncs", () => {
     world.answer = () => Promise.resolve({ kind: "account-changed" });
     await pass(REGULAR_MS);
     expect(world.calls).toHaveLength(2);
+    expect(world.met).toBe(1);
     expect(world.elsewhere).toBe(1);
     expect(world.statuses.at(-1)).toEqual({ running: false, outcome: "other-account" });
   });
@@ -151,6 +156,17 @@ describe("when this tab syncs", () => {
     await pass(2 * LAST_RETRY_MS);
     expect(world.state).toBeUndefined();
     expect(world.calls).toEqual([]);
+  });
+
+  it("forgets what the diver agreed to when another tab signed out before a call could begin it", async () => {
+    const { world, service } = setUp({ state: synced, account: "a-2" });
+    world.session = { ok: false, failure: "offline" };
+    await service.begin("a-2", true);
+    world.signingIn = "later";
+    world.session = undefined;
+    await pass(FIRST_RETRY_MS);
+    expect(world.calls).toEqual([]);
+    expect(world.state?.accountId).toBe("a-1");
   });
 
   it("does not tie the device to an account that is signed out while it is asked for", async () => {

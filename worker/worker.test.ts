@@ -50,7 +50,7 @@ const fakeFetch: typeof fetch = async (input, init) => {
 /** A browser: keeps cookies between requests and sends the app's Origin on writes. */
 class Browser {
   readonly cookies = new Map<string, string>();
-  constructor(private env: Env = makeEnv(), private readonly limits: { readonly pullPageBytes?: number } = {}) {}
+  constructor(private env: Env = makeEnv(), private readonly limits: { readonly pullPageBytes?: number; readonly accountBytes?: number } = {}) {}
 
   setEnv(env: Env): void {
     this.env = env;
@@ -1160,10 +1160,10 @@ describe("sync transport", () => {
       expect(answer.accepted).toBe(late.length);
       // The deletion reaches the sender in the same answer.
       expect(answer.changes).toEqual([expect.objectContaining({ kind: "savedPlan", id: "p", deleted: true, body: null }), expect.objectContaining({ kind: "cylinder", id: "c", deleted: true })]);
-      expect(stored().map((row) => [row.id, row.hlc, row.deleted])).toEqual([["p", "5", 1], ["c", "5", 1], ["p", "8", 1], ["fine", "9", 0]]);
+      expect(stored().map((row) => [row.id, row.hlc, row.deleted])).toEqual([["p", "5", 1], ["c", "5", 1], ["fine", "9", 0]]);
       // And again, as a retry.
       expect((await sync(browser, { deviceId: "b", cursor: answer.cursor, changes: late })).accepted).toBe(late.length);
-      expect(stored()).toHaveLength(4);
+      expect(stored()).toHaveLength(3);
     });
 
     it("of one account leaves another's records alone", async () => {
@@ -1174,6 +1174,122 @@ describe("sync transport", () => {
       await sync(me, { deviceId: "m", cursor: 0, changes: [change("cylinder", "r", "5", null)] });
       await sync(them, { deviceId: "t", cursor: 0, changes: [change("cylinder", "r", "6")] });
       expect(stored().filter((row) => row.deleted === 0)).toHaveLength(2);
+    });
+  });
+
+  describe("a full account", () => {
+    const used = () => (db.raw.prepare("SELECT bytes FROM planner_usage").get() as { bytes: number } | undefined)?.bytes;
+    const held = () => (db.raw.prepare("SELECT SUM(512 + COALESCE(LENGTH(CAST(body AS BLOB)), 0)) AS bytes FROM planner_versions WHERE deleted = 0").get() as { bytes: number | null }).bytes ?? 0;
+    const body = (bytes: number) => JSON.stringify("é".repeat((bytes - 2) / 2));
+    const marks = () => [db.raw.prepare("SELECT marks FROM planner_usage").get()?.marks, db.raw.prepare("SELECT COUNT(*) AS marks FROM planner_versions WHERE deleted = 1").get()?.marks];
+    const signedIn = async (accountBytes: number, accountMarks = 20_000) => {
+      const browser = new Browser(makeEnv(), { accountBytes, accountMarks });
+      await browser.signInWithGoogle("g-sub");
+      return browser;
+    };
+
+    it("is counted in bytes, a retry once, and a deletion gives back what it removes", async () => {
+      const browser = await signedIn(1_000_000);
+      const push = { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(1000)), change("savedPlanState", "p", "2", body(100)), change("cylinder", "c", "3", body(100))] };
+      for (let again = 0; again < 2; again += 1) {
+        await sync(browser, push);
+        expect([used(), held()]).toEqual([1200 + 3 * 512, 1200 + 3 * 512]);
+      }
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "4", null)] });
+      expect([used(), held()]).toEqual([100 + 512, 100 + 512]);
+      expect(marks()).toEqual([1, 1]);
+    });
+
+    it("takes no plan past its limit, still takes a cylinder, a deletion, and a pull, and stores nothing it refuses", async () => {
+      const browser = await signedIn(10_000);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(9000))] });
+      const refused = await call(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(1000)), change("cylinder", "c", "3")] });
+      expect([refused.status, await refused.json()]).toEqual([507, { error: "storage-full", room: { plans: 488, small: 4_000_488, fills: 5_000_488 }, free: [] }]);
+      expect([used(), held()]).toEqual([9512, 9512]);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "c", "3", body(1000))] });
+      expect(used()).toBe(9512 + 1512);
+      expect((await sync(browser, { deviceId: "e", cursor: 0, changes: [] })).changes).toHaveLength(2);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "4", null)] });
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "5", body(1000))] });
+      expect(used()).toBe(held());
+    });
+
+    it("keeps the last of the room for what is in cylinders and whether they are in use", async () => {
+      // 100 bytes over what a name or a setting may use.
+      const browser = await signedIn(-4_000_100);
+      const push = async (...changes: ReturnType<typeof change>[]) => (await call(browser, { deviceId: "d", cursor: 0, changes })).status;
+      const fields = (value: object) => JSON.stringify({ v: 1, fields: value });
+      const fill = change("cylinder", "c", "1", fields({ fill: { s: "1", x: {} } }));
+      const name = change("cylinder", "c", "2", fields({ name: { s: "2", x: "fill" } }));
+      expect(await push(name)).toBe(507);
+      expect(await push(change("settings", "s", "2", fields({ fill: { s: "2", x: 1 } })))).toBe(507);
+      for (const odd of ["fill", "null", "[]", '{"v":1}', '{"v":1,"fields":null}']) expect(await push(change("cylinder", "c", "2", odd))).toBe(507);
+      expect(await push(fill, name)).toBe(507);
+      expect(held()).toBe(0);
+      expect(await push(fill, change("cylinder", "c", "3", fields({ archive: { s: "3", x: true } })))).toBe(200);
+      expect(used()).toBe(held());
+    });
+
+    it("is counted whatever stores or deletes, a Worker from before the count included", async () => {
+      const browser = await signedIn(10_000);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(9000))] });
+      db.raw.exec("INSERT INTO planner_versions (user_id, kind, record_id, hlc, device_id, deleted, body, received_at) SELECT user_id, 'savedPlan', 'x', '9', 'old', 0, 'abc', 0 FROM planner_versions");
+      expect(used()).toBe(held());
+      db.raw.exec("DELETE FROM planner_versions");
+      expect(used()).toBe(0);
+    });
+
+    it("keeps one mark for a record however often it is deleted, and always takes a deletion", async () => {
+      const browser = await signedIn(4_000);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "c", "1", body(1000))] });
+      for (const [device, stamp] of [["d", "2"], ["e", "3"], ["e", "3"], ["f", "4"]]) await sync(browser, { deviceId: device, cursor: 0, changes: [change("cylinder", "c", stamp, null)] });
+      await sync(browser, { deviceId: "g", cursor: 0, changes: [change("cylinder", "twice", "5", null), change("cylinder", "twice", "6", null)] });
+      expect([used(), held(), ...marks()]).toEqual([0, 0, 2, 2]);
+      // Over its limit, as after the limit was made smaller. A record it never had can still come from another device.
+      const full = new Browser(makeEnv(), { accountBytes: -5_000_000 });
+      await full.signInWithGoogle("g-sub");
+      await sync(full, { deviceId: "g", cursor: 0, changes: [change("cylinder", "new", "7", null)] });
+      expect((await call(full, { deviceId: "g", cursor: 0, changes: [change("cylinder", "other", "8")] })).status).toBe(507);
+      await sync(full, { deviceId: "h", cursor: 0, changes: [change("cylinder", "new", "8")] });
+      await sync(browser, { deviceId: "h", cursor: 0, changes: [change("cylinder", "new", "9")] });
+      expect([used(), held(), ...marks()]).toEqual([0, 0, 3, 3]);
+    });
+
+    it("drops the oldest marks past their number, and no record", async () => {
+      const browser = await signedIn(100_000, 3);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "stays", "1")] });
+      for (let index = 0; index < 5; index += 1) await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", `gone-${index}`, "2", null)] });
+      expect(db.raw.prepare("SELECT record_id FROM planner_versions ORDER BY seq").all().map((row) => row.record_id)).toEqual(["stays", "gone-2", "gone-3", "gone-4"]);
+      expect([used(), ...marks()]).toEqual([held(), 3, 3]);
+    });
+
+    it("is refused before anything is written, and a retry of what is stored is not", async () => {
+      const browser = await signedIn(3_000);
+      const push = { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(2000))] };
+      await sync(browser, push);
+      const { batch } = db;
+      let batches = 0;
+      db.batch = (statements) => { batches += 1; return batch(statements); };
+      expect((await call(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(2000))] })).status).toBe(507);
+      expect(batches).toBe(0);
+      expect((await sync(browser, push)).accepted).toBe(1);
+      expect([used(), held()]).toEqual([2512, 2512]);
+      // A deletion beside it that frees nothing opens no way around that, and one that makes room does.
+      const beside = (id: string) => ({ deviceId: "d", cursor: 0, changes: [change("savedPlan", id, "3", null), change("savedPlan", "q", "2", body(2000))] });
+      batches = 0;
+      expect((await call(browser, beside("none"))).status).toBe(507);
+      expect(batches).toBe(0);
+      expect((await sync(browser, beside("p"))).room).toEqual({ plans: 488, small: 4_000_488, fills: 5_000_488 });
+      // What is there already, and what belongs to a deleted record, is named.
+      const mixed = await call(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(2000)), change("savedPlan", "p", "4"), change("savedPlan", "r", "5", body(2000))] });
+      expect((await mixed.json() as { free: unknown }).free).toEqual([{ kind: "savedPlan", id: "q", hlc: "2" }, { kind: "savedPlan", id: "p", hlc: "4" }]);
+    });
+
+    it("goes with the account", async () => {
+      const browser = await signedIn(10_000);
+      await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "c", "1")] });
+      expect((await browser.write("/api/account", "DELETE")).status).toBe(200);
+      expect(used()).toBeUndefined();
     });
   });
 
@@ -1193,6 +1309,8 @@ describe("sync transport", () => {
     const touches = plan.filter((line) => /^(SEARCH|SCAN) (planner_versions|stored|gone)\b/.test(line));
     expect(touches.length).toBeGreaterThanOrEqual(6);
     expect(touches.filter((line) => line.startsWith("SCAN") || line.endsWith("(user_id=?)"))).toEqual([]);
+    expect(plan.filter((line) => /^SEARCH gone\b/.test(line)).every((line) => line.includes("planner_versions_gone"))).toBe(true);
+    expect(plan.filter((line) => line.includes("oldest"))).toEqual(["SEARCH oldest USING COVERING INDEX planner_versions_marks (user_id=?)"]);
   });
 });
 
