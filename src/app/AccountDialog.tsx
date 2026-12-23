@@ -25,7 +25,7 @@ import type { Library } from "../storage/library";
 import { hasSeenAccounts, type AccountStatus } from "./accountStatus";
 import type { UnitPreferences } from "./helpers";
 import type { Sync } from "./sync";
-import { hasSeenSyncNotice, storeSyncNoticeSeen } from "./syncNotice";
+import { storeSyncNoticeSeen, takeSyncNoticeSeen } from "./syncNotice";
 import { SyncIssues, SyncPanel } from "./SyncPanel";
 import { SYNC, SYNC_OUTCOMES } from "./syncWords";
 
@@ -150,7 +150,9 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
     const next = await readView(seenOn);
     if (ticket !== readCount.current) return;
     onStatus(statusOf(next));
-    if (mayStart && next.kind === "signed-in" && next.sync && hasSeenSyncNotice()) onSignedIn(next.accountId);
+    // Read signed out, a sign-in that was begun came to nothing, and the notice for it with it.
+    const noticed = (next.kind === "signed-in" || next.kind === "signed-out") && takeSyncNoticeSeen();
+    if (mayStart && noticed && next.kind === "signed-in" && next.sync) onSignedIn(next.accountId);
     if (!showing.current) return;
     setView(next);
     // A delete confirmation stays open only while the view still shows the session it was opened for.
@@ -191,7 +193,7 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
   /**
    * Runs one request; on success shows `done`, on failure says why. Either way the old view, whose
    * controls may no longer apply, gives way to a fresh read of the account, with the focus on the
-   * heading and the result under it in view.
+   * heading and the result under it in view. Answers whether it worked.
    */
   const act = async <T,>(run: () => Promise<AccountResult<T>>, done: (value: T) => Notice) => {
     setBusy(true);
@@ -206,6 +208,7 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, on
     // Signing out or deleting the account can have failed. Then it is no moment to start syncing with it.
     await refresh(false);
     setBusy(false);
+    return result.ok;
   };
 
   const leave = async ({ provider, linkTo, again }: SignIn) => {
@@ -294,7 +297,7 @@ export function AccountDialog({ open, sync, library, units, editedCylinder, hasU
         if (view.kind !== "signed-in") return;
         const shown = view.sessionId;
         setConfirmingFor(undefined);
-        void act(async () => { await sync.stop(); return client.deleteAccount(shown); }, () => ({ tone: "info", text: ACTION_MESSAGES.deleted })).then(sync.now);
+        void act(async () => { await sync.stop(); return client.deleteAccount(shown); }, () => ({ tone: "info", text: ACTION_MESSAGES.deleted })).then((worked) => { if (worked) sync.now(); });
       }}
       open={open && view.kind === "signed-in" && confirmingFor === view.sessionId}
       title={ACCOUNT.confirmTitle}
@@ -332,7 +335,6 @@ function AccountPanel({ account, sync, library, units, editedCylinder, onAskRepl
 }) {
   const { view, busy, notice, setConfirmingFor, act, signIn, signInFirst, setSignInFirst, signInAgain, tryAgain } = account;
   const showsNotice = view.kind === "signed-out" && view.sync && sync.supported && !sync.syncs;
-  useEffect(() => { if (showsNotice) storeSyncNoticeSeen(); }, [showsNotice]);
   return (
     <>
       {notice !== undefined && <Callout announce key={notice.key} title={notice.text} tone={notice.tone} />}
@@ -385,7 +387,7 @@ function AccountPanel({ account, sync, library, units, editedCylinder, onAskRepl
           {view.available.length === 0 && <p>{ACCOUNT.noProviders}</p>}
           <div className="bf-account__buttons">
             {PROVIDERS.filter((provider) => view.available.includes(provider)).map((provider) => (
-              <Button disabled={busy} key={provider} onClick={() => signIn(provider)} variant="secondary">{ACCOUNT.signIn(PROVIDER_NAMES[provider])}</Button>
+              <Button disabled={busy} key={provider} onClick={() => { if (showsNotice) storeSyncNoticeSeen(); signIn(provider); }} variant="secondary">{ACCOUNT.signIn(PROVIDER_NAMES[provider])}</Button>
             ))}
           </div>
           {view.available.length > 0 && <p className="bf-field__hint">{ACCOUNT.signInHint}</p>}
@@ -459,7 +461,7 @@ function AccountPanel({ account, sync, library, units, editedCylinder, onAskRepl
 
           <div className="bf-account__buttons">
             <Button disabled={busy} onClick={() => {
-              void act(async () => { await sync.stop(); return client.signOut(view.sessionId); }, () => ({ tone: "info", text: ACTION_MESSAGES.signedOut })).then(sync.now);
+              void act(async () => { await sync.stop(); return client.signOut(view.sessionId); }, () => ({ tone: "info", text: ACTION_MESSAGES.signedOut })).then((worked) => { if (worked) sync.now(); });
             }} variant="secondary">{ACCOUNT.signOut}</Button>
             <Button disabled={busy} icon={<DeleteIcon />} onClick={() => (view.confirmed ? setConfirmingFor(view.sessionId) : setSignInFirst(true))} variant="destructive">{ACCOUNT.deleteButton}</Button>
           </div>

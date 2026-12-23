@@ -794,7 +794,7 @@ describe("accounts", () => {
     expect(await phone.library.database!.overview()).toMatchObject({ unclaimed: 2, waiting: 0 });
     await tablet.sync();
     expect(tablet.shown().cylinders.map((one) => one.name).sort()).toEqual(["Made after", "Mine"]);
-    await phone.library.database!.claim("account-1", "changes");
+    await phone.library.database!.claim("account-1", (await phone.library.database!.overview()).unclaimedChanges);
     await settle(phone, tablet);
     expect(tablet.shown()).toEqual(phone.shown());
     expect((await phone.library.database!.overview()).unclaimed).toBe(0);
@@ -824,7 +824,7 @@ describe("accounts", () => {
     const database = phone.library.database!;
     expect(await overview.call(database)).toMatchObject({ unclaimed: 1, unclaimedDeletions: [{ name: "Kept" }] });
     // Adding what was made and changed deletes nothing.
-    await claim.call(database, "account-1", "changes");
+    await claim.call(database, "account-1", (await overview.call(database)).unclaimedChanges);
     await settle(phone, tablet);
     expect(tablet.shown().cylinders.map((one) => one.name).sort()).toEqual(["Gone", "Kept", "Made"]);
     await keepDeleted.call(database, "account-1", (await overview.call(database)).unclaimedDeletions);
@@ -1198,26 +1198,95 @@ describe("a full account", () => {
     expect(value(tablet.library.tankBank.get(other.id))?.archived).toBe(true);
   });
 
-  it("sends no pressure that the diver has replaced since, also when each was confirmed on its own", async () => {
-    const { id } = value(phone.library.tankBank.create(tank()));
-    await settle(phone, tablet);
+  /** Another account is met, the diver comes back to the first one with no connection, and says that `change` belongs there. */
+  const confirmAfterSwitch = async (change: () => unknown) => {
     const database = phone.library.database!;
-    const confirm = async (pressure: number) => {
-      value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(pressure) }));
-      await phone.library.settled();
-      await database.claim("account-1", "changes");
-    };
-    // Another account was met, and no sync since has ended that.
     phone.accountId = "account-2";
     expect(await phone.sync()).toBe("other-account");
     phone.accountId = "account-1";
-    await confirm(120);
-    await confirm(60);
-    expect((await database.overview()).waiting).toBe(1);
+    change();
+    await phone.library.settled();
+    // Not while the device still thinks that another account is signed in.
+    const { unclaimedChanges } = await database.overview();
+    await database.claim("account-1", unclaimedChanges);
+    expect((await database.overview()).waiting).toBe(0);
+    phone.network = () => offline();
+    expect(await phone.sync()).toBe("offline");
+    await database.claim("account-1", unclaimedChanges);
+    expect(await database.overview()).toMatchObject({ waiting: 1, unclaimed: 0 });
+  };
+  const fill = (id: string, pressure: number) => () => value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(pressure) }));
+
+  it("sends no pressure that the diver has replaced since, also over two switches of accounts", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    await confirmAfterSwitch(fill(id, 120));
+    await confirmAfterSwitch(fill(id, 60));
     world.accountBytes = held() + 900 - 5_000_000;
+    phone.network = (send) => send();
     expect(await phone.sync()).toBe("done");
     await tablet.sync();
     expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(60);
+  });
+
+  it("claims only what the diver was shown", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    phone.accountId = "account-2";
+    await phone.sync();
+    fill(id, 120)();
+    await phone.library.settled();
+    const database = phone.library.database!;
+    const { unclaimedChanges } = await database.overview();
+    fill(id, 60)();
+    phone.accountId = "account-1";
+    expect(await phone.sync()).toBe("done");
+    await database.claim("account-1", unclaimedChanges);
+    expect(await database.overview()).toMatchObject({ unclaimed: 1, waiting: 0 });
+  });
+
+  it("knows its own pressure again after a lost answer, a switch of accounts and a clock that was ahead", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    fill(id, 200)();
+    fill(id, 180)();
+    phone.network = async (send) => { await send(); return offline(); };
+    expect(await phone.sync()).toBe("offline");
+    phone.skew = 3_600_000;
+    await confirmAfterSwitch(fill(id, 60));
+    phone.network = (send) => send();
+    expect(await phone.sync()).toBe("clock");
+    phone.skew = 0;
+    expect(await phone.sync()).toBe("done");
+    await tablet.sync();
+    expect([phone, tablet].map((device) => value(device.library.tankBank.get(id))?.currentPressureBar)).toEqual([60, 60]);
+    expect(phone.library.asides()).toEqual([]);
+  });
+
+  it("sends of a cylinder only what the server lacks, once it knows that the rest arrived", async () => {
+    await settle(phone, tablet);
+    const { id } = value(phone.library.tankBank.create(tank("A cylinder with a rather long name, which takes some room")));
+    phone.network = async (send) => { await send(); return offline(); };
+    expect(await phone.sync()).toBe("offline");
+    phone.network = (send) => send();
+    fill(id, 60)();
+    world.accountBytes = held() + 800 - 5_000_000;
+    expect(await phone.sync()).toBe("done");
+    expect(phone.sent.at(-1)!.body).not.toContain("rather long name");
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))).toMatchObject({ currentPressureBar: 60, name: "A cylinder with a rather long name, which takes some room" });
+  });
+
+  it("makes new changes wait from the moment the server refuses this account", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    await world.device("account-2");
+    phone.cookie = await world.cookie("account-2");
+    fill(id, 120)();
+    expect(await phone.sync()).toBe("account-changed");
+    fill(id, 60)();
+    await phone.library.settled();
+    expect(await phone.library.database!.overview()).toMatchObject({ waiting: 0, unclaimed: 1 });
   });
 
   it("gives no room to an outdated pressure that waits with a rename", async () => {
