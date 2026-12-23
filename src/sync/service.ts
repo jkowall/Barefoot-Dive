@@ -300,11 +300,14 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       await attempt("asked");
       if (closed || stops !== began || overview === undefined || (status.outcome !== "done" && status.outcome !== "full")) return;
       try {
-        await exclusive(() => work(overview.session), true);
+        // Another tab can hold it up, and the diver can sign out meanwhile.
+        await exclusive(async () => { if (!closed && stops === began) await work(overview.session); }, true);
       } catch {
         report({ running: false, outcome: "storage" });
+        settle("storage");
         return;
       }
+      if (closed || stops !== began) return;
       await attempt("asked");
     },
     written() {
