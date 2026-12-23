@@ -62,6 +62,7 @@ import {
   withGasPlanning,
   withStopGrid,
   withTankSourceSelection,
+  mixNameOf,
   withTyped,
   type GasDraft,
   type PlanDraft,
@@ -196,7 +197,7 @@ function GasEditor({
   const otherGases = (tankId: string) => (selectedBy.get(tankId) ?? []).filter((gas) => gas.key !== value.key);
   const sharedWith = selected ? otherGases(selected.id) : [];
   const sharedError = sharedWith.length > 0 ? sharedTankSourceText(sharedWith) : undefined;
-  const gas = selected?.gas;
+  const gasName = selected ? mixNameOf(selected) : value.name;
   const change = <K extends keyof GasDraft>(key: K, next: GasDraft[K]) => onChange(withTyped(value, key, next));
   const included = value.enabled !== false;
   const policyFraction = reserveKind === "thirds" ? 1 / 3 : reserveKind === "sixths" ? 2 / 3 : undefined;
@@ -232,15 +233,15 @@ function GasEditor({
     <header className="bf-row-header">
       <div>
         {open && <p className="bf-eyebrow">{value.role}</p>}
-        <h3><FoldTitle fold={fold}>{gas?.name ?? value.name}</FoldTitle></h3>
+        <h3><FoldTitle fold={fold}>{gasName}</FoldTitle></h3>
         {!open && <p className="bf-fold__summary">{fold?.summary}</p>}
         {open && selected && <div className="bf-row-header__meta">
-          <GasChip name={selected.gas.name} oxygen={selected.gas.oxygen * 100} helium={selected.gas.helium * 100} role={selected.role} />
+          <GasChip name={gasName} oxygen={selected.gas.oxygen * 100} helium={selected.gas.helium * 100} role={selected.role} />
           <span className="bf-inline-summary">{ratedCapacityFromCanonical(selected.waterVolumeL, selected.workingPressureBar, preferences.cylinderCapacity).toFixed(1)} {capacityUnit(preferences.cylinderCapacity)} {preferences.cylinderCapacity === "imperial" ? "rated at working pressure" : "water volume"} · {formatPressure(selected.currentPressureBar, preferences.pressure)}</span>
         </div>}
       </div>
       <div className="bf-row-header__actions">
-        {switchable && <Checkbox spokenLabel={`Include ${gas?.name ?? value.name} in plan`} checked={included} label="Include in plan" onChange={(next) => change("enabled", next)} />}
+        {switchable && <Checkbox spokenLabel={`Include ${gasName} in plan`} checked={included} label="Include in plan" onChange={(next) => change("enabled", next)} />}
         {open && onRemove && <ActionButton icon={<DeleteIcon />} onClick={onRemove} quiet small>Remove</ActionButton>}
       </div>
       <FoldMark fold={fold} />
@@ -248,7 +249,8 @@ function GasEditor({
     {!included && <p className="bf-panel__note">Excluded from this calculation. The entered values are kept; switch it back on to plan with this gas.</p>}
     {open && included && !gasOnly && unavailable && <UnavailableSourceNotice
       onDetach={() => {
-        change("cylinderId", undefined);
+        // The notice lists what the gas then has, so that is the diver's answer. Of an archived cylinder Tank Bank still knows better.
+        onChange({ ...value, cylinderId: undefined, copied: unavailable.reason === "archived" ? value.copied : undefined });
         // The detach button leaves with the notice; keep keyboard focus on this gas's source control.
         sourceRef.current?.focus();
       }}
@@ -758,6 +760,7 @@ export default function PlanPage({
   session,
   pins,
   inDoubt = false,
+  asked = false,
   tankRevision,
   onSessionChange,
   onStorageChange,
@@ -771,7 +774,9 @@ export default function PlanPage({
   readonly tankRevision: number;
   /** Cylinders in use that another device or tab changed, as they were. */
   readonly pins?: PinnedTanks;
-  /** Whether the plan holds a copy of values that may be wrong. It is neither calculated nor saved then. */
+  /** Whether the diver has to answer for a copy first. The plan is neither calculated nor saved until then. */
+  readonly asked?: boolean;
+  /** Whether such a copy may be wrong altogether, so that no result from it is shown. */
   readonly inDoubt?: boolean;
   readonly onSessionChange: Dispatch<SetStateAction<PlanWorkspaceSession>>;
   readonly onStorageChange?: () => void;
@@ -809,7 +814,7 @@ export default function PlanPage({
   /** Opening Review from Setup still requires a current result; include toggles keep Review open while updating. */
   const canOpenReview = status === "current" && !inDoubt;
   const stayInReview = reviewStaysOpen(status) && !inDoubt;
-  if (inDoubt && saveOpen) setSaveOpen(false);
+  if (asked && saveOpen) setSaveOpen(false);
   const showCompletion = useCallback((label: string, description: string) => setCompletion((current) => ({
     revision: (current?.revision ?? 0) + 1,
     label,
@@ -826,7 +831,7 @@ export default function PlanPage({
   }, [completion, session.view]);
 
   const run = useCallback((switchToReview: boolean, announce: boolean) => {
-    if (inDoubt || input === undefined || inputSignature === undefined) return;
+    if (asked || input === undefined || inputSignature === undefined) return;
     const result = calculateDivePlan(input);
     const diagnostics = result.ok
       ? [...result.warnings, ...(result.errors ?? [])]
@@ -848,7 +853,7 @@ export default function PlanPage({
     if (result.ok) {
       if (announce) showCompletion("Plan calculation complete", "Current inputs match the displayed result; review all diagnostics before saving.");
     }
-  }, [inDoubt, input, inputSignature, onSessionChange, showCompletion, sourceSignature]);
+  }, [asked, input, inputSignature, onSessionChange, showCompletion, sourceSignature]);
 
   // A source that becomes unavailable supersedes the earlier result, even if it later returns unchanged.
   useEffect(() => {
@@ -887,12 +892,12 @@ export default function PlanPage({
     onDraftChange(withGasIncluded(draft, key, included));
   };
   // Review is disabled in Setup while a plan needs attention; only Review can offer its switches.
-  const description = status === "needs-attention" && session.view === "review"
+  const description = asked ? SYNC.copyStatus : status === "needs-attention" && session.view === "review"
     ? "Current inputs could not produce a plan. Switch a gas back on here, or fix the diagnostics in Setup."
     : statusDescription[status];
 
   const save = async (title: string) => {
-    if (!plans || !session.calculated || !calculatedIsCurrent || inDoubt) return;
+    if (!plans || !session.calculated || !calculatedIsCurrent || asked) return;
     const result = plans.create({
       title,
       normalizedInputSnapshot: session.calculated.input,
@@ -911,7 +916,7 @@ export default function PlanPage({
     }
   };
 
-  const setupAction = inDoubt ? <ActionButton disabled>{SYNC.waitingAction}</ActionButton> : status === "draft" || (status === "needs-attention" && !session.calculated)
+  const setupAction = asked ? <ActionButton disabled>{SYNC.waitingAction}</ActionButton> : status === "draft" || (status === "needs-attention" && !session.calculated)
     ? <ActionButton onClick={() => run(true, true)}>Calculate plan</ActionButton>
     : status === "current"
       ? <ActionButton onClick={() => selectView("review")}>Review plan</ActionButton>
@@ -928,7 +933,7 @@ export default function PlanPage({
   const calculatedPlan = calculatedIsCurrent ? session.calculated?.plan : undefined;
   const unsafe = calculatedPlan !== undefined && [calculatedPlan, calculatedPlan.bailoutPlan].some((plan) =>
     plan?.safetyStatus === "unsafe" || plan?.diagnostics.some((item) => item.severity === "error"));
-  const canSaveFromBar = calculatedPlan !== undefined && !unsafe && !inDoubt;
+  const canSaveFromBar = calculatedPlan !== undefined && !unsafe && !asked;
   const action = session.view === "review" && stayInReview
     ? canSaveFromBar
       ? <ActionButton onClick={() => setSaveOpen(true)}>Save snapshot</ActionButton>
@@ -960,7 +965,7 @@ export default function PlanPage({
         <small>{description}</small>
       </div>
       <div className="bf-plan-context__actions">
-        <WorkspaceStatusBadge className="bf-plan-status" state={status} tone={inDoubt ? "caution" : statusTone[status]}>{inDoubt ? SYNC.waitingAction : statusLabel[status]}</WorkspaceStatusBadge>
+        <WorkspaceStatusBadge className="bf-plan-status" state={status} tone={asked ? "caution" : statusTone[status]}>{asked ? SYNC.waitingAction : statusLabel[status]}</WorkspaceStatusBadge>
         {action}
       </div>
     </section>
@@ -976,13 +981,13 @@ export default function PlanPage({
       completion={calculatedIsCurrent && completion
         ? <CompletionNotice containerRef={completionRef} description={completion.description} key={completion.revision} label={completion.label} />
         : undefined}
-      onSave={unsafe && !inDoubt ? () => setSaveOpen(true) : undefined}
+      onSave={unsafe && !asked ? () => setSaveOpen(true) : undefined}
       calculatedInput={calculatedIsCurrent ? session.calculated?.input : undefined}
       onToggleReviewGas={toggleReviewGas}
       plan={calculatedIsCurrent ? session.calculated?.plan : undefined}
       preferences={preferences}
       reviewGasSwitches={reviewGasSwitches}
-      statusNotice={status === "updating" ? statusDescription.updating : undefined}
+      statusNotice={asked ? SYNC.copyStatus : status === "updating" ? statusDescription.updating : undefined}
     /> : <Panel eyebrow={statusLabel[status]} title="Plan review unavailable">
       <p>{description}</p>
     </Panel>}

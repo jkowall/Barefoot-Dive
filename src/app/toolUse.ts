@@ -1,6 +1,6 @@
 import type { TankRecord } from "../storage";
 import { formatSurfaceGasRate, type UnitPreferences } from "./helpers";
-import { copiedBesideMix, DEFAULT_PLAN_DRAFT, type PlanDraft } from "./planning";
+import { copiedBesideMix, DEFAULT_PLAN_DRAFT, copyOfMix, type PlanDraft } from "./planning";
 
 export type RmvPlanTarget =
   | "bottomRmvLpm"
@@ -59,16 +59,9 @@ export function toolPlanPatchError(currentDraft: PlanDraft, patch: ToolPlanPatch
 }
 
 export function draftFromCylinder(record: TankRecord): PlanDraft {
-  return {
-    ...structuredClone(DEFAULT_PLAN_DRAFT),
-    bottomGas: {
-      ...DEFAULT_PLAN_DRAFT.bottomGas,
-      name: record.gas.name,
-      oxygenPercent: record.gas.oxygen * 100,
-      heliumPercent: record.gas.helium * 100,
-      cylinderId: record.id,
-    },
-  };
+  // The copy is what the plan calculates with once the diver takes the cylinder off the gas.
+  const draft = structuredClone(DEFAULT_PLAN_DRAFT);
+  return { ...draft, bottomGas: { ...draft.bottomGas, ...copyOfMix(record), cylinderId: record.id } };
 }
 
 /** Applies only the fields represented by a reviewed Tools handoff. */
@@ -83,7 +76,7 @@ export function applyToolPlanPatch(currentDraft: PlanDraft, patch: ToolPlanPatch
           oxygenPercent: patch.oxygenPercent,
           heliumPercent: patch.heliumPercent,
           cylinderId: patch.preserveCylinderId,
-          copied: copiedBesideMix(currentDraft.bottomGas, patch.preserveCylinderId),
+          copied: copiedBesideMix(currentDraft.bottomGas),
         },
       };
     case "rmv":

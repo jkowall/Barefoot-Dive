@@ -1746,7 +1746,7 @@ test("detaches a copied Tank Bank snapshot when a sourced field is edited", asyn
   await expect(page.getByText(/Editing sourced fields detaches to Manual/)).toHaveCount(0);
 });
 
-test("does not silently refresh a calculated Tool snapshot after its Tank Bank record changes", async ({ page }) => {
+test("asks before a Tool goes on with a snapshot after its Tank Bank record changes", async ({ page }) => {
   await page.getByRole("button", { name: /understand and accept/i }).click();
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
   await page.getByRole("button", { name: "Add cylinder" }).click();
@@ -1756,11 +1756,8 @@ test("does not silently refresh a calculated Tool snapshot after its Tank Bank r
   await page.getByRole("button", { name: /^Emergency Gas/ }).click();
   await page.getByRole("combobox", { name: "Tank Bank source" }).selectOption({ label: "New cylinder · Air · rev 1" });
   await expect(page.getByText("Live result", { exact: true })).toBeVisible();
-  await page.getByText("Calculated assumptions", { exact: true }).click();
   const calculatedResult = page.locator("section.bf-tool-result-panel");
-  const calculatedAssumptions = page.locator("details.bf-tool-details--nested");
-  const assumptionsBeforeBankEdit = await calculatedAssumptions.innerText();
-  const resultBeforeBankEdit = await calculatedResult.textContent();
+  const metricsBeforeBankEdit = await calculatedResult.locator(".bf-metric-grid").textContent();
 
   await page.getByRole("button", { name: "Tank bank", exact: true }).first().click();
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
@@ -1773,10 +1770,14 @@ test("does not silently refresh a calculated Tool snapshot after its Tank Bank r
   await expect(page.getByText(/Snapshot from Tank Bank: New cylinder · Air, revision 1/)).toBeVisible();
   await expect(page.getByText(/Tank Bank now rev 2; reselect to refresh/)).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Tank Bank source" }).locator("option:checked")).toHaveText(/snapshot rev 1 \(bank rev 2\)/);
+  // Nothing is shown for the pressure from before until the diver chooses.
+  await expect(page.getByText(/Tank Bank now has .*current pressure 3000 psi/)).toBeVisible();
+  await expect(page.getByText("Live result", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Keep the values in this tool" }).click();
   await expect(page.getByText("Live result", { exact: true })).toBeVisible();
-  expect(await calculatedResult.textContent()).toBe(resultBeforeBankEdit);
-  await page.getByText("Calculated assumptions", { exact: true }).click();
-  expect(await calculatedAssumptions.innerText()).toBe(assumptionsBeforeBankEdit);
+  await expect(calculatedResult.locator(".bf-metric-grid")).toHaveText(metricsBeforeBankEdit!);
+  await page.getByRole("combobox", { name: "Tank Bank source" }).selectOption({ label: "New cylinder · Air updated · rev 2" });
+  await expect(calculatedResult.locator(".bf-metric-grid")).not.toHaveText(metricsBeforeBankEdit!);
 });
 
 test("keeps Emergency Gas live while never pairing edited inputs with an old result", async ({ page }) => {

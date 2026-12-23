@@ -1141,6 +1141,49 @@ describe("a full account", () => {
     expect(value(tablet.library.tankBank.get(other.id))?.name).toBe("Other");
   });
 
+  it("lets no rename pass for a new pressure after an answer was lost, and archives what fits", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    const other = value(phone.library.tankBank.create(tank("Other")));
+    const third = value(phone.library.tankBank.create(tank("Third")));
+    await settle(phone, tablet);
+    value(phone.library.tankBank.edit(other.id, { currentPressureBar: barGauge(150) }));
+    phone.network = async (send) => { await send(); return offline(); };
+    expect(await phone.sync()).toBe("offline");
+    phone.network = (send) => send();
+    world.accountBytes = held() + 900 - 5_000_000;
+    value(phone.library.tankBank.edit(other.id, { name: "Renamed" }));
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    // The first full answer brings back what had arrived.
+    expect(await phone.sync()).toBe("full");
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(65);
+    // A pressure that does not fit keeps no archiving back.
+    world.accountBytes = held() + 700 - 5_000_000;
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(40) }));
+    value(phone.library.tankBank.archive(third.id));
+    expect(await phone.sync()).toBe("full");
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(third.id))?.archived).toBe(true);
+  });
+
+  it("goes on waiting with a change when another with its stamp comes back", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    // As a copy of this browser's profile would have sent it: the same stamp, another pressure.
+    phone.network = async (send) => {
+      const change = phone.sent.at(-1)!;
+      world.db.raw.prepare("INSERT INTO planner_versions (user_id, kind, record_id, hlc, device_id, deleted, body, received_at) VALUES ('account-1', ?, ?, ?, 'copy', 0, ?, 0)").run(change.kind, change.id, change.hlc, change.body!.replace("65", "66"));
+      void send;
+      return offline();
+    };
+    expect(await phone.sync()).toBe("offline");
+    world.accountBytes = held() - 5_000_000;
+    phone.network = (send) => send();
+    expect(await phone.sync()).toBe("full");
+    expect((await phone.library.database!.overview()).waiting).toBe(1);
+  });
+
   it("knows a plan again that arrived though the answer was lost, and sends its title", async () => {
     await settle(phone, tablet);
     const plan = value(phone.library.savedPlans.create(ocPlan("Arrived")));

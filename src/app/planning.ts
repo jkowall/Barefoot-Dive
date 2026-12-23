@@ -35,10 +35,11 @@ export type GasDraft = {
   readonly maximumPPO2Bar: number;
   /** Deco and bailout gases can be excluded from a calculation without deleting them. Undefined means included. */
   readonly enabled?: boolean;
-  /** In a gas-only plan, what of this gas was copied from its cylinder and not typed over since. */
+  /** What of these values was copied from a cylinder and not typed over since. */
   readonly copied?: CopiedGas;
 };
-export type CopiedGas = Partial<Pick<GasDraft, "name" | "oxygenPercent" | "heliumPercent" | "maximumPPO2Bar">>;
+/** `from`: the cylinder. It stays with the copy when the gas takes another cylinder, or none. */
+export type CopiedGas = { readonly from: string } & Partial<Pick<GasDraft, "name" | "oxygenPercent" | "heliumPercent" | "maximumPPO2Bar">>;
 
 export type ReserveDraft =
   | { readonly kind: "fixed"; readonly minimumPressureBar: number }
@@ -168,77 +169,95 @@ export function withGasPlanning(
   return withEachGas({ ...draft, gasPlanning }, (gas) => {
     const tank = usableTank(tanks, gas);
     if (tank === undefined) return gas;
-    const copied = carriedFrom(tank);
-    return { ...gas, ...copied, copied };
+    return withCopyOf(gas, tank);
   });
 }
 
-/**
- * A gas-only plan holds a copy of each mix, so one that takes these `cylinders` as they are now
- * needs a new copy. What the diver typed since the last one stays, but a name does not stay on
- * another mix than the one it was typed for.
- */
-export function withCurrentGases(draft: PlanDraft, cylinders: { readonly has: (id: string) => boolean }, tanks: readonly TankRecord[]): PlanDraft {
-  if (draft.gasPlanning !== "gas-only") return draft;
-  return withEachGas(draft, (gas) => {
-    // An archived one too: the plan calculates with what it copied, and that has to be right.
-    const tank = gas.cylinderId !== undefined && cylinders.has(gas.cylinderId) ? tanks.find(({ id }) => id === gas.cylinderId) : undefined;
-    if (tank === undefined || gas.copied === undefined) return gas;
-    const now = carriedFrom(tank);
-    const mixChanged = gas.copied.oxygenPercent !== undefined && (now.oxygenPercent !== gas.oxygenPercent || now.heliumPercent !== gas.heliumPercent);
-    const names = Object.keys({ ...gas.copied, ...(mixChanged ? { name: now.name } : {}) });
-    const copied = Object.fromEntries(names.map((name) => [name, now[name as keyof typeof now]])) as CopiedGas;
-    return { ...gas, ...copied, copied };
-  });
+const withCopyOf = (gas: GasDraft, tank: TankRecord): GasDraft => {
+  const values = carriedFrom(tank);
+  return { ...gas, ...values, copied: { from: tank.id, ...values } };
+};
+
+/** A cylinder's mix without its PPO₂ limit, which a plan's own cylinder does not take from it. */
+export function copyOfMix(tank: TankRecord): Pick<GasDraft, "name" | "oxygenPercent" | "heliumPercent" | "copied"> {
+  const { name, oxygenPercent, heliumPercent } = carriedFrom(tank);
+  return { name, oxygenPercent, heliumPercent, copied: { from: tank.id, name, oxygenPercent, heliumPercent } };
 }
 
-/** The diver answers for these copies: they are the plan's own values from now on. */
-export function withKeptCopies(draft: PlanDraft, gasKeys: { readonly has: (key: string) => boolean }): PlanDraft {
-  return withEachGas(draft, (gas) => (gasKeys.has(gas.key) ? { ...gas, copied: undefined } : gas));
+/** One gas takes all that the cylinder has now, as the notice shows it: also in place of what was typed. */
+export function withCurrentGas(draft: PlanDraft, gasKey: string, tank: TankRecord): PlanDraft {
+  return withEachGas(draft, (gas) => (gas.key === gasKey ? withCopyOf(gas, tank) : gas));
 }
 
-/** What of a gas is still a copy once another mix is put in its place: the PPO₂ limit, while the cylinder stays the same. */
-export function copiedBesideMix(gas: GasDraft, cylinderId: string | undefined): CopiedGas | undefined {
-  const limit = gas.cylinderId === cylinderId ? gas.copied?.maximumPPO2Bar : undefined;
-  return limit === undefined ? undefined : { maximumPPO2Bar: limit };
+/** The diver answers for this copy: its values are the plan's own from now on. */
+export function withKeptCopy(draft: PlanDraft, gasKey: string): PlanDraft {
+  return withEachGas(draft, (gas) => (gas.key === gasKey ? { ...gas, copied: undefined } : gas));
 }
 
-/** A copy in a gas-only plan that is not what Tank Bank has now, with the cylinder where there is one. */
-export type StaleCopy = { readonly gas: GasDraft; readonly cylinderId: string } & ({ readonly state: "in-doubt" | "gone" } | { readonly state: "changed"; readonly tank: TankRecord });
+/** What of a gas is still a copy once another mix is put in its place: the PPO₂ limit. */
+export function copiedBesideMix({ copied }: GasDraft): CopiedGas | undefined {
+  return copied?.maximumPPO2Bar === undefined ? undefined : { from: copied.from, maximumPPO2Bar: copied.maximumPPO2Bar };
+}
+
+/** A copy the plan calculates with that is not what Tank Bank has now. "unknown": Tank Bank cannot be read. */
+export type StaleCopy = { readonly gas: GasDraft; readonly from: string } & ({ readonly state: "in-doubt" | "gone" | "unknown" } | { readonly state: "changed"; readonly tank: TankRecord });
 
 /**
- * The copies in a gas-only plan that need the diver. Compared each time, whoever changed the cylinder
- * and however the app heard of it, so no change is missed and none reaches the plan by itself.
+ * The copies that need the diver before anything is calculated. Compared each time, whoever changed
+ * the cylinder and however the app heard of it, so no change is missed and none reaches the plan by
+ * itself. A gas that reads a cylinder uses no copy.
  */
-export function staleCopies(draft: PlanDraft, tanks: readonly TankRecord[], inDoubt: { readonly has: (id: string) => boolean }): readonly StaleCopy[] {
-  if (draft.gasPlanning !== "gas-only") return [];
+export function staleCopies(draft: PlanDraft, tanks: readonly TankRecord[] | undefined, inDoubt: { readonly has: (id: string) => boolean }): readonly StaleCopy[] {
   return activeGasDrafts(draft).flatMap((gas): readonly StaleCopy[] => {
     const { cylinderId, copied } = gas;
-    if (!cylinderId || copied === undefined || Object.keys(copied).length === 0) return [];
-    if (inDoubt.has(cylinderId)) return [{ gas, cylinderId, state: "in-doubt" }];
-    const tank = tanks.find(({ id }) => id === cylinderId);
-    if (tank === undefined) return [{ gas, cylinderId, state: "gone" }];
+    if (copied === undefined || (draft.gasPlanning !== "gas-only" && cylinderId)) return [];
+    const kept = (["oxygenPercent", "heliumPercent", "maximumPPO2Bar"] as const).filter((name) => copied[name] !== undefined);
+    if (kept.length === 0) return [];
+    const { from } = copied;
+    if (inDoubt.has(from)) return [{ gas, from, state: "in-doubt" }];
+    if (tanks === undefined) return [{ gas, from, state: "unknown" }];
+    const tank = tanks.find(({ id }) => id === from);
+    if (tank === undefined) return [{ gas, from, state: "gone" }];
     // A name alone changes nothing that is calculated.
     const now = carriedFrom(tank);
-    return (["oxygenPercent", "heliumPercent", "maximumPPO2Bar"] as const).some((name) => copied[name] !== undefined && copied[name] !== now[name]) ? [{ gas, cylinderId, state: "changed", tank }] : [];
+    return kept.some((name) => copied[name] !== now[name]) ? [{ gas, from, state: "changed", tank }] : [];
   });
 }
 
-/** A gas with one value typed. A mix is typed as a whole, and its name names it. */
+/** A gas with one value typed. The rest stays a copy. A copied name goes with the mix it was copied with. */
 export function withTyped<K extends keyof GasDraft>(gas: GasDraft, key: K, value: GasDraft[K]): GasDraft {
   const next = { ...gas, [key]: value };
   if (gas.copied === undefined) return next;
   const copied = { ...gas.copied };
-  for (const name of key === "oxygenPercent" || key === "heliumPercent" ? ["oxygenPercent", "heliumPercent", "name"] as const : [key as keyof CopiedGas]) delete copied[name];
-  return { ...next, copied };
+  delete copied[key as "name"];
+  if ((key !== "oxygenPercent" && key !== "heliumPercent") || copied.name === undefined) return { ...next, copied };
+  const name = nameOfMix(next.name, next.oxygenPercent, next.heliumPercent);
+  return { ...next, name, copied: { ...copied, name } };
 }
 
 const usableTank = (tanks: readonly TankRecord[], { cylinderId }: GasDraft): TankRecord | undefined =>
   cylinderId ? tanks.find((candidate) => candidate.id === cylinderId && !candidate.archived) : undefined;
 
-/** What the cylinder's gas is called. One stored without a name is named by its mix, never by the gas that was in its place before. */
-const mixNameOf = ({ gas: { name, oxygen, helium } }: TankRecord): string =>
-  name.trim() || (helium > 0 ? `Tx${Math.round(oxygen * 100)}/${Math.round(helium * 100)}` : `O₂ ${Math.round(oxygen * 100)}%`);
+/** The mix a gas name states, such as EAN32, Tx18/45, or Air. */
+function statedMix(name: string): readonly [oxygen: number, helium: number] | undefined {
+  const text = name.trim();
+  if (/^air$/i.test(text)) return [21, 0];
+  const trimix = /^(?:tx|trimix)\s*(\d+)\s*\/\s*(\d+)$/i.exec(text);
+  if (trimix) return [Number(trimix[1]), Number(trimix[2])];
+  const nitrox = /^(?:eanx?|nx|nitrox|o₂|o2)\s*(\d+)\s*%?$/i.exec(text);
+  return nitrox ? [Number(nitrox[1]), 0] : undefined;
+}
+
+/** The name, unless there is none or it states another mix: then the mix itself. */
+function nameOfMix(name: string, oxygenPercent: number, heliumPercent: number): string {
+  const stated = statedMix(name);
+  const fits = stated === undefined || (Math.abs(stated[0] - oxygenPercent) < 1.01 && Math.abs(stated[1] - heliumPercent) < 1.01);
+  if (name.trim() && fits) return name.trim();
+  return heliumPercent > 0 ? `Tx${Math.round(oxygenPercent)}/${Math.round(heliumPercent)}` : `O₂ ${Math.round(oxygenPercent)}%`;
+}
+
+/** What a plan calls the cylinder's gas. */
+export const mixNameOf = ({ gas: { name, oxygen, helium } }: Pick<TankRecord, "gas">): string => nameOfMix(name, oxygen * 100, helium * 100);
 
 function carriedFrom(tank: TankRecord) {
   const percent = (value: number) => Math.round(value * 100 * 1e6) / 1e6;
@@ -462,7 +481,7 @@ export function reviewGasDisplayName(gas: GasDraft, tanks: readonly TankRecord[]
   const record = gasOnly || gas.cylinderId === undefined
     ? undefined
     : tanks.find((tank) => tank.id === gas.cylinderId && !tank.archived);
-  return record?.gas.name.trim() || gas.name.trim() || "Plan gas";
+  return record ? mixNameOf(record) : gas.name.trim() || "Plan gas";
 }
 
 /**
@@ -914,7 +933,7 @@ export function applyGasToDraft(
   nextGas: Pick<GasDraft, "name" | "oxygenPercent" | "heliumPercent">,
   cylinderId?: string,
 ): PlanDraft {
-  const typedOver = (gas: GasDraft): GasDraft => ({ ...gas, ...nextGas, cylinderId, copied: copiedBesideMix(gas, cylinderId) });
+  const typedOver = (gas: GasDraft): GasDraft => ({ ...gas, ...nextGas, cylinderId, copied: copiedBesideMix(gas) });
   return draft.mode === "oc"
     ? { ...draft, bottomGas: typedOver(draft.bottomGas) }
     : { ...draft, diluent: typedOver(draft.diluent) };
