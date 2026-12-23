@@ -16,7 +16,7 @@ import { error, isSameOrigin, json, readJson } from "./http";
 import { currentSession } from "./sessions";
 import { authEnabled, mayLookUp, withinLimit, type Deps } from "./auth";
 import { parseHlc } from "../src/storage/hlc";
-import { ACCOUNT_HEADER, MAX_ACCOUNT_BYTES, MAX_ACCOUNT_MARKS, MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, MAX_REQUEST_BYTES, PULL_PAGE, PULL_PAGE_BYTES, SMALL_SPARE_BYTES, SYNC_KINDS, TOMBSTONE_KINDS, VERSION_BYTES, maxBodyBytes } from "../src/sync/transport";
+import { ACCOUNT_HEADER, FILLS_ONLY_BYTES, MAX_ACCOUNT_BYTES, MAX_ACCOUNT_MARKS, MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, MAX_REQUEST_BYTES, PULL_PAGE, PULL_PAGE_BYTES, SMALL_SPARE_BYTES, SYNC_KINDS, TOMBSTONE_KINDS, VERSION_BYTES, maxBodyBytes } from "../src/sync/transport";
 import type { PushedChange, Room, SyncKind, SyncPage, SyncRequest, VersionKey } from "../src/sync/transport";
 
 const ID_PATTERN = /^[A-Za-z0-9_:.-]{1,128}$/;
@@ -126,9 +126,22 @@ const REMOVED = `SELECT stored.seq FROM json_each(?2) AS sent CROSS JOIN planner
                 ON stored.user_id = ?1 AND stored.kind = CASE sent.value ->> 'kind' WHEN 'savedPlan' THEN 'savedPlanState' END
                   AND stored.record_id = sent.value ->> 'id' AND stored.deleted = 0`;
 
+/** Whether a change says what is in a cylinder, or whether it is in use. One the app cannot have written counts as any other. */
+function isAboutFill({ kind, body }: PushedChange): boolean {
+  if (kind !== "cylinder" || body === null) return false;
+  try {
+    const { fields } = JSON.parse(body) as { readonly fields?: { readonly fill?: unknown; readonly archive?: unknown } };
+    return fields?.fill !== undefined || fields?.archive !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 /** How much the account may hold once this push is stored. */
 function limitFor(changes: readonly PushedChange[], limit: number): number {
-  return changes.some((change) => change.kind === "savedPlan" && !change.deleted) ? limit : limit + SMALL_SPARE_BYTES;
+  const stored = changes.filter((change) => !change.deleted);
+  if (stored.some(({ kind }) => kind === "savedPlan")) return limit;
+  return limit + SMALL_SPARE_BYTES - (stored.every(isAboutFill) ? 0 : FILLS_ONLY_BYTES);
 }
 
 /**
@@ -184,7 +197,8 @@ const usedBytes = async (env: Env, userId: string): Promise<number> =>
 
 const roomOf = async (env: Env, userId: string, limit: number): Promise<Room> => {
   const used = await usedBytes(env, userId);
-  return { plans: Math.max(0, limit - used), small: Math.max(0, limit + SMALL_SPARE_BYTES - used) };
+  const left = (more: number) => Math.max(0, limit + more - used);
+  return { plans: left(0), small: left(SMALL_SPARE_BYTES - FILLS_ONLY_BYTES), fills: left(SMALL_SPARE_BYTES) };
 };
 
 /** The versions of a push that would be stored: not there yet, and of no deleted record. */

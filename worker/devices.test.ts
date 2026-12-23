@@ -1107,7 +1107,7 @@ describe("a full account", () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     const renamed = value(phone.library.tankBank.create(tank("Renamed")));
     await settle(phone, tablet);
-    world.accountBytes = held() + 1_500 - 5_000_000;
+    world.accountBytes = held() + 1_500 - 4_000_000;
     value(phone.library.tankBank.edit(renamed.id, { name: "Again" }));
     const losing = (lost: string) => async (send: () => Promise<Response>) => {
       const answer = await send();
@@ -1141,29 +1141,59 @@ describe("a full account", () => {
     expect(value(tablet.library.tankBank.get(other.id))?.name).toBe("Other");
   });
 
-  it("lets no rename pass for a new pressure after an answer was lost, and archives what fits", async () => {
+  it("keeps room that only pressures and archiving can use, whatever changes in between", async () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     const other = value(phone.library.tankBank.create(tank("Other")));
     const third = value(phone.library.tankBank.create(tank("Third")));
     await settle(phone, tablet);
+    // A pressure that arrives and one more change to that cylinder, before the phone knows it did.
     value(phone.library.tankBank.edit(other.id, { currentPressureBar: barGauge(150) }));
     phone.network = async (send) => { await send(); return offline(); };
     expect(await phone.sync()).toBe("offline");
-    phone.network = (send) => send();
-    world.accountBytes = held() + 900 - 5_000_000;
-    value(phone.library.tankBank.edit(other.id, { name: "Renamed" }));
+    world.accountBytes = held() - 4_000_000;
+    phone.library.savePreferences({ depth: "imperial", pressure: "psi", cylinderCapacity: "imperial" }, { depth: "metric", pressure: "bar", cylinderCapacity: "metric" });
+    value(phone.library.tankBank.edit(third.id, { name: "Renamed" }));
     value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
-    // The first full answer brings back what had arrived.
+    // And one while the sync runs.
+    let more = true;
+    phone.network = async (send) => {
+      const answer = await send();
+      if (more) value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(60) }));
+      more = false;
+      return answer;
+    };
+    expect(await phone.sync()).toBe("full");
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(60);
+    expect(value(tablet.library.tankBank.get(other.id))?.currentPressureBar).toBe(150);
+    expect(value(tablet.library.tankBank.get(third.id))).toMatchObject({ name: "Third", archived: false });
+    expect((await phone.library.database!.overview()).waitingKinds.toSorted()).toEqual(["cylinder", "settings"]);
+
+    value(phone.library.tankBank.archive(other.id));
+    expect(await phone.sync()).toBe("full");
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(other.id))?.archived).toBe(true);
+    world.accountBytes = undefined;
+    expect(await phone.sync()).toBe("done");
+  });
+
+  it("gives the last of the room to a pressure rather than to archiving, and archives what fits", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    const other = value(phone.library.tankBank.create(tank("Other")));
+    await settle(phone, tablet);
+    world.accountBytes = held() + 900 - 5_000_000;
+    value(phone.library.tankBank.archive(other.id));
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
     expect(await phone.sync()).toBe("full");
     await tablet.sync();
     expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(65);
+    expect(value(tablet.library.tankBank.get(other.id))?.archived).toBe(false);
     // A pressure that does not fit keeps no archiving back.
     world.accountBytes = held() + 700 - 5_000_000;
     value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(40) }));
-    value(phone.library.tankBank.archive(third.id));
     expect(await phone.sync()).toBe("full");
     await tablet.sync();
-    expect(value(tablet.library.tankBank.get(third.id))?.archived).toBe(true);
+    expect(value(tablet.library.tankBank.get(other.id))?.archived).toBe(true);
   });
 
   it("goes on waiting with a change when another with its stamp comes back", async () => {
@@ -1182,6 +1212,20 @@ describe("a full account", () => {
     phone.network = (send) => send();
     expect(await phone.sync()).toBe("full");
     expect((await phone.library.database!.overview()).waiting).toBe(1);
+  });
+
+  it("knows its own change again when another with its stamp comes back after it", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    phone.network = async (send) => { await send(); return offline(); };
+    expect(await phone.sync()).toBe("offline");
+    // Only what comes back tells, and nothing is sent.
+    const batch = (await phone.library.database!.nextBatch("account-1", "nothing"))!;
+    const own = phone.sent.at(-1)!;
+    const back = [own.body!, own.body!.replace("65", "66")].map((body, at) => ({ seq: 90 + at, kind: own.kind, id: own.id, hlc: own.hlc, deviceId: at === 0 ? "phone" : "copy", deleted: false, body }));
+    await phone.library.database!.applyPage(batch, { accepted: 0, changes: back, cursor: 91, more: false, now: world.now });
+    expect((await phone.library.database!.overview()).waiting).toBe(0);
   });
 
   it("knows a plan again that arrived though the answer was lost, and sends its title", async () => {

@@ -1204,13 +1204,29 @@ describe("sync transport", () => {
       const browser = await signedIn(10_000);
       await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "1", body(9000))] });
       const refused = await call(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(1000)), change("cylinder", "c", "3")] });
-      expect([refused.status, await refused.json()]).toEqual([507, { error: "storage-full", room: { plans: 488, small: 5_000_488 }, free: [] }]);
+      expect([refused.status, await refused.json()]).toEqual([507, { error: "storage-full", room: { plans: 488, small: 4_000_488, fills: 5_000_488 }, free: [] }]);
       expect([used(), held()]).toEqual([9512, 9512]);
       await sync(browser, { deviceId: "d", cursor: 0, changes: [change("cylinder", "c", "3", body(1000))] });
       expect(used()).toBe(9512 + 1512);
       expect((await sync(browser, { deviceId: "e", cursor: 0, changes: [] })).changes).toHaveLength(2);
       await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "p", "4", null)] });
       await sync(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "5", body(1000))] });
+      expect(used()).toBe(held());
+    });
+
+    it("keeps the last of the room for what is in cylinders and whether they are in use", async () => {
+      // 100 bytes over what a name or a setting may use.
+      const browser = await signedIn(-4_000_100);
+      const push = async (...changes: ReturnType<typeof change>[]) => (await call(browser, { deviceId: "d", cursor: 0, changes })).status;
+      const fields = (value: object) => JSON.stringify({ v: 1, fields: value });
+      const fill = change("cylinder", "c", "1", fields({ fill: { s: "1", x: {} } }));
+      const name = change("cylinder", "c", "2", fields({ name: { s: "2", x: "fill" } }));
+      expect(await push(name)).toBe(507);
+      expect(await push(change("settings", "s", "2", fields({ fill: { s: "2", x: 1 } })))).toBe(507);
+      for (const odd of ["fill", "null", "[]", '{"v":1}', '{"v":1,"fields":null}']) expect(await push(change("cylinder", "c", "2", odd))).toBe(507);
+      expect(await push(fill, name)).toBe(507);
+      expect(held()).toBe(0);
+      expect(await push(fill, change("cylinder", "c", "3", fields({ archive: { s: "3", x: true } })))).toBe(200);
       expect(used()).toBe(held());
     });
 
@@ -1263,7 +1279,7 @@ describe("sync transport", () => {
       batches = 0;
       expect((await call(browser, beside("none"))).status).toBe(507);
       expect(batches).toBe(0);
-      expect((await sync(browser, beside("p"))).room).toEqual({ plans: 488, small: 5_000_488 });
+      expect((await sync(browser, beside("p"))).room).toEqual({ plans: 488, small: 4_000_488, fills: 5_000_488 });
       // What is there already, and what belongs to a deleted record, is named.
       const mixed = await call(browser, { deviceId: "d", cursor: 0, changes: [change("savedPlan", "q", "2", body(2000)), change("savedPlan", "p", "4"), change("savedPlan", "r", "5", body(2000))] });
       expect((await mixed.json() as { free: unknown }).free).toEqual([{ kind: "savedPlan", id: "q", hlc: "2" }, { kind: "savedPlan", id: "p", hlc: "4" }]);
