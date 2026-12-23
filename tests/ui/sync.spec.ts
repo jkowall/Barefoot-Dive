@@ -174,8 +174,13 @@ test("a cylinder is checked by the diver when the account changed before everyth
   await page.goto("/");
   await addCylinder(page, "Left twin");
   await startSync(page);
+  // Set once the dialog has read the account: the next answer is the sync's.
+  const open = await openAccount(page);
+  await expect(open.getByRole("button", { name: "Sync now" })).toBeEnabled();
   state.breaksOff = true;
-  await syncNow(page);
+  await open.getByRole("button", { name: "Sync now" }).click();
+  await expect.poll(() => state.offline).toBe(true);
+  await expect(open.getByRole("button", { name: "Sync now" })).toBeEnabled();
   Object.assign(state, { offline: false, accountId: "a-2" });
   state.versions.length = 0;
   await page.reload();
@@ -186,12 +191,16 @@ test("a cylinder is checked by the diver when the account changed before everyth
   await expect(dialog.getByText(/^Current pressure: \d+ psi$/)).toBeVisible();
   expect(state.versions).toEqual([]);
   await expect(page.locator(".bf-record")).toHaveCount(0);
-  await dialog.getByRole("button", { name: "I have checked them" }).click();
-  await expect(dialog.getByText("Are the values of “Left twin” right?")).toHaveCount(0);
-  await expect.poll(() => state.versions.length).toBe(1);
+  await dialog.getByRole("button", { name: "They are wrong" }).click();
+  await expect(dialog.getByText("Correct “Left twin” in Tank Bank")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "They are wrong" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).click();
-  await nav(page, "Tank bank");
-  await expect(page.locator(".bf-record")).toHaveCount(1);
+  expect(state.versions).toEqual([]);
+  await editPressure(page, "1000");
+  await syncNow(page);
+  expect(state.versions).toHaveLength(1);
+  await openAccount(page);
+  await expect(dialog.getByText("Correct “Left twin” in Tank Bank")).toHaveCount(0);
 });
 
 test("another tab shows a change at once and keeps its plan as it was", async ({ page, context }) => {

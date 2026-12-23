@@ -23,6 +23,7 @@ import {
   reviewGasDisplayName,
   reviewStaysOpen,
   withGasIncluded,
+  withCurrentGases,
   withGasPlanning,
   withStopGrid,
   withTankSourceSelection,
@@ -596,6 +597,17 @@ describe("gas-planning mode and switch-depth entry", () => {
     expect(resolved.mode === "oc" && resolved.bottomGas).toMatchObject({ oxygen: 0.21, helium: 0.35, maximumPPO2: 1.2 });
     expect(next.decoGases).toEqual(draft.decoGases);
     expect(withGasPlanning(next, "cylinders", [tank])).toEqual({ ...next, gasPlanning: "cylinders" });
+  });
+
+  it("copies a changed mix again when it is taken, but none the diver typed, nor an archived one", () => {
+    const draft = withGasPlanning({ ...DEFAULT_PLAN_DRAFT, bottomGas: { ...DEFAULT_PLAN_DRAFT.bottomGas, cylinderId: "doubles" } }, "gas-only", [tank]);
+    const now = { ...tank, gas: { ...tank.gas, name: "Tx18/45", oxygen: fraction(0.18), helium: fraction(0.45) } };
+    const before = new Map([[tank.id, tank]]);
+    expect(withCurrentGases(draft, before, [now]).bottomGas).toMatchObject({ name: "Tx18/45", oxygenPercent: 18, heliumPercent: 45 });
+    const typed = { ...draft, bottomGas: { ...draft.bottomGas, oxygenPercent: 32 } };
+    expect(withCurrentGases(typed, before, [now])).toEqual(typed);
+    expect(withCurrentGases(draft, before, [{ ...now, archived: true }])).toEqual(draft);
+    expect(withCurrentGases({ ...draft, gasPlanning: "cylinders" }, before, [now]).bottomGas).toEqual(draft.bottomGas);
   });
 
   it("leaves ad hoc gases and archived tanks untouched", () => {

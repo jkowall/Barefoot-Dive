@@ -35,7 +35,7 @@ export const SYNC = {
   unclaimedBody: "The changes are on this device only. They are sent to this account when you say so.",
   unclaimedAdd: "Add them to this account",
   deletedTitle: (count: number) => (count === 1 ? "1 record deleted around the time another account was signed in" : `${count} records deleted around the time another account was signed in`),
-  deletedBody: "They are deleted on this device only. Keep them, and they come back here. Delete them, and they are gone from every device that syncs with this account, and from the server.",
+  deletedBody: "They are deleted on this device only. Keep them, and those that the server has come back here. Delete them, and they are gone from every device that syncs with this account, and from the server.",
   deletedUnnamed: "A record without a name",
   deletedKeep: "Keep them in this account",
   deletedDelete: "Delete them from this account",
@@ -45,14 +45,19 @@ export const SYNC = {
   asideKeep: "Keep the values in use",
   asideUse: "Use the values from this device",
   /** After another account was chosen though not everything of the one before had come. */
-  unsureBody: "This device moved to another account before everything from the one before had come, so its size, gas, or pressures here may not be the latest, and neither may those that came. No screen offers the cylinder, and nothing of it is sent, until you choose. Check the cylinder first. If neither is right, choose one and correct it in Tank Bank.",
+  unsureBody: "This device moved to another account before everything from the one before had come, so its size, gas, or pressures here may not be the latest, and neither may those that came. No screen offers the cylinder, and nothing of it is sent, until you choose. Check the cylinder first.",
   unsureLine: (label: string, here: string, came: string) => `${label}: ${here} on this device. ${came} came from an account.`,
-  /** Where nothing else came, so there is nothing to choose between. */
-  unsureTitle: (name: string) => `Are the values of “${name}” right?`,
-  unsureAlone: "This device moved to another account before everything from the one before had come, so its size, gas, or pressures here may not be the latest. No screen offers the cylinder, and nothing of it is sent, until you have checked them. Check the cylinder first. If they are wrong, bring the cylinder back with the button and correct it in Tank Bank before you plan with it.",
-  unsureRight: "I have checked them",
   unsureKeep: "Use the values on this device",
   unsureUse: "Use the values that came",
+  unsureNeither: "Neither is right",
+  /** Where nothing else came, or the same, so there is nothing to choose between. */
+  unsureTitle: (name: string) => `Are the values of “${name}” right?`,
+  unsureAlone: "This device moved to another account before everything from the one before had come, so its size, gas, or pressures here may not be the latest. No screen offers the cylinder, and nothing of it is sent, until you have checked them.",
+  unsureRight: "They are right",
+  unsureWrong: "They are wrong",
+  /** After "wrong", until the cylinder is corrected. */
+  mendTitle: (name: string) => `Correct “${name}” in Tank Bank`,
+  mendBody: "The cylinder shows in Tank Bank again, still with the values below. Edit its size, gas, or pressures there before you plan with it. Nothing of it is sent to your other devices until you do.",
   partialTitle: (count: number) => (count === 1 ? "1 record came here only in part" : `${count} records came here only in part`),
   partialBody: "No screen shows it, because a part is missing. Sync the device it was changed on, and look there under Account for what was not sent.",
   signOutNote: "Signing out stops syncing on this device. Its records stay here, and what you change waits until you sign in again.",

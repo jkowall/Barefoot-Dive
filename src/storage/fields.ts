@@ -45,6 +45,8 @@ export type Row = {
    */
   readonly unsure?: true;
   readonly pending?: Stamped;
+  /** The diver said that it is wrong, and corrects it in Tank Bank. It shows again, and nobody else gets it before that. */
+  readonly mend?: true;
   /** The stamp of the latest version of this cylinder that this app has and cannot use. */
   readonly unread?: string;
 };
@@ -183,7 +185,15 @@ export function cylinderValues(record: TankRecord): Values {
 /** Whether a later version of what is in this cylinder is here that this app cannot use. */
 export const isUnread = (row: Row): boolean => row.unread !== undefined && row.unread > (stampOf(row, "fill") ?? "");
 /** Whether another device may have changed what is in this cylinder, and nobody knows to what. */
-export const isOutdated = (row: Row): boolean => row.unsure === true || isUnread(row);
+export const isOutdated = (row: Row): boolean => (row.unsure === true && row.mend !== true) || isUnread(row);
+/** The other fill the diver has to choose from, when there is one. */
+export const otherFill = (row: Row): unknown => (row.unsure ? row.pending?.x ?? row.aside : row.aside);
+/** A record about which the diver has said what is in it. */
+export function settled(row: Row): Row {
+  const next = { ...row };
+  for (const name of ["aside", "unsure", "pending", "mend"] as const) delete (next as Partial<Record<typeof name, unknown>>)[name];
+  return next;
+}
 
 /** The cylinder a record holds, or undefined while it is deleted, a part of it has not arrived, or its pressure may be an old one. */
 export function cylinderOf(row: Row | undefined): TankRecord | undefined {

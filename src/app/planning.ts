@@ -162,30 +162,49 @@ export function withGasPlanning(
   tanks: readonly TankRecord[],
 ): PlanDraft {
   if (gasPlanning !== "gas-only") return { ...draft, gasPlanning };
+  return withEachGas({ ...draft, gasPlanning }, (gas) => {
+    const tank = usableTank(tanks, gas);
+    return tank === undefined ? gas : { ...gas, ...carriedFrom(tank, gas) };
+  });
+}
+
+/**
+ * A gas-only plan holds a copy of each mix, so one that takes a cylinder as it is now needs a new
+ * copy. `before` holds the cylinders as they were: a gas that is not as copied from there was typed
+ * by the diver, and stays.
+ */
+export function withCurrentGases(draft: PlanDraft, before: ReadonlyMap<string, TankRecord>, tanks: readonly TankRecord[]): PlanDraft {
+  if (draft.gasPlanning !== "gas-only") return draft;
+  return withEachGas(draft, (gas) => {
+    const old = gas.cylinderId ? before.get(gas.cylinderId) : undefined;
+    const tank = usableTank(tanks, gas);
+    if (old === undefined || tank === undefined) return gas;
+    const isCopy = Object.entries(carriedFrom(old, gas)).every(([name, value]) => gas[name as keyof GasDraft] === value);
+    return isCopy ? { ...gas, ...carriedFrom(tank, gas) } : gas;
+  });
+}
+
+const usableTank = (tanks: readonly TankRecord[], { cylinderId }: GasDraft): TankRecord | undefined =>
+  cylinderId ? tanks.find((candidate) => candidate.id === cylinderId && !candidate.archived) : undefined;
+
+function carriedFrom(tank: TankRecord, gas: GasDraft) {
   const percent = (value: number) => Math.round(value * 100 * 1e6) / 1e6;
-  const fromTank = (gas: GasDraft): GasDraft => {
-    const tank = gas.cylinderId
-      ? tanks.find((candidate) => candidate.id === gas.cylinderId && !candidate.archived)
-      : undefined;
-    if (!tank) return gas;
-    return {
-      ...gas,
-      name: tank.gas.name || gas.name,
-      oxygenPercent: percent(tank.gas.oxygen),
-      heliumPercent: percent(tank.gas.helium),
-      maximumPPO2Bar: tank.maximumPPO2,
-    };
-  };
   return {
-    ...draft,
-    gasPlanning,
-    bottomGas: fromTank(draft.bottomGas),
-    travelGas: fromTank(draft.travelGas),
-    decoGases: draft.decoGases.map(fromTank),
-    diluent: fromTank(draft.diluent),
-    bailoutGases: draft.bailoutGases.map(fromTank),
+    name: tank.gas.name || gas.name,
+    oxygenPercent: percent(tank.gas.oxygen),
+    heliumPercent: percent(tank.gas.helium),
+    maximumPPO2Bar: tank.maximumPPO2,
   };
 }
+
+const withEachGas = (draft: PlanDraft, change: (gas: GasDraft) => GasDraft): PlanDraft => ({
+  ...draft,
+  bottomGas: change(draft.bottomGas),
+  travelGas: change(draft.travelGas),
+  decoGases: draft.decoGases.map(change),
+  diluent: change(draft.diluent),
+  bailoutGases: draft.bailoutGases.map(change),
+});
 
 /** Gas-only planning applies to open-water plans only; Cave always plans with cylinders. */
 export function isGasOnlyPlan(draft: PlanDraft, environment: DivePlanInput["environment"] = "open-water"): boolean {

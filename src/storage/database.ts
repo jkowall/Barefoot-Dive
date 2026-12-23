@@ -6,7 +6,7 @@
  */
 import { MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, maxBodyBytes, type PulledChange, type PushedChange, type SyncPage, type VersionKey } from "../sync/transport";
 import { MAX_UNPACKED_BYTES, pack, unpack } from "../sync/compress";
-import { DAY_MS, cylinderHeld, cylinderOf, cylinderValues, isOutdated, mergeFields, mergeRow, readBody, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Stamped, type Values } from "./fields";
+import { DAY_MS, cylinderHeld, cylinderOf, cylinderValues, isOutdated, mergeFields, mergeRow, otherFill, readBody, settled, stampOf, stamped, valueOf, versionOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
 import { formatHlc, laterHlc, nextHlc, parseHlc, unknownTime } from "./hlc";
 
 /** Not "barefoot-planner": builds of this version before its release kept other fields there. */
@@ -94,7 +94,7 @@ export type Batch = { readonly accountId: string; /** Which signing-in this is f
  * read often: it is made when it is first sent, and kept, because sent again it must be the same.
  * `was` is the stamp of the fill this one replaced, and `name` what a deleted record was called.
  */
-type OutboxEntry = { readonly seq?: number; readonly kind: RecordKind; readonly id: string; readonly hlc: string; readonly deleted: boolean; readonly body?: string; readonly refused?: RefusedReason; readonly unclaimed?: true; readonly was?: string; readonly name?: string; /** The record began with this change. */ readonly create?: true; /** It was given out to be sent, so the server may have it: sent again it must be the same. */ readonly tried?: true };
+type OutboxEntry = { readonly seq?: number; readonly kind: RecordKind; readonly id: string; readonly hlc: string; readonly deleted: boolean; readonly body?: string; readonly refused?: RefusedReason; readonly unclaimed?: true; readonly was?: string; readonly name?: string; /** The record began with this change. */ readonly create?: true; /** It, or one that is part of it, was given out to be sent, so the server may have the record. */ readonly tried?: true };
 type HeldEntry = PulledChange & { readonly reason: HeldReason; readonly decoder: number };
 type Clock = { readonly deviceId: string; readonly last?: string };
 /**
@@ -287,19 +287,20 @@ export class RecordDatabase {
 
   /**
    * Notes a change to send. One made for no account yet, or to a record with such a change, waits for
-   * the diver. `fresh`: none waits yet. What waits of the same record and was never given out goes
-   * into this one: sent one after the other, a connection that fails in between would leave the other
-   * devices with a pressure from before.
+   * the diver. `fresh`: none waits yet. What waits of the same record goes into this one, also what
+   * was given out before and may have arrived: this one has all of it, or something later. Sent one
+   * after the other, a connection that fails in between would leave the other devices with a pressure
+   * from before.
    */
   private async queue(tx: IDBTransaction, state: SyncState, made: OutboxEntry, fresh = false): Promise<void> {
     const others = fresh ? [] : (await this.outbox(tx)).filter((other) => other.id === made.id);
     const unclaimed = state.elsewhere === true || others.some((other) => other.unclaimed === true);
     let entry = made;
     for (const other of others) {
-      if (other.kind !== made.kind || made.body === undefined || other.body === undefined || other.tried || other.refused !== undefined || (other.unclaimed === true) !== unclaimed) continue;
+      if (other.kind !== made.kind || made.body === undefined || other.body === undefined || other.refused !== undefined || (other.unclaimed === true) !== unclaimed) continue;
       const fields = mergeFields(fieldsIn(other.body), fieldsIn(entry.body!));
       const was = [other.was, entry.was].filter((stamp) => stamp !== undefined).sort()[0];
-      entry = { ...entry, body: writeBody(fields), ...(was === undefined ? {} : { was }), ...(other.create ? { create: true } : {}) };
+      entry = { ...entry, body: writeBody(fields), ...(was === undefined ? {} : { was }), ...(other.create ? { create: true } : {}), ...(other.tried ? { tried: true } : {}) };
       this.unqueue(tx, other.seq!);
     }
     tx.objectStore("outbox").add({ ...entry, ...(unclaimed ? { unclaimed } : {}) } satisfies OutboxEntry);
@@ -328,7 +329,14 @@ export class RecordDatabase {
       return;
     }
     const fields = stamped(operation.values, hlc);
-    this.put(tx, mergeRow(row, { kind, id, fields }));
+    const merged = mergeRow(row, { kind, id, fields });
+    if (row?.unsure) {
+      // Only what the diver says is in it lets it out, and then all of it goes.
+      const next = Object.hasOwn(fields, "fill") ? settled(merged) : merged;
+      this.put(tx, next);
+      return this.queueWhole(tx, next, false, stampOf(row, "fill"));
+    }
+    this.put(tx, merged);
     if (state !== undefined) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(fields) }), ...(Object.hasOwn(fields, "fill") ? { was: stampOf(row, "fill") ?? "" } : {}), ...(row === undefined ? { create: true } : {}) });
   }
 
@@ -385,7 +393,17 @@ export class RecordDatabase {
         // A calculated plan never changes, and a record that is gone here stays gone.
         if (kind === "savedPlan" || (row === undefined ? kind !== "settings" : row.deleted !== undefined)) continue;
         const untold = newer.filter(([name, value]) => stampOf(row, name) === undefined || markOf(row!.fields[name].x) !== markOf(value));
-        const free = untold.filter(([name]) => stampOf(row, name) === before.stamps[name]);
+        let free = untold.filter(([name]) => stampOf(row, name) === before.stamps[name]);
+        const fill = row?.unsure ? free.find(([name]) => name === "fill") : undefined;
+        if (fill !== undefined) {
+          // One more to choose from: the diver may not have known of what else came.
+          const clock = await this.clock(tx);
+          const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
+          meta.put({ ...clock, last: hlc } satisfies Clock, "clock");
+          this.put(tx, { ...row!, pending: { s: hlc, x: fill[1] }, revision: row!.revision + 1 });
+          changed.push([kind, id]);
+          free = free.filter((one) => one !== fill);
+        }
         if (free.length < untold.length) conflicts.push([kind, id, newDeviceId()]);
         if (free.length === 0) continue;
         await this.change(tx, { kind, id, values: Object.fromEntries(free), create: true });
@@ -884,21 +902,20 @@ export class RecordDatabase {
 
   /**
    * The diver chose between the fill of a cylinder and the one put aside, as both were `seen`. When
-   * either is another by now, the choice was not about it.
+   * either is another by now, the choice was not about it. `correct`: neither is right, and what is
+   * here shows again to be corrected, but goes nowhere before that.
    */
-  public settleAside(id: string, use: boolean, seen: { readonly here?: unknown; readonly inUse: unknown }): Promise<Row | undefined> {
+  public settleAside(id: string, use: boolean | "correct", seen: { readonly here?: unknown; readonly inUse: unknown }): Promise<Row | undefined> {
     return this.transaction("readwrite", async (tx) => {
       const row = await this.row(tx, "cylinder", id);
-      const other = row?.unsure ? row.pending?.x : row?.aside;
+      const other = row === undefined ? undefined : otherFill(row);
       if (row === undefined || (other === undefined && !row.unsure) || JSON.stringify(other) !== JSON.stringify(seen.here) || JSON.stringify(heldFill(row)) !== JSON.stringify(seen.inUse)) throw new FillChanged();
-      const { unsure } = row;
-      const rest = { ...row };
-      for (const name of ["aside", "unsure", "pending"] as const) delete (rest as { aside?: unknown; unsure?: true; pending?: Stamped })[name];
-      this.put(tx, { ...rest, revision: row.revision + 1 });
-      if (use || unsure) await this.change(tx, { kind: "cylinder", id, values: { fill: use && other !== undefined ? other : row.fields.fill.x } });
-      // While nobody could say what is in it, none of it was sent to this account.
-      const settled = await this.row(tx, "cylinder", id);
-      if (unsure) await this.queueWhole(tx, settled!, false, stampOf(settled, "fill"));
+      if (use === "correct") this.put(tx, { ...row, mend: true, revision: row.revision + 1 });
+      else {
+        // `change` lets go of one that was unsure.
+        if (!row.unsure) this.put(tx, { ...settled(row), revision: row.revision + 1 });
+        if (use || row.unsure) await this.change(tx, { kind: "cylinder", id, values: { fill: use && other !== undefined ? other : row.fields.fill.x } });
+      }
       return this.row(tx, "cylinder", id);
     });
   }
