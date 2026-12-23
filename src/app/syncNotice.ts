@@ -5,9 +5,11 @@
  */
 const NOTICE_KEY = "barefoot-planner:sync-notice-shown";
 
-export function storeSyncNoticeSeen(): void {
+/** Called as the page is left for the provider, and not before: until then the diver can still stay. */
+export function keepSyncNotice(shown: boolean): void {
   try {
-    sessionStorage.setItem(NOTICE_KEY, "true");
+    if (shown) sessionStorage.setItem(NOTICE_KEY, "true");
+    else sessionStorage.removeItem(NOTICE_KEY);
   } catch {
     // The diver is asked to start it then.
   }
