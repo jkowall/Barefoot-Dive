@@ -22,7 +22,7 @@ const server = (): Server => ({ sync: true, accountId: "a-1", signedIn: true, ve
 
 /** `noticeRead`: as on a device where the diver read, before they signed in, what syncing does. */
 async function connect(context: BrowserContext, state: Server, noticeRead = state.signedIn): Promise<void> {
-  if (noticeRead) await context.addInitScript(() => localStorage.setItem("barefoot-planner:sync-notice-shown", "true"));
+  if (noticeRead) await context.addInitScript(() => sessionStorage.setItem("barefoot-planner:sync-notice-shown", "true"));
   await context.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
   await context.route("**/api/**", async (route) => {
     const request = route.request();
@@ -91,9 +91,12 @@ test("sync starts by itself once signed in, and the sign-in says what that does"
   await expect(before).toContainText("A cylinder or saved plan deleted on one device is deleted on every device that syncs");
   await expect(before).not.toContainText("Signing in here does not copy");
   expect(state.calls).not.toContain("/api/sync");
-  // As the provider sends the diver back.
-  state.signedIn = true;
-  await page.goto("/?account=signed-in");
+  // The provider signs the diver in and sends them back.
+  await context.route("**/api/auth/google/start", (route) => {
+    state.signedIn = true;
+    return route.fulfill({ status: 200, contentType: "text/html", body: "<script>location.replace('/?account=signed-in')</script>" });
+  });
+  await before.getByRole("button", { name: /Google/ }).click();
   const dialog = account(page);
   await expect(dialog).toContainText("Sync is not a backup.");
   await expect(dialog.getByText("Waiting to be sent")).toBeVisible();
@@ -506,6 +509,24 @@ test("signing out pauses sync, marks the menu button, and keeps the records", as
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("button", { name: "Menu, sync needs your attention" })).toBeVisible();
   await expect(page.locator(".bf-record")).toHaveCount(1);
+});
+
+test("a sign-out that failed sends nothing by itself", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await context.route("**/api/auth/signout", (route) => route.fulfill({ status: 500, contentType: "application/json", body: "{}" }));
+  await page.goto("/");
+  await startSync(page);
+  const dialog = await openAccount(page);
+  await expect(dialog.getByRole("button", { name: "Sign out" })).toBeEnabled();
+  const syncs = () => state.calls.filter((path) => path === "/api/sync").length;
+  const before = syncs();
+  const reads = state.calls.length;
+  await dialog.getByRole("button", { name: "Sign out" }).click();
+  await expect.poll(() => state.calls.length).toBeGreaterThan(reads);
+  await expect(dialog.getByRole("button", { name: "Sign out" })).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(syncs()).toBe(before);
 });
 
 test("offline is no error: the plan and the records work, and what changed waits", async ({ page, context }) => {

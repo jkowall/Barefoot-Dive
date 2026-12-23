@@ -91,6 +91,8 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
   let status: SyncStatus = { running: false };
   /** What the diver agreed to and no call could begin yet, as when the server did not answer. */
   let agreed: Consent | undefined;
+  /** The signing-in it was said in: signed out in any tab since, it no longer counts. */
+  let agreedIn: string | undefined;
 
   function report(next: SyncStatus): void {
     status = next;
@@ -132,6 +134,13 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       return { running: false, outcome: "storage" };
     }
     const { state, waiting } = overview;
+    if (consent !== undefined) {
+      agreedIn ??= overview.session;
+      if (agreedIn !== overview.session) {
+        agreed = undefined;
+        return state === undefined ? "not-started" : { running: false, outcome: "stopped" };
+      }
+    }
     if (state === undefined && consent === undefined) return "not-started";
     if (reason === "written" && waiting === 0) return undefined;
     if (reason === "regular" && !visible() && waiting === 0) return undefined;
@@ -161,7 +170,10 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
   async function sync(reason: Reason, given: Consent | undefined): Promise<void> {
     const before = status;
     const began = stops;
-    if (given !== undefined) agreed = given;
+    if (given !== undefined) {
+      agreed = given;
+      agreedIn = undefined;
+    }
     const consent = agreed;
     const account = await accountFor(reason, consent);
     if (closed) return;

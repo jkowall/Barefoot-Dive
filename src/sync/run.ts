@@ -21,7 +21,7 @@ export type SyncResult = {
     | "account-changed" | "signed-out" | "rate-limited" | "off" | "offline" | "server" | "stopped";
 };
 
-export type SyncStore = Pick<RecordDatabase, "beginAccount" | "retryHeld" | "nextBatch" | "applyPage" | "refuse" | "renewDevice" | "clockRefused" | "isClockRight" | "repairClock" | "finished" | "overview">;
+export type SyncStore = Pick<RecordDatabase, "beginAccount" | "accountChanged" | "retryHeld" | "nextBatch" | "applyPage" | "refuse" | "renewDevice" | "clockRefused" | "isClockRight" | "repairClock" | "finished" | "overview">;
 
 export type SyncRunOptions = {
   readonly store: SyncStore;
@@ -154,6 +154,10 @@ async function run({ store, call, accountId, replace = false, known, changed, st
         // Once the clock is right, the change gets a new date, once.
         if (repaired || !store.isClockRight(result.now)) return { kind: "clock" };
         break;
+      case "account-changed":
+        // Noted at once, so that nothing changed from now on goes to this account without the diver's word.
+        await store.accountChanged(accountId);
+        return { kind: "account-changed" };
       default:
         return { kind: result.kind };
     }
