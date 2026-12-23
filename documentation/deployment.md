@@ -1,6 +1,6 @@
 # Web deployment
 
-Barefoot Planner is deployed as a Cloudflare Worker that serves the generated `dist/` bundle and answers `/api/*`. Calculations, Tank Bank records, and saved plans stay in the browser unless a signed-in diver starts syncing ([backend.md](backend.md)).
+Barefoot Planner is deployed as a Cloudflare Worker that serves the generated `dist/` bundle and answers `/api/*`. Calculations, Tank Bank records, and saved plans stay in the browser unless the diver signs in, which starts syncing ([backend.md](backend.md)).
 
 ## Repository configuration
 
