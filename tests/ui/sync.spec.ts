@@ -37,7 +37,7 @@ async function connect(context: BrowserContext, state: Server): Promise<void> {
     if (pathname === "/api/account/sessions") return reply({ sessions: [{ id: "s", client: "web", createdAt: 1, lastSeenAt: 1, expiresAt: 2, current: true }] });
     if (!state.signedIn) return reply({ error: "signed-out" }, 401);
     const { deviceId, cursor, changes } = request.postDataJSON() as { deviceId: string; cursor: number; changes: Omit<Server["versions"][number], "seq" | "deviceId">[] };
-    if (state.full && changes.length > 0) return reply({ error: "storage-full", room: { plans: 0, small: 0 } }, 507);
+    if (state.full && changes.length > 0) return reply({ error: "storage-full", room: { plans: 0, small: 0 }, free: [] }, 507);
     for (const change of changes) state.versions.push({ ...change, seq: state.versions.length + 1, deviceId });
     const more = state.breaksOff === true;
     if (more) Object.assign(state, { breaksOff: false, offline: true });

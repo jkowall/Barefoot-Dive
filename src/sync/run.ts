@@ -3,7 +3,7 @@
  * after another. Each answer is applied in one transaction, so a sync can stop at any point and the
  * next one goes on from there.
  */
-import { sizeOf, type RecordDatabase, type RecordKey, type Sending } from "../storage/database";
+import { versionKeyOf, type RecordDatabase, type RecordKey, type Sending } from "../storage/database";
 import type { SyncCall } from "./call";
 
 export type SyncResult = {
@@ -65,6 +65,7 @@ async function run({ store, call, accountId, replace = false, changed, started =
   // A full account says how much it still takes, and what fits goes: deletions alone first, and
   // then all of it is tried again, since they made room.
   let sending: Sending = "all";
+  const free = new Set<string>();
   let refusals = 0;
   for (;;) {
     if (stopped()) return { kind: "stopped" };
@@ -103,8 +104,8 @@ async function run({ store, call, accountId, replace = false, changed, started =
           sending = "all";
           refusals = 0;
         } else if (typeof sending === "object") {
-          const taken = batch.changes.reduce((sum, change) => sum + sizeOf(change), 0);
-          sending = { plans: sending.plans - taken, small: sending.small - taken };
+          // The server counts, since a change it had already takes no room.
+          sending = { room: result.page.room ?? { plans: 0, small: 0 }, free };
         }
         if (result.page.more) break;
         if ((await store.overview()).waiting > 0) {
@@ -116,7 +117,8 @@ async function run({ store, call, accountId, replace = false, changed, started =
       case "full":
         // Refused what should fit: another device keeps taking the room, so the rest waits for the next sync.
         refusals += 1;
-        sending = refusals > 5 ? "nothing" : result.room;
+        for (const key of result.free) free.add(versionKeyOf(key));
+        sending = refusals > 5 ? "nothing" : { room: result.room, free };
         break;
       case "entry-refused":
         await store.refuse(accountId, result.entry, result.reason);

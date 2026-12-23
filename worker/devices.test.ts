@@ -1103,6 +1103,31 @@ describe("a full account", () => {
     expect((await phone.library.database!.overview()).waitingKinds).toEqual(["settings"]);
   });
 
+  it("sends a pressure before the settings also after an answer was lost, and never says that it was not sent", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    const renamed = value(phone.library.tankBank.create(tank("Renamed")));
+    await settle(phone, tablet);
+    world.accountBytes = held() + 1_500 - 5_000_000;
+    value(phone.library.tankBank.edit(renamed.id, { name: "Again" }));
+    const losing = (lost: string) => async (send: () => Promise<Response>) => {
+      const answer = await send();
+      return answer.ok && phone.sent.at(-1)?.id === lost ? offline() : answer;
+    };
+    phone.network = losing(renamed.id);
+    expect(await phone.sync()).toBe("offline");
+    // Room for the pressure alone.
+    world.accountBytes = held() + 900 - 5_000_000;
+    phone.library.savePreferences({ depth: "imperial", pressure: "psi", cylinderCapacity: "imperial" }, { depth: "metric", pressure: "bar", cylinderCapacity: "metric" });
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    phone.network = losing(id);
+    expect(await phone.sync()).toBe("offline");
+    phone.network = (send) => send();
+    expect(await phone.sync()).toBe("full");
+    expect((await phone.library.database!.overview()).waitingKinds).toEqual(["settings"]);
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(65);
+  });
+
   it("keeps a deletion of what the account never had, so that a late device does not bring it back", async () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);

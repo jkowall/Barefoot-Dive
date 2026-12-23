@@ -87,6 +87,8 @@ export interface SyncPage {
   /** The server's time, by which a device tells whether its clock is right again. */
   readonly now: number;
   readonly changes: readonly PulledChange[];
+  /** After a push: what the account still takes. */
+  readonly room?: Room;
 }
 
 /** Names one version of a record in an answer that refuses it. */
