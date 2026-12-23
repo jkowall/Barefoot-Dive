@@ -38,7 +38,7 @@ import type { Env, RateLimit } from "./env";
 import { randomToken, sha256Base64Url, timingSafeEqual } from "./encoding";
 import { error, hostCookie, isFromElsewhere, isSameOrigin, json, readCookie, readLimitedText, redirect } from "./http";
 import { appleIdentity, authorizeUrl, clientId, googleIdentity, isProviderName, type ProviderName } from "./providers";
-import { SESSION_APP, SESSION_COOKIE, createSession, currentSession, isFresh, type Session } from "./sessions";
+import { SESSION_APP, SESSION_COOKIE, createSession, currentSession, isFresh, replaceSession, type Session } from "./sessions";
 
 export interface Deps {
   /** What an account may hold; MAX_ACCOUNT_BYTES when absent. Tests ask for less. */
@@ -263,10 +263,18 @@ async function finish(env: Env, provider: ProviderName, subject: string, { link_
       .first<{ user_id: string }>();
     if (session === null) return backToApp(env, "signed-out", []);
     const userId = session.user_id;
-    await env.DB.prepare("INSERT OR IGNORE INTO identities (provider, subject, user_id, created_at) VALUES (?, ?, ?, ?)")
-      .bind(provider, subject, userId, now)
+    // Asked once more in the statement itself: a session ended since then links nothing.
+    const { meta } = await env.DB.prepare(
+      `INSERT OR IGNORE INTO identities (provider, subject, user_id, created_at)
+        SELECT ?1, ?2, user_id, ?3 FROM sessions WHERE id = ?4 AND user_id = ?5 AND expires_at > ?3`,
+    )
+      .bind(provider, subject, now, linkSessionId, userId)
       .run();
     const owner = await identityOwner(env, provider, subject);
+    if (meta.changes === 0 && owner === null) {
+      const still = await env.DB.prepare("SELECT 1 AS found FROM sessions WHERE id = ?").bind(linkSessionId).first();
+      if (still === null) return backToApp(env, "signed-out", []);
+    }
     if (owner === userId) return backToApp(env, "linked", []);
     // Not stored: either another account owns this identity, or this account already has
     // another identity from the same provider (one per provider).
@@ -300,9 +308,8 @@ async function confirm(env: Env, owner: string | null, state: string, now: numbe
     .all<{ id: string }>();
   for (const { id } of results) {
     if (!state.startsWith(await confirmMark(id))) continue;
-    const { cookie } = await createSession(env, owner, now);
-    await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
-    return backToApp(env, "confirmed", [cookie]);
+    const cookie = await replaceSession(env, id, owner, now);
+    if (cookie !== null) return backToApp(env, "confirmed", [cookie]);
   }
   // Another account's sign-in, or the session ended while the provider was asked.
   return backToApp(env, "confirm-other", []);
@@ -369,8 +376,12 @@ async function deleteAccount(env: Env, session: Session): Promise<Response> {
   const id = session.userId;
   // One account serves the three Barefoot apps. The other apps' synced records have tables of their
   // own, which this Worker never names: they go with the users row, through ON DELETE CASCADE, which
-  // D1 always enforces. What this Worker does know is deleted by name.
+  // D1 always enforces. What this Worker does know is deleted by name. A sign-in again that is under
+  // way names its session in its state alone.
+  const { results } = await env.DB.prepare("SELECT id FROM sessions WHERE user_id = ? AND app = ?").bind(id, SESSION_APP).all<{ id: string }>();
+  const marks = JSON.stringify(await Promise.all(results.map((row) => confirmMark(row.id))));
   await env.DB.batch([
+    env.DB.prepare("DELETE FROM oauth_transactions WHERE EXISTS (SELECT 1 FROM json_each(?) AS mark WHERE substr(state, 1, length(mark.value)) = mark.value)").bind(marks),
     env.DB.prepare("DELETE FROM planner_versions WHERE user_id = ?").bind(id),
     env.DB.prepare("DELETE FROM planner_usage WHERE user_id = ?").bind(id),
     env.DB.prepare("DELETE FROM oauth_transactions WHERE link_session_id IN (SELECT id FROM sessions WHERE user_id = ?)").bind(id),

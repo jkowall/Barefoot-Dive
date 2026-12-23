@@ -238,7 +238,7 @@ function useAccount(open: boolean, onStatus: (status: AccountStatus) => void, ha
   };
 
   const isBorneOut = notice?.key !== 0 || arrivedWith === "unavailable"
-    || (view.kind !== "unavailable" && (arrivedWith !== "signed-in" || view.kind === "signed-in"));
+    || (view.kind !== "unavailable" && (arrivedWith !== "signed-in" || view.kind === "signed-in") && (arrivedWith !== "confirmed" || (view.kind === "signed-in" && view.confirmed)));
   return { view, busy, notice: isBorneOut ? notice : undefined, confirmingFor, setConfirmingFor, leavingFor, setLeavingFor, act, signIn, signInFirst, setSignInFirst, signInAgain, leave, tryAgain, reset };
 }
 type Account = ReturnType<typeof useAccount>;
@@ -339,7 +339,7 @@ function AccountPanel({ account, sync, library, units, onAskReplace }: {
           title={ACCOUNT.confirmFirstTitle}
           tone="info"
         >
-          <p>{ACCOUNT.confirmFirstBody}</p>
+          <p>{view.providers.some((provider) => view.available.includes(provider)) ? ACCOUNT.confirmFirstBody : ACCOUNT.confirmNowhere}</p>
         </Callout>
       )}
       <SyncIssues library={library} sync={sync} units={units} />

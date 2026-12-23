@@ -57,6 +57,7 @@ export const ACCOUNT = {
   /** Before linking a method or deleting the account, when the last sign-in is over 10 minutes old. */
   confirmFirstTitle: "Sign in again first",
   confirmFirstBody: "Linking a sign-in method and deleting the account need a sign-in from the last 10 minutes. Sign in again with a method that is linked to this account, then choose again.",
+  confirmNowhere: "Linking a sign-in method and deleting the account need a sign-in from the last 10 minutes. None of the methods linked to this account can be used here right now. Try again later.",
   confirmWith: (provider: string) => `Sign in again with ${provider}`,
   confirmCancel: "Cancel",
   tryAgain: "Try again",

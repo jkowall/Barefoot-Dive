@@ -615,6 +615,19 @@ test("a link that says it signed in is not believed: accounts off stay off, and 
   await page.goto("/?account=signed-in");
   await expect(accountDialog(page)).toContainText("An account is optional.");
   await expect(accountDialog(page).getByRole("alert")).toHaveCount(0);
+  await page.goto("/?account=confirmed");
+  await expect(accountDialog(page)).toContainText("An account is optional.");
+  await expect(accountDialog(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("an old sign-in with no method that works here says so", async ({ page }) => {
+  const fake = Object.assign(signedInAccount(), { confirmed: false, available: ["apple"] });
+  await fakeApi(page, fake);
+  await openApp(page);
+  const account = await openAccount(page);
+  await account.getByRole("button", { name: "Delete the account" }).click();
+  await expect(account.getByText("None of the methods linked to this account can be used here right now.")).toBeVisible();
+  await expect(account.getByRole("button", { name: /^Sign in again with/ })).toHaveCount(0);
 });
 
 test("a connection that asks too often is told to wait, not that the server did not answer", async ({ page }) => {

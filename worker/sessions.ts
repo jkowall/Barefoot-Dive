@@ -35,6 +35,8 @@ export const isFresh = (session: Session, now: number): boolean => now - session
 
 const tokenHash = (token: string): Promise<string> => sha256Base64Url(`planner:session:${token}`);
 
+const sessionCookie = (token: string): string => hostCookie(SESSION_COOKIE, token, { maxAgeSeconds: SESSION_DAYS * 86_400, sameSite: "Lax" });
+
 interface SessionRow {
   id: string;
   user_id: string;
@@ -52,8 +54,24 @@ export async function createSession(env: Env, userId: string, now: number): Prom
   )
     .bind(id, userId, await tokenHash(token), SESSION_APP, now, now, now + SESSION_DAYS * DAY_MS)
     .run();
-  const cookie = hostCookie(SESSION_COOKIE, token, { maxAgeSeconds: SESSION_DAYS * 86_400, sameSite: "Lax" });
-  return { session: { id, userId, signedInAt: now }, cookie };
+  return { session: { id, userId, signedInAt: now }, cookie: sessionCookie(token) };
+}
+
+/**
+ * Puts a new session in the place of the one with id `old`, in one transaction, so that there are
+ * never two. Null when `old` has ended meanwhile: a session that was ended stays ended.
+ */
+export async function replaceSession(env: Env, old: string, userId: string, now: number): Promise<string | null> {
+  const token = randomToken(32);
+  const id = crypto.randomUUID();
+  const [made] = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO sessions (id, user_id, token_hash, app, client, created_at, last_seen_at, expires_at)
+        SELECT ?1, user_id, ?2, app, client, ?3, ?3, ?4 FROM sessions WHERE id = ?5 AND user_id = ?6 AND expires_at > ?3`,
+    ).bind(id, await tokenHash(token), now, now + SESSION_DAYS * DAY_MS, old, userId),
+    env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(old),
+  ]);
+  return made!.meta.changes === 0 ? null : sessionCookie(token);
 }
 
 /**
