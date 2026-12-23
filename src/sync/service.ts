@@ -55,12 +55,14 @@ export interface SyncService {
   close(): void;
 }
 
-export const AFTER_WRITE_MS = 5_000;
-export const REGULAR_MS = 5 * 60_000;
+// The same in every Barefoot app.
+export const AFTER_WRITE_MS = 1_000;
+export const REGULAR_MS = 60_000;
 export const BUSY_MS = 10_000;
 export const FIRST_RETRY_MS = 30_000;
-/** A return to the app this soon after a finished sync asks for no other. */
-export const FRESH_MS = 60_000;
+export const LAST_RETRY_MS = 5 * 60_000;
+/** The browser can tell of one return twice: in view, and online. */
+export const FRESH_MS = 2_000;
 
 /** Endings that only the diver, or a return to the app, gets past. */
 const WAITS_FOR_DIVER: readonly SyncOutcome[] = ["signed-out", "off", "other-account"];
@@ -131,6 +133,8 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     if (state === undefined && consent === undefined) return "not-started";
     if (reason === "written" && waiting === 0) return undefined;
     if (reason === "regular" && !visible() && waiting === 0) return undefined;
+    // The server refuses a call for any account but the one signed in, so one that just went well needs no question first.
+    if (reason !== "asked" && consent === undefined && state !== undefined && status.outcome === "done") return { accountId: state.accountId };
     const signedIn = await session();
     if (!signedIn.ok) {
       const { failure } = signedIn;
@@ -170,7 +174,8 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     }
     let ended: SyncStatus;
     if ("accountId" in account) {
-      report({ ...before, running: true });
+      // The one that runs every minute says nothing, or a screen reader would hear of it each time.
+      if (reason !== "regular" || consent !== undefined) report({ ...before, running: true });
       const result = await exclusive(
         () => runSync({ store, call, accountId: account.accountId, replace: consent?.replace ?? false, changed, started, progress, stopped: () => closed || stops !== began }),
         reason === "asked",
@@ -183,6 +188,11 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
         return;
       }
       ended = { running: false, outcome: result.kind };
+      if (result.kind === "account-changed" && before.outcome === "done" && !closed && stops === began) {
+        // Another account is signed in: now the question is needed.
+        report(ended);
+        return sync(reason, given);
+      }
     } else {
       ended = account;
     }
@@ -210,7 +220,7 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
       case "account-changed":
         // A write during this try planned one of its own, which would pass over the wait.
         cancel("written");
-        regularIn(Math.min(FIRST_RETRY_MS * 2 ** failures, REGULAR_MS));
+        regularIn(Math.min(FIRST_RETRY_MS * 2 ** failures, LAST_RETRY_MS));
         failures += 1;
         return;
       default:
