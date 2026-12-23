@@ -46,7 +46,11 @@ export const SYNC = {
   asideUse: "Use the values from this device",
   /** After another account was chosen though not everything of the one before had come. */
   unsureBody: "This device moved to another account before everything from the one before had come, so its size, gas, or pressures here may not be the latest, and neither may those that came. No screen offers the cylinder, and nothing of it is sent, until you choose. Check the cylinder first. If neither is right, choose one and correct it in Tank Bank.",
-  unsureLine: (label: string, here: string, came: string) => `${label}: ${here} on this device. ${came} from the account before.`,
+  unsureLine: (label: string, here: string, came: string) => `${label}: ${here} on this device. ${came} came from an account.`,
+  /** Where nothing else came, so there is nothing to choose between. */
+  unsureTitle: (name: string) => `Are the values of “${name}” right?`,
+  unsureAlone: "This device moved to another account before everything from the one before had come, so its size, gas, or pressures here may not be the latest. No screen offers the cylinder, and nothing of it is sent, until you have checked them. Check the cylinder first. If they are wrong, bring the cylinder back with the button and correct it in Tank Bank before you plan with it.",
+  unsureRight: "I have checked them",
   unsureKeep: "Use the values on this device",
   unsureUse: "Use the values that came",
   partialTitle: (count: number) => (count === 1 ? "1 record came here only in part" : `${count} records came here only in part`),

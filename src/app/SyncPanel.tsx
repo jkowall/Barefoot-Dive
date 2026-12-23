@@ -4,7 +4,7 @@
  */
 import { Button, Callout } from "barefoot-design";
 import type { Library } from "../storage/library";
-import { fillDifferences, type UnitPreferences } from "./helpers";
+import { fillDifferences, fillWords, type UnitPreferences } from "./helpers";
 import { formatTime, isComplete, type Sync } from "./sync";
 import { HELD_WORDS, SYNC, SYNC_OUTCOMES, heldGroup, refusedLine } from "./syncWords";
 
@@ -79,16 +79,18 @@ export function SyncIssues({ sync, library, units }: { readonly sync: Sync; read
   return <>
     {sync.asides.map((aside) => <Callout
       actions={<>
-        <Button onClick={() => sync.settleAside(aside, false)} variant="secondary">{aside.unsure ? SYNC.unsureKeep : SYNC.asideKeep}</Button>
-        <Button onClick={() => sync.settleAside(aside, true)} variant="secondary">{aside.unsure ? SYNC.unsureUse : SYNC.asideUse}</Button>
+        <Button onClick={() => sync.settleAside(aside, false)} variant="secondary">{aside.here === undefined ? SYNC.unsureRight : aside.unsure ? SYNC.unsureKeep : SYNC.asideKeep}</Button>
+        {aside.here !== undefined && <Button onClick={() => sync.settleAside(aside, true)} variant="secondary">{aside.unsure ? SYNC.unsureUse : SYNC.asideUse}</Button>}
       </>}
       key={aside.id}
-      title={SYNC.asideTitle(aside.name)}
+      title={aside.here === undefined ? SYNC.unsureTitle(aside.name) : SYNC.asideTitle(aside.name)}
       tone="caution"
     >
-      <p>{aside.unsure ? SYNC.unsureBody : SYNC.asideBody}</p>
+      <p>{aside.here === undefined ? SYNC.unsureAlone : aside.unsure ? SYNC.unsureBody : SYNC.asideBody}</p>
       <ul className="bf-account__issues">
-        {fillDifferences(aside.inUse, aside.here, units).map(({ label, a, b }) => <li key={label}>{(aside.unsure ? SYNC.unsureLine : SYNC.asideLine)(label, a, b)}</li>)}
+        {aside.here === undefined
+          ? fillWords(aside.inUse, units).map(({ label, shown }) => <li key={label}>{`${label}: ${shown}`}</li>)
+          : fillDifferences(aside.inUse, aside.here, units).map(({ label, a, b }) => <li key={label}>{(aside.unsure ? SYNC.unsureLine : SYNC.asideLine)(label, a, b)}</li>)}
       </ul>
     </Callout>)}
     {sync.partial > 0 && <Callout title={SYNC.partialTitle(sync.partial)} tone="caution"><p>{SYNC.partialBody}</p></Callout>}

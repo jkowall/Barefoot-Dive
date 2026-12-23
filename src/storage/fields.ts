@@ -41,9 +41,10 @@ export type Row = {
   readonly aside?: unknown;
   /**
    * Only the diver can say what is in this cylinder: its account changed while the rest of what that
-   * one had was still to come. `aside` then holds what had come, once it can be used.
+   * one had was still to come. `pending` is the latest fill that came since the one here, with its stamp.
    */
   readonly unsure?: true;
+  readonly pending?: Stamped;
   /** The stamp of the latest version of this cylinder that this app has and cannot use. */
   readonly unread?: string;
 };

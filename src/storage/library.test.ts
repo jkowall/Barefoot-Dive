@@ -110,6 +110,28 @@ describe("the move from localStorage", () => {
     }
   });
 
+  it("notices that an older tab changed a pressure and set it back to what was taken over before", async () => {
+    const { tanks } = older();
+    const record = value(tanks.create(tank()));
+    const library = await open();
+    value(tanks.edit(record.id, { currentPressureBar: barGauge(65) }));
+    await library.reconcile();
+    value(library.tankBank.edit(record.id, { currentPressureBar: barGauge(200) }));
+    await library.settled();
+    for (const pressure of [205, 65]) value(tanks.edit(record.id, { currentPressureBar: barGauge(pressure) }));
+    await library.reconcile();
+    expect(value(library.tankBank.get(record.id))?.currentPressureBar).toBe(200);
+    const first = library.older()!;
+    expect(first.message).toContain("“Back gas”");
+    // A later change is another one: an answer to the first does not count for it.
+    value(tanks.edit(record.id, { currentPressureBar: barGauge(40) }));
+    await library.reconcile();
+    await library.olderSeen(first);
+    expect(library.older()?.message).toContain("“Back gas”");
+    await library.olderSeen(library.older()!);
+    expect(library.older()).toBeUndefined();
+  });
+
   it("takes over what an older tab writes while this one is open, before a new plan can use the value from before", async () => {
     const { tanks } = older();
     const [record, other] = [value(tanks.create(tank())), value(tanks.create(tank("Other")))];

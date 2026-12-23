@@ -6,7 +6,7 @@
  */
 import { storageOptions } from "./adapter";
 import { diagnostic, isObject, readJson } from "./codec";
-import { DeletesEverywhere, FillChanged, RecordDatabase, RecordGone, type LegacyRecord, type Operation, type RecordKey, type TakenOver } from "./database";
+import { DeletesEverywhere, FillChanged, RecordDatabase, RecordGone, type LegacyRecord, type OlderChange, type Operation, type RecordKey, type TakenOver } from "./database";
 import { SETTINGS_ID, stamped, changedValues, cylinderHeld, cylinderOf, isOutdated, isUnread, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, versionOf, type Row } from "./fields";
 import { unknownTime } from "./hlc";
 import type { UnitPreferences } from "./preferences";
@@ -67,14 +67,14 @@ export type Library = {
   readonly close: () => void;
 };
 
-export type Older = { readonly keys: readonly RecordKey[]; readonly message: string };
+export type Older = { readonly changes: readonly OlderChange[]; readonly message: string };
 export type Aside = {
   readonly id: string;
   readonly name: string;
-  /** Put aside: made here under a wrong clock, or, where `unsure`, what had come of another account. */
-  readonly here: Fill;
+  /** Put aside: made here under a wrong clock, or, where `unsure`, what came since from an account. */
+  readonly here?: Fill;
   readonly inUse: TankRecord;
-  /** Neither is used before the diver chose. */
+  /** Nothing of it is used before the diver chose. Without `here`, they only have to say whether what is here is right. */
   readonly unsure?: true;
 };
 export type Fill = Pick<TankRecord, "waterVolumeL" | "workingPressureBar" | "gas" | "maximumPPO2" | "currentPressureBar" | "minimumPressureBar">;
@@ -148,7 +148,7 @@ function readLegacy(storage: StorageLike): Legacy {
   return {
     records: [
       ...(Object.keys(units).length === 0 ? [] : [{ kind: "settings" as const, id: SETTINGS_ID, values: { ...units }, untouched }]),
-      ...(cylinders.ok ? cylinders.value : []).flatMap((entry) => (entry.valid ? [{ kind: "cylinder" as const, id: entry.record.id, values: cylinderValues(entry.record) }] : [])),
+      ...(cylinders.ok ? cylinders.value : []).flatMap((entry) => (entry.valid ? [{ kind: "cylinder" as const, id: entry.record.id, values: cylinderValues(entry.record), revision: entry.record.revision }] : [])),
       ...(plans.ok ? plans.value : []).flatMap((entry) => (entry.valid
         ? [{ kind: "savedPlan" as const, id: entry.record.id, values: planValues(entry.record) }, { kind: "savedPlanState" as const, id: entry.record.id, values: planStateValues(entry.record) }]
         : [])),
@@ -412,8 +412,8 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   const nameOf = ([kind, id]: RecordKey): string => (kind === "settings" ? "the unit settings" : `“${(kind === "cylinder" ? shown.cylinders.get(id)?.name : shown.plans.get(id)?.title) ?? "a record"}”`);
   const olderNow = (): Older | undefined => {
     // One deleted since has no value to check.
-    const keys = older.filter(([kind, id]) => kind === "settings" || rows.get(pathOf(kind, id))?.deleted === undefined);
-    return keys.length === 0 ? undefined : { keys, message: `An older version of Planner in another tab changed ${[...new Set(keys.map(nameOf))].join(", ")} after it was changed here. What was changed here was kept, so a pressure or gas you saved in the older tab is not in use. Close that tab, and check the values before you use them.` };
+    const changes = older.filter(([kind, id]) => kind === "settings" || rows.get(pathOf(kind, id))?.deleted === undefined);
+    return changes.length === 0 ? undefined : { changes, message: `An older version of Planner in another tab changed ${[...new Set(changes.map(([kind, id]) => nameOf([kind, id])))].join(", ")} after it was changed here. What was changed here was kept, so a pressure or gas you saved in the older tab is not in use. Close that tab, and check the values before you use them.` };
   };
   /** Takes over what a tab that still runs an older version stored since. It writes only the old keys, and tells nobody. */
   const takeOlder = async (): Promise<void> => {
@@ -422,7 +422,7 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     legacy = readLegacy(storage);
     const { changed, conflicts } = await database.takeOver(legacy.records, taken.generation);
     texts = now;
-    const keys = [...changed, ...(conflicts.length === older.length ? [] : conflicts)];
+    const keys = [...changed, ...conflicts.filter(([, , time]) => !older.some((one) => one[2] === time)).map(([kind, id]): RecordKey => [kind, id])];
     if (keys.length === 0) return;
     tell(keys);
     await take(keys);
@@ -621,17 +621,20 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     reconcile,
     notices: said,
     older: olderNow,
-    olderSeen: ({ keys }) => next(async () => {
+    olderSeen: ({ changes }) => next(async () => {
       if (broken !== undefined) return;
+      const keys = changes.map(([kind, id]): RecordKey => [kind, id]);
       try {
-        await database.olderSeen(keys);
+        await database.olderSeen(changes);
         tell(keys);
         await take(keys);
       } catch { cannotRead(); }
     }),
     asides: () => [...rows.values()].flatMap((row) => {
-      const inUse = row.kind !== "cylinder" || row.aside === undefined || isUnread(row) ? undefined : cylinderHeld(row);
-      return inUse === undefined ? [] : [{ id: row.id, name: inUse.name, here: row.aside as Fill, inUse, ...(row.unsure ? { unsure: true as const } : {}) }];
+      const here = row.unsure ? row.pending?.x : row.aside;
+      // Not while a later one is here that cannot be read: nobody could choose that.
+      const inUse = row.kind !== "cylinder" || (here === undefined && !row.unsure) || (isUnread(row) && row.unread! > (row.pending?.s ?? "")) ? undefined : cylinderHeld(row);
+      return inUse === undefined ? [] : [{ id: row.id, name: inUse.name, inUse, ...(here === undefined ? {} : { here: here as Fill }), ...(row.unsure ? { unsure: true as const } : {}) }];
     }),
     settleAside: ({ id, here, inUse }, use) => next(async () => {
       if (broken !== undefined) return;
