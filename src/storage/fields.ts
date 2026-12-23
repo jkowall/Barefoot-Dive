@@ -37,6 +37,8 @@ export type Row = {
   readonly rival?: Stamped;
   /** A fill made here under such a clock, not used because another device changed the cylinder too. It waits for the diver. */
   readonly aside?: unknown;
+  /** The stamp of the latest version of this cylinder that this app has and cannot use. */
+  readonly unread?: string;
 };
 
 export const SETTINGS_ID = "settings";
@@ -167,9 +169,12 @@ export function cylinderValues(record: TankRecord): Values {
   };
 }
 
-/** The cylinder a record holds, or undefined while it is deleted or a part of it has not arrived. */
+/** Whether another device may have changed what is in this cylinder in a way this app cannot use. */
+export const isOutdated = (row: Row): boolean => row.unread !== undefined && row.unread > (stampOf(row, "fill") ?? "");
+
+/** The cylinder a record holds, or undefined while it is deleted, a part of it has not arrived, or its pressure may be an old one. */
 export function cylinderOf(row: Row | undefined): TankRecord | undefined {
-  if (row === undefined || row.deleted !== undefined) return undefined;
+  if (row === undefined || row.deleted !== undefined || isOutdated(row)) return undefined;
   const name = valueOf(row, "name");
   const fill = valueOf(row, "fill");
   const created = valueOf(row, "created") as { readonly createdAt: string; readonly updatedAt: string } | undefined;

@@ -72,6 +72,8 @@ export interface SyncPage {
   readonly accepted: number;
   readonly cursor: number;
   readonly more: boolean;
+  /** The server's time, by which a device tells whether its clock is right again. */
+  readonly now: number;
   readonly changes: readonly PulledChange[];
 }
 

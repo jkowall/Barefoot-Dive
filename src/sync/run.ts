@@ -19,7 +19,7 @@ export type SyncResult = {
     | "account-changed" | "signed-out" | "rate-limited" | "off" | "offline" | "server" | "stopped";
 };
 
-export type SyncStore = Pick<RecordDatabase, "beginAccount" | "retryHeld" | "nextBatch" | "applyPage" | "refuse" | "renewDevice" | "isClockRight" | "repairClock" | "finished" | "overview">;
+export type SyncStore = Pick<RecordDatabase, "beginAccount" | "retryHeld" | "nextBatch" | "applyPage" | "refuse" | "renewDevice" | "clockRefused" | "isClockRight" | "repairClock" | "finished" | "overview">;
 
 export type SyncRunOptions = {
   readonly store: SyncStore;
@@ -56,11 +56,9 @@ async function run({ store, call, accountId, replace = false, changed, started =
   let session: string | undefined;
   let renewed = false;
   let repaired = false;
-  /** The server's time, once it refused a change dated ahead of it: everything it has is taken before that change is dated again. */
-  let refusedAt: number | undefined;
   for (;;) {
     if (stopped()) return { kind: "stopped" };
-    const batch = await store.nextBatch(accountId, refusedAt !== undefined);
+    const batch = await store.nextBatch(accountId);
     // Another tab gave this device to another account meanwhile.
     if (batch === undefined) return { kind: "account-changed" };
     // Or the diver signed out in one, whoever signed in since.
@@ -77,16 +75,18 @@ async function run({ store, call, accountId, replace = false, changed, started =
           return { kind: now !== undefined && now.session !== session ? "stopped" : "account-changed" };
         }
         await changed(applied);
-        if (refusedAt !== undefined && !result.page.more) {
-          await changed(await store.repairClock(accountId, refusedAt));
-          refusedAt = undefined;
+        // Changes the server refused for their date are dated again, once everything it has is here.
+        if (batch.repair && !result.page.more) {
+          progress();
+          if (!store.isClockRight(result.page.now)) return { kind: "clock" };
+          await changed(await store.repairClock(accountId, result.page.now));
+          repaired = true;
           progress();
           break;
         }
         progress();
         if (result.page.more || (await store.overview()).waiting > 0) break;
-        await store.finished(accountId);
-        return { kind: "done" };
+        return { kind: await store.finished(batch) ? "done" : "stopped" };
       }
       case "entry-refused":
         await store.refuse(accountId, result.entry, result.reason);
@@ -99,10 +99,10 @@ async function run({ store, call, accountId, replace = false, changed, started =
         await store.renewDevice();
         break;
       case "clock-ahead":
-        // Once the clock was set right, the changes made before get a stamp of now. That is done once.
+        // Noted for good: the change would get through once enough time has passed, still under its
+        // wrong date. Once the clock is right, it gets a new one, once.
+        await store.clockRefused(accountId, result.now);
         if (repaired || !store.isClockRight(result.now)) return { kind: "clock" };
-        repaired = true;
-        refusedAt = result.now;
         break;
       default:
         return { kind: result.kind };

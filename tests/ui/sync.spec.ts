@@ -34,7 +34,7 @@ async function connect(context: BrowserContext, state: Server): Promise<void> {
     if (!state.signedIn) return reply({ error: "signed-out" }, 401);
     const { deviceId, cursor, changes } = request.postDataJSON() as { deviceId: string; cursor: number; changes: Omit<Server["versions"][number], "seq" | "deviceId">[] };
     for (const change of changes) state.versions.push({ ...change, seq: state.versions.length + 1, deviceId });
-    return reply({ accepted: changes.length, cursor: Math.max(cursor, state.versions.length), more: false, changes: state.versions.filter((version) => version.seq > cursor) });
+    return reply({ accepted: changes.length, cursor: Math.max(cursor, state.versions.length), more: false, now: Date.now(), changes: state.versions.filter((version) => version.seq > cursor) });
   });
 }
 
@@ -173,7 +173,7 @@ test("an editor that was open while another tab changed the pressure asks which 
   await expect(question).toHaveCount(0);
   await pressure.fill("2500");
   await expect(question).toBeVisible();
-  await expect(tab.getByText(/It is now stored as .*1500 psi/)).toBeVisible();
+  await expect(tab.getByText(/Current pressure: 1500 psi stored/)).toBeVisible();
   await expect(save).toBeDisabled();
   await tab.getByRole("button", { name: "Load the stored values" }).click();
   await expect(pressure).toHaveValue("1500");

@@ -74,6 +74,7 @@ describe("reading a body from another device", () => {
     ["a pressure below the least to keep", { fill: { ...fill, currentPressureBar: 20 } }],
     ["a cylinder of no size", { fill: { ...fill, waterVolumeL: 0 } }],
     ["a switch deeper than the gas may be breathed", { fill: { ...fill, maximumPPO2: 1.6, gas: { ...record.gas, oxygen: 0.5, role: "deco", switchDepthM: 30 } } }],
+    ["such a switch on a gas whose own role has none", { role: "deco", fill: { ...fill, maximumPPO2: 1.4, gas: { ...record.gas, oxygen: 1, helium: 0, role: "bottom", switchDepthM: 21 } } }],
     ["a field that is not known", { color: "red" }],
     ["a pressure beside whether it is archived", { archive: { archived: false, currentPressureBar: 200 } }],
     ["a gas beside when it was made", { created: { createdAt: "a", updatedAt: "a", gas: record.gas } }],

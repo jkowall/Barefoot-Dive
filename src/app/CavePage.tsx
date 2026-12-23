@@ -323,6 +323,10 @@ export default function CavePage({
     void tankRevision;
     return readTankBank(tanks, pins);
   }, [pins, tanks, tankRevision]);
+  const tankBankNow = useMemo(() => {
+    void tankRevision;
+    return readTankBank(tanks);
+  }, [tanks, tankRevision]);
   const resolved = useMemo(() => resolvePlanInput(draft, tankBank, "cave"), [draft, tankBank]);
   const cylinders = useMemo(() => routeCylinders(draft, resolved), [draft, resolved]);
   const normalizedRoute = useMemo(() => normalizeCaveRoute(route, cylinders), [cylinders, route]);
@@ -687,7 +691,7 @@ export default function CavePage({
       <WarningList items={diagnosticsToItems(routeNotices, preferences.depth)} title="Leg cylinders to confirm" />
       <div className="bf-fold-group">
         <h2>Dive and gases</h2>
-        <PlannerEditor draft={draft} environment="cave" folds={folds} onChange={changeMode} preferences={preferences} showBottomTime={false} tankBank={tankBank} unavailableSources={resolved.unavailableSources} />
+        <PlannerEditor draft={draft} environment="cave" folds={folds} onChange={changeMode} preferences={preferences} showBottomTime={false} tankBank={tankBank} tankBankNow={tankBankNow} unavailableSources={resolved.unavailableSources} />
       </div>
       <Panel actions={<ActionButton onClick={addLeg} quiet>Add route leg</ActionButton>} title="Penetration route">
         <CaveRouteTimeline model={timeline} onScenarioActivate={focusSetupScenario} onSegmentActivate={focusSetupRoute} preferences={preferences} />

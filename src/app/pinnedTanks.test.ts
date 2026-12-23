@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { barGauge } from "../domain/units";
+import { barGauge, meters } from "../domain/units";
 import { tank } from "../storage/testing/fixtures";
 import type { TankRecord } from "../storage/types";
 import { NO_PINS, cylindersIn, pinChanged, pinnedRecords, pinsInUse, withPins, withoutPins } from "./pinnedTanks";
-import { DEFAULT_PLAN_DRAFT } from "./planning";
+import { DEFAULT_PLAN_DRAFT, withTankSourceSelection } from "./planning";
+import { offeredTanks } from "./PlanPage";
 
 const record = (id: string, pressure = 200): TankRecord => ({ ...tank(id), id, currentPressureBar: barGauge(pressure), revision: 1, archived: false, createdAt: "a", updatedAt: "a" });
 
@@ -38,4 +39,15 @@ describe("cylinders pinned to their values from before", () => {
     expect(fewer.size).toBe(1);
     expect(pinsInUse(fewer, cylindersIn(draft({ bottomGas: "a", travelGas: "a" }))).size).toBe(0);
   });
+});
+
+it("a gas chooses from the cylinders as they are now, and keeps the one it has", () => {
+  const before = { ...record("a"), gas: { ...record("a").gas, switchDepthM: meters(21) } };
+  const now = { ...record("a", 70), gas: { ...before.gas, switchDepthM: meters(30) } };
+  expect(offeredTanks("a", [before], [now, record("b")])).toEqual([before, record("b")]);
+  expect(offeredTanks(undefined, [before], [now])).toEqual([now]);
+  expect(offeredTanks("a", [before], [])).toEqual([before]);
+  // Chosen for a bailout gas: the depth and the mix of one time.
+  const bailout = { ...DEFAULT_PLAN_DRAFT.diluent, role: "bailout" as const, cylinderId: undefined };
+  expect(withTankSourceSelection(bailout, "a", offeredTanks(undefined, [before], [now])).switchDepthM).toBe(30);
 });

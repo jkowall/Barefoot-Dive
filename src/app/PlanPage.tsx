@@ -89,6 +89,16 @@ export function readTankBank(store?: TankBankStore, pins: PinnedTanks = NO_PINNE
 }
 
 /**
+ * What one gas can choose from: every cylinder as it is now, and the one it has as the plan uses it.
+ * The mix, the pressure, and the switch depth of a cylinder chosen now are then of one time.
+ */
+export function offeredTanks(own: string | undefined, inPlan: readonly TankRecord[], now: readonly TankRecord[]): readonly TankRecord[] {
+  const used = inPlan.find((tank) => tank.id === own);
+  if (used === undefined) return now;
+  return now.some((tank) => tank.id === own) ? now.map((tank) => (tank.id === own ? used : tank)) : [...now, used];
+}
+
+/**
  * A gas whose selected Tank Bank cylinder cannot be used: why, and exactly the ad hoc values a
  * detach would calculate with. The cylinder fields stay read-only until the diver detaches.
  */
@@ -408,6 +418,7 @@ export function PlannerEditor({
   draft,
   onChange,
   tankBank,
+  tankBankNow,
   unavailableSources,
   preferences,
   environment = "open-water",
@@ -417,6 +428,8 @@ export function PlannerEditor({
   readonly draft: PlanDraft;
   readonly onChange: (next: PlanDraft) => void;
   readonly tankBank: TankBankSnapshot;
+  /** The same without the values from before that this plan holds on to: what a gas chooses from. */
+  readonly tankBankNow: TankBankSnapshot;
   /** Active gases whose selected Tank Bank cylinder cannot be used, from `resolvePlanInput`. */
   readonly unavailableSources: readonly UnavailableTankSource[];
   readonly preferences: UnitPreferences;
@@ -431,6 +444,8 @@ export function PlannerEditor({
   const gasOnly = isGasOnlyPlan(draft, environment);
   const stopIncrementM = planStopIncrementM(draft);
   const tanks = selectableTanks(tankBank);
+  const tanksNow = selectableTanks(tankBankNow);
+  const offered = (gas: GasDraft) => offeredTanks(gas.cylinderId, tanks, tanksNow);
   const unavailableByGas = new Map(unavailableSources.map((source) => [source.gasKey, source]));
   const selectedBy = new Map(selectedTankSources(draft, tankBank, environment).map((source) => [source.record.id, source.gases]));
   const gasNote = gasOnly
@@ -553,9 +568,9 @@ export function PlannerEditor({
       title="Open-circuit gases"
     >
       <p className="bf-panel__note">{gasNote}</p>
-      <GasEditor gasOnly={gasOnly} onChange={(bottomGas) => set("bottomGas", bottomGas)} preferences={preferences} reserveKind={draft.reserve.kind} selectedBy={selectedBy} showSwitchDepth={draft.travelGasEnabled} stopIncrementM={stopIncrementM} tanks={tanks} unavailable={unavailableByGas.get(draft.bottomGas.key)} value={draft.bottomGas} />
+      <GasEditor gasOnly={gasOnly} onChange={(bottomGas) => set("bottomGas", bottomGas)} preferences={preferences} reserveKind={draft.reserve.kind} selectedBy={selectedBy} showSwitchDepth={draft.travelGasEnabled} stopIncrementM={stopIncrementM} tanks={offered(draft.bottomGas)} unavailable={unavailableByGas.get(draft.bottomGas.key)} value={draft.bottomGas} />
       <ToggleField checked={draft.travelGasEnabled} hint="Required for a hypoxic bottom mix; set the bottom-gas switch depth before calculating." label="Use travel gas" onChange={(travelGasEnabled) => set("travelGasEnabled", travelGasEnabled)} />
-      {draft.travelGasEnabled && <GasEditor gasOnly={gasOnly} onChange={(travelGas) => set("travelGas", travelGas)} preferences={preferences} reserveKind={draft.reserve.kind} selectedBy={selectedBy} stopIncrementM={stopIncrementM} tanks={tanks} unavailable={unavailableByGas.get(draft.travelGas.key)} value={draft.travelGas} />}
+      {draft.travelGasEnabled && <GasEditor gasOnly={gasOnly} onChange={(travelGas) => set("travelGas", travelGas)} preferences={preferences} reserveKind={draft.reserve.kind} selectedBy={selectedBy} stopIncrementM={stopIncrementM} tanks={offered(draft.travelGas)} unavailable={unavailableByGas.get(draft.travelGas.key)} value={draft.travelGas} />}
       {draft.decoGases.map((gas, index) => <GasEditor
         gasOnly={gasOnly}
         folds={folds}
@@ -568,7 +583,7 @@ export function PlannerEditor({
         selectedBy={selectedBy}
         stopIncrementM={stopIncrementM}
         switchable
-        tanks={tanks}
+        tanks={offered(gas)}
         unavailable={unavailableByGas.get(gas.key)}
         value={gas}
       />)}
@@ -663,7 +678,7 @@ export function PlannerEditor({
             value={draft.diluentPreBailoutUseL === undefined ? undefined : surfaceGasInputValue(draft.diluentPreBailoutUseL, preferences.cylinderCapacity)}
           />
         </div>}
-        <GasEditor gasOnly={gasOnly} onChange={(diluent) => set("diluent", diluent)} preferences={preferences} reserveKind={draft.reserve.kind} selectedBy={selectedBy} stopIncrementM={stopIncrementM} tanks={tanks} unavailable={unavailableByGas.get(draft.diluent.key)} value={draft.diluent} />
+        <GasEditor gasOnly={gasOnly} onChange={(diluent) => set("diluent", diluent)} preferences={preferences} reserveKind={draft.reserve.kind} selectedBy={selectedBy} stopIncrementM={stopIncrementM} tanks={offered(draft.diluent)} unavailable={unavailableByGas.get(draft.diluent.key)} value={draft.diluent} />
       </Panel>
       <Panel
         actions={<ActionButton onClick={() => addGas("bailoutGases", "bailout")} quiet>Add bailout gas</ActionButton>}
@@ -682,7 +697,7 @@ export function PlannerEditor({
           selectedBy={selectedBy}
           stopIncrementM={stopIncrementM}
           switchable
-          tanks={tanks}
+          tanks={offered(gas)}
           unavailable={unavailableByGas.get(gas.key)}
           value={gas}
         />)}
@@ -764,6 +779,10 @@ export default function PlanPage({
     void tankRevision;
     return readTankBank(tanks, pins);
   }, [pins, tanks, tankRevision]);
+  const tankBankNow = useMemo(() => {
+    void tankRevision;
+    return readTankBank(tanks);
+  }, [tanks, tankRevision]);
   const resolved = useMemo(() => resolvePlanInput(draft, tankBank), [draft, tankBank]);
   const sharedSources = useMemo(() => sharedTankSourceDiagnostics(draft, tankBank), [draft, tankBank]);
   // No input exists while a selected Tank Bank source is unavailable, or while one record is selected for
@@ -943,7 +962,7 @@ export default function PlanPage({
       {status === "needs-attention" && <WarningList items={diagnosticItems(session.diagnostics, preferences.depth)} title="Calculation diagnostics" />}
       <WarningList items={diagnosticItems(resolved.diagnostics, preferences.depth)} title="Tank Bank sources unavailable" />
       <WarningList items={diagnosticItems(sharedSources, preferences.depth)} title="Shared Tank Bank cylinders" />
-      <PlannerEditor draft={draft} folds={folds} onChange={onDraftChange} preferences={preferences} tankBank={tankBank} unavailableSources={resolved.unavailableSources} />
+      <PlannerEditor draft={draft} folds={folds} onChange={onDraftChange} preferences={preferences} tankBank={tankBank} tankBankNow={tankBankNow} unavailableSources={resolved.unavailableSources} />
     </div> : stayInReview ? <PlanResultView
       attentionDiagnostics={status === "needs-attention"
         ? diagnosticItems(session.diagnostics, preferences.depth)

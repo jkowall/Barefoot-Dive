@@ -80,7 +80,7 @@ The app reads an account in two requests, `GET /api/auth/session` and then `GET 
 
 ## Sync transport
 
-`POST /api/sync` takes `{ deviceId, cursor, changes }`, where each change is `{ kind, id, hlc, deleted, body }`, and returns `{ accepted, cursor, more, changes }`. Each returned change also has `seq`, its place in the account's sequence, and `deviceId`, the device that pushed it.
+`POST /api/sync` takes `{ deviceId, cursor, changes }`, where each change is `{ kind, id, hlc, deleted, body }`, and returns `{ accepted, cursor, more, now, changes }`, with the server's time in `now`. Each returned change also has `seq`, its place in the account's sequence, and `deviceId`, the device that pushed it.
 
 - The server stores every version it is sent and resolves nothing. Choosing between versions is the device's job.
 - `body` is a string the device made. The server stores and returns it byte for byte and never parses it. A deletion (`deleted: true`) has no body.

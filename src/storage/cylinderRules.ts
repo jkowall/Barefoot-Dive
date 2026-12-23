@@ -11,7 +11,7 @@ const HAIR = 1e-9;
 
 export function cylinderFaults(cylinder: Pick<Cylinder, "waterVolumeL" | "workingPressureBar" | "currentPressureBar" | "minimumPressureBar" | "maximumPPO2" | "gas">): readonly string[] {
   const { waterVolumeL, workingPressureBar, currentPressureBar, minimumPressureBar = 0, maximumPPO2, gas } = cylinder;
-  const { oxygen, helium, role, switchDepthM } = gas;
+  const { oxygen, helium, switchDepthM } = gas;
   const faults = [
     ...(waterVolumeL > 0 ? [] : ["waterVolumeL"]),
     ...(workingPressureBar > 0 ? [] : ["workingPressureBar"]),
@@ -20,7 +20,8 @@ export function cylinderFaults(cylinder: Pick<Cylinder, "waterVolumeL" | "workin
     ...(oxygen > 0 && helium >= 0 && oxygen + helium <= 1 + HAIR ? [] : ["gas"]),
     ...(maximumPPO2 > 0 ? [] : ["maximumPPO2"]),
   ];
-  if (faults.length > 0 || switchDepthM === undefined || (role !== "deco" && role !== "bailout")) return faults;
+  // Whatever its role says: any cylinder can be chosen for a deco or bailout gas, which then takes this depth.
+  if (faults.length > 0 || switchDepthM === undefined) return faults;
   const mod = calculateMOD({ oxygen, maximumPPO2, ...DEFAULT_ENVIRONMENT });
   return switchDepthM >= 0 && mod.ok && switchDepthM <= mod.value.depthM + HAIR ? [] : ["switchDepthM"];
 }

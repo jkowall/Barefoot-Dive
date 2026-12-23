@@ -6,6 +6,7 @@
  */
 import { isFiniteNumber, isObject } from "./codec";
 import { cylinderIssues, isSavedPlan } from "./schema";
+import type { CavePlanInput, CavePlanResult } from "../cave";
 import type { DivePlan, DivePlanInput } from "../domain/types";
 
 type Check = (value: unknown) => boolean;
@@ -49,8 +50,19 @@ const planParts: Check = shape({
 });
 // The summary names the depth that was planned, which a route need not reach.
 const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
-/** The schedule runs from the surface back to it without a gap, and the stops and the summary say what it does. */
-function agrees({ segments, stops, summary }: Pick<DivePlan, "segments" | "stops" | "summary">): boolean {
+/** The stops of a schedule, as the engine lists them: what follows at one depth on one gas is one stop. */
+function stopsOf(segments: DivePlan["segments"]): DivePlan["stops"] {
+  const stops: { depthM: number; durationSeconds: number; gasId: string; gasName: string }[] = [];
+  for (const { kind, endDepthM, durationSeconds, gasId, gasName } of segments) {
+    if (kind !== "stop") continue;
+    const last = stops.at(-1);
+    if (last !== undefined && last.depthM === endDepthM && last.gasId === gasId) last.durationSeconds += durationSeconds;
+    else stops.push({ depthM: endDepthM, durationSeconds, gasId, gasName });
+  }
+  return stops as unknown as DivePlan["stops"];
+}
+/** The schedule runs from the surface back to it without a gap, and the stops, the summary, and the gas say what it does. */
+function agrees({ segments, stops, summary, gasLedger }: Pick<DivePlan, "segments" | "stops" | "summary" | "gasLedger">): boolean {
   let time = 0;
   let depth = 0;
   let deepest = 0;
@@ -60,13 +72,18 @@ function agrees({ segments, stops, summary }: Pick<DivePlan, "segments" | "stops
     depth = segment.endDepthM;
     deepest = Math.max(deepest, segment.startDepthM, segment.endDepthM);
   }
+  const made = stopsOf(segments);
   const stopped = stops.reduce((sum, stop) => sum + stop.durationSeconds, 0);
-  const held = segments.filter((segment) => segment.kind === "stop");
+  const ascends = summary.runtimeSeconds - summary.ttsSeconds;
+  // On a bailout, what is breathed from the first moment off the loop.
+  const open = segments.slice(Math.max(0, segments.findIndex((segment) => segment.kind === "bailout"))).filter((segment) => segment.setpointBar === undefined && segment.durationSeconds > 0);
   return segments.length > 0 && near(depth, 0)
-    && near(held.reduce((sum, segment) => sum + segment.durationSeconds, 0), stopped) && held.every((segment) => stops.some((stop) => near(stop.depthM, segment.endDepthM)))
+    && made.length === stops.length && made.every((stop, index) => near(stop.depthM, stops[index].depthM) && near(stop.durationSeconds, stops[index].durationSeconds) && stop.gasId === stops[index].gasId && stop.gasName === stops[index].gasName)
     && near(summary.runtimeSeconds, time) && deepest <= summary.maximumDepthM + 1e-3 && near(summary.decompressionSeconds, stopped)
-    && stops.every((stop) => segments.some((segment) => segment.gasId === stop.gasId && segment.gasName === stop.gasName && near(segment.endDepthM, stop.depthM)))
-    && (stops.length === 0 ? true : near(summary.firstStopDepthM ?? -1, stops[0].depthM));
+    && (stops.length === 0 || near(summary.firstStopDepthM ?? -1, stops[0].depthM))
+    // The ascent begins where a part of the schedule does, and every stop comes after that.
+    && (near(ascends, time) || segments.some((segment) => near(segment.startRuntimeSeconds, ascends))) && segments.every((segment) => segment.kind !== "stop" || segment.startRuntimeSeconds > ascends - 1e-3)
+    && open.every((segment) => gasLedger.some((entry) => entry.gasId === segment.gasId));
 }
 const plan: Check = both(planParts, (value) => agrees(value as DivePlan));
 const settings = shape({
@@ -116,7 +133,31 @@ const LOOP = /^CCR \d+\.\d+ \/ /;
 function breathes(plan: DivePlan, input: DivePlanInput): boolean {
   const gases = input.mode === "oc" ? [input.bottomGas, ...(input.travelGas ? [input.travelGas] : []), ...input.decoGases] : [input.diluent, ...input.bailoutGases];
   const known = new Map(gases.map((one) => [one.id, one.name]));
-  return [...plan.segments, ...plan.stops, ...plan.gasLedger].every((part) => known.get(part.gasId) === part.gasName.replace(LOOP, "")) && (plan.bailoutPlan === undefined || breathes(plan.bailoutPlan, input));
+  const cylinders = new Map(input.cylinders.map((one) => [one.id, one]));
+  const isKnown = ({ gasId, gasName }: { readonly gasId: string; readonly gasName: string }, onLoop: boolean): boolean => {
+    const name = known.get(gasId);
+    return name !== undefined && (gasName === name || (onLoop && gasName.replace(LOOP, "") === name));
+  };
+  return plan.segments.every((part) => isKnown(part, input.mode === "ccr" && part.setpointBar !== undefined))
+    && plan.stops.every((part) => isKnown(part, input.mode === "ccr")) && plan.gasLedger.every((part) => isKnown(part, false))
+    // What a cylinder holds is what the dive was planned with.
+    && plan.gasLedger.every(({ cylinderId, cylinderWaterVolumeL, startingPressureBar }) => {
+      if (cylinderId === undefined) return true;
+      const cylinder = cylinders.get(cylinderId);
+      return cylinder !== undefined && (cylinderWaterVolumeL === undefined || near(cylinderWaterVolumeL, cylinder.waterVolumeL)) && (startingPressureBar === undefined || startingPressureBar <= cylinder.currentPressureBar + 1e-3);
+    })
+    && (plan.bailoutPlan === undefined || breathes(plan.bailoutPlan, input));
+}
+
+/** The way out is the way in, turned round, and the totals are those of the legs. */
+function routeAgrees({ dive, mode: kind, route }: CavePlanInput, result: CavePlanResult): boolean {
+  const total = (of: (leg: CavePlanInput["route"][number]) => number): number => route.reduce((sum, leg) => sum + of(leg), 0);
+  const back = [...route].reverse();
+  return route.length > 0 && kind === dive.mode && result.exitTimeline.length === back.length
+    && result.exitTimeline.every((leg, index) => near(leg.startDepthM, back[index].endDepthM) && near(leg.endDepthM, back[index].startDepthM) && near(leg.distanceM, back[index].distanceM) && near(leg.durationSeconds, back[index].durationSeconds))
+    && near(result.route.penetrationDistanceM, total((leg) => leg.distanceM)) && near(result.route.exitDistanceM, total((leg) => leg.distanceM))
+    && near(result.route.penetrationTimeSeconds, total((leg) => leg.durationSeconds)) && near(result.route.exitTimeSeconds, total((leg) => leg.durationSeconds))
+    && near(result.route.runtimeSeconds, result.base.summary.runtimeSeconds);
 }
 
 /** The parts of a saved plan that fail; an empty list means that all of it can be shown. */
@@ -129,6 +170,7 @@ export function savedPlanIssues(value: unknown): readonly string[] {
   const cavePlans = result === undefined ? [] : [result.base, ...result.scenarios.flatMap((scenario) => scenario.plan ?? [])];
   return [
     ...(breathes(calculatedPlan, input) ? [] : ["calculatedPlan"]),
+    ...((caveInputSnapshot === undefined) === (result === undefined) && (caveInputSnapshot === undefined || result === undefined || routeAgrees(caveInputSnapshot, result)) ? [] : ["caveInputSnapshot"]),
     ...(cavePlans.every((one) => breathes(one, caveInputSnapshot?.dive ?? input)) ? [] : ["caveResultSnapshot"]),
   ];
 }

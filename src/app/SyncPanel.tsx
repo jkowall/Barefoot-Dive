@@ -4,7 +4,7 @@
  */
 import { Button, Callout } from "barefoot-design";
 import type { Library } from "../storage/library";
-import { fillText, type UnitPreferences } from "./helpers";
+import { fillDifferences, type UnitPreferences } from "./helpers";
 import { formatTime, isComplete, type Sync } from "./sync";
 import { HELD_WORDS, SYNC, SYNC_OUTCOMES, heldGroup, refusedLine } from "./syncWords";
 
@@ -40,14 +40,14 @@ export function SyncPanel({ sync, accountId, disabled, onAskReplace }: {
       </Callout>}
       {deletions.length > 0 && <Callout
         actions={<>
-          <Button disabled={held} onClick={() => sync.keepDeleted(accountId)} variant="secondary">{SYNC.deletedKeep}</Button>
-          <Button disabled={held} onClick={() => sync.claim(accountId, "deletions")} variant="secondary">{SYNC.deletedDelete}</Button>
+          <Button disabled={held} onClick={() => sync.keepDeleted(accountId, deletions)} variant="secondary">{SYNC.deletedKeep}</Button>
+          <Button disabled={held} onClick={() => sync.claim(accountId, deletions)} variant="secondary">{SYNC.deletedDelete}</Button>
         </>}
         title={SYNC.deletedTitle(deletions.length)}
         tone="caution"
       >
         <p>{SYNC.deletedBody}</p>
-        <ul className="bf-account__issues">{deletions.map((name, index) => <li key={`${index} ${name}`}>{name || SYNC.deletedUnnamed}</li>)}</ul>
+        <ul className="bf-account__issues">{deletions.map(({ seq, name }) => <li key={seq}>{name || SYNC.deletedUnnamed}</li>)}</ul>
       </Callout>}
       <p className="bf-field__hint">{isComplete(sync) ? `${SYNC.lastNote} ` : ""}{SYNC.otherDevicesNote}</p>
       <div className="bf-account__buttons"><Button disabled={held} onClick={sync.now} variant="secondary">{SYNC.now}</Button></div>
@@ -88,8 +88,7 @@ export function SyncIssues({ sync, library, units }: { readonly sync: Sync; read
     >
       <p>{SYNC.asideBody}</p>
       <ul className="bf-account__issues">
-        <li>{SYNC.asideInUse(fillText(aside.inUse, units))}</li>
-        <li>{SYNC.asideHere(fillText(aside.here, units))}</li>
+        {fillDifferences(aside.inUse, aside.here, units).map(({ label, a, b }) => <li key={label}>{SYNC.asideLine(label, a, b)}</li>)}
       </ul>
     </Callout>)}
     {sync.partial > 0 && <Callout title={SYNC.partialTitle(sync.partial)} tone="caution"><p>{SYNC.partialBody}</p></Callout>}
