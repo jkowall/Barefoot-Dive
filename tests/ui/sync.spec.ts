@@ -572,14 +572,76 @@ test("a cylinder another account changed says so in Tank Bank, and goes back to 
   await page.reload();
   await nav(page, "Tank bank");
   await expect(page.locator(".bf-record")).toContainText("Changes to this cylinder are on this device only");
+  // Two tabs plan with what is discarded next.
+  const tab = await context.newPage();
+  await tab.goto("/");
+  for (const one of [page, tab]) {
+    await nav(one, "Tank bank");
+    await one.locator(".bf-record").getByRole("button", { name: "Use", exact: true }).click();
+    await expect(one.getByText("Plan started")).toBeVisible();
+  }
   const dialog = await openAccount(page);
-  await dialog.getByRole("button", { name: "Discard" }).click();
-  await page.getByRole("dialog", { name: "Discard the changes to “Left twin”?" }).getByRole("button", { name: "Discard the changes" }).click();
+  const discard = async () => {
+    await dialog.getByRole("button", { name: "Discard" }).click();
+    await page.getByRole("dialog", { name: "Discard the changes to “Left twin”?" }).getByRole("button", { name: "Discard the changes" }).click();
+  };
+  // Without a connection the account's version could not come, so what is here stays.
+  await expect(dialog.getByRole("button", { name: "Discard" })).toBeEnabled();
+  state.offline = true;
+  await discard();
+  await expect(dialog.getByText("The server did not answer.")).toBeVisible();
+  await expect(dialog.getByText("changed around the time")).toBeVisible();
+  state.offline = false;
+  await discard();
   await expect(dialog.getByText("changed around the time")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).click();
+  for (const one of [page, tab]) {
+    await expect(one.getByText("Plan started")).toBeVisible();
+    await expect(one.getByText("A cylinder in this plan changed on another device or in another tab")).toHaveCount(0);
+    await expect(one.getByText("1500 psi")).toHaveCount(0);
+  }
+  await nav(page, "Tank bank");
   await expect(page.locator(".bf-record")).toContainText(shown!);
   await expect(page.locator(".bf-record")).not.toContainText("on this device only");
   expect(state.versions).toHaveLength(1);
+});
+
+test("a plan names its cylinder when discarding a name brings another device's pressure", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await startSync(page);
+  await expect.poll(() => state.versions.length).toBe(1);
+  state.accountId = "a-2";
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Menu, sync needs your attention" })).toBeVisible();
+  await nav(page, "Tank bank");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("textbox", { name: "Cylinder name" }).fill("Theirs");
+  await page.getByRole("button", { name: "Save cylinder" }).click();
+  await expect(page.locator(".bf-record")).toContainText("Theirs");
+  state.accountId = "a-1";
+  await page.reload();
+  await nav(page, "Tank bank");
+  await expect(page.locator(".bf-record")).toContainText("on this device only");
+  await page.locator(".bf-record").getByRole("button", { name: "Use", exact: true }).click();
+  await expect(page.getByText("Plan started")).toBeVisible();
+  // Another device typed a pressure since.
+  const [first] = state.versions;
+  const body = JSON.parse(first!.body!) as { fields: { fill: { s: string; x: { currentPressureBar: number } } } };
+  const hlc = first!.hlc.replace(/^\d+/, (time) => String(Number(time) + 1).padStart(time.length, "0"));
+  body.fields.fill = { s: hlc, x: { ...body.fields.fill.x, currentPressureBar: 70 } };
+  state.versions.push({ ...first!, seq: 2, hlc, deviceId: "tablet", body: JSON.stringify(body) });
+  const dialog = await openAccount(page);
+  await dialog.getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("dialog", { name: "Discard the changes to “Theirs”?" }).getByRole("button", { name: "Discard the changes" }).click();
+  await expect(dialog.getByText("changed around the time")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(page.getByText("A cylinder in this plan changed on another device or in another tab")).toBeVisible();
+  await nav(page, "Tank bank");
+  await expect(page.locator(".bf-record")).toContainText("Left twin");
+  await expect(page.locator(".bf-record")).toContainText("1015 psi");
 });
 
 test("signing out pauses sync, marks the menu button, and keeps the records", async ({ page, context }) => {

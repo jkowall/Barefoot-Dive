@@ -124,6 +124,10 @@ type Clock = { readonly deviceId: string; readonly last?: string; readonly seen?
 type Taken = Readonly<Record<string, { readonly marks: Readonly<Record<string, string>>; readonly stamps: Readonly<Record<string, string>>; readonly revision?: number }>>;
 type Decoded = { readonly fields: Fields } | { readonly deleted: true } | { readonly reason: HeldReason };
 
+/** What the diver discarded. `fills`: a plan that has these values of the cylinder has what was discarded, and any other has not. */
+export type Discarded = { readonly keys: readonly RecordKey[]; readonly fills: ReadonlyMap<string, Fill> };
+const NOTHING_DISCARDED: Discarded = { keys: [], fills: new Map() };
+
 /** The change was to a record that is no longer there: another device or tab deleted it. */
 export class RecordGone extends Error {
   public constructor() { super("This record was deleted on another device or in another tab."); }
@@ -655,24 +659,30 @@ export class RecordDatabase {
   /**
    * The diver said that these, changed under another account, do not belong to this one. The account's
    * version comes back with the next sync, which reads it from its start. What the account never had is
-   * gone. A record changed again since the diver was asked stays. Answers with those that went.
+   * gone. A record changed again since the diver was asked stays, and so does everything once a tab
+   * signed out of `session`. Answers with those that went, and for each cylinder whose size, gas, or
+   * pressures were among the changes, with those as they were here.
    */
-  public discard(accountId: string, shown: readonly UnclaimedChange[]): Promise<readonly RecordKey[]> {
+  public discard(accountId: string, shown: readonly UnclaimedChange[], session: string): Promise<Discarded> {
     return this.transaction("readwrite", async (tx) => {
       const state = await this.syncState(tx);
-      if (state?.accountId !== accountId || state.elsewhere !== undefined) return [];
+      if (state?.accountId !== accountId || state.elsewhere !== undefined || await this.session(tx) !== session) return NOTHING_DISCARDED;
       const waiting = (await this.outbox(tx)).filter((entry) => entry.unclaimed === true && !entry.deleted);
       const asked = (id: string) => waiting.every((entry) => entry.id !== id || shown.some(({ seq }) => seq === entry.seq));
       const gone = new Map<string, RecordKey>();
-      for (const { kind, id } of waiting) if (asked(id)) {
+      const fills = new Map<string, Fill>();
+      for (const { kind, id, body } of waiting) if (asked(id)) {
+        const read = kind === "cylinder" && body !== undefined ? readBody(kind, body, this.now()) : undefined;
+        const fill = typeof read === "object" && read.fields.fill !== undefined ? valueOf(await this.row(tx, kind, id), "fill") : undefined;
+        if (fill !== undefined) fills.set(id, fill as Fill);
         // A plan and its title go together: neither is shown without the other.
         for (const one of kind === "savedPlan" || kind === "savedPlanState" ? ["savedPlan", "savedPlanState"] as const : [kind]) gone.set(pathOf(one, id), [one, id]);
       }
-      if (gone.size === 0) return [];
+      if (gone.size === 0) return NOTHING_DISCARDED;
       for (const entry of await this.outbox(tx)) if (gone.has(pathOf(entry.kind, entry.id))) this.unqueue(tx, entry.seq!);
       for (const [kind, id] of gone.values()) this.drop(tx, kind, id);
       tx.objectStore("meta").put({ ...state, cursor: 0, incomplete: true } satisfies SyncState, "sync");
-      return [...gone.values()];
+      return { keys: [...gone.values()], fills };
     });
   }
 

@@ -6,7 +6,7 @@
  */
 import { storageOptions } from "./adapter";
 import { diagnostic, isObject, readJson } from "./codec";
-import { DeletesEverywhere, FillChanged, RecordDatabase, RecordGone, type LegacyRecord, type OlderChange, type Operation, type RecordKey, type TakenOver } from "./database";
+import { DeletesEverywhere, type Discarded, FillChanged, RecordDatabase, RecordGone, type LegacyRecord, type OlderChange, type Operation, type RecordKey, type TakenOver } from "./database";
 import { SETTINGS_ID, stamped, changedValues, cylinderHeld, cylinderOf, isOutdated, isUnread, otherFill, cylinderValues, planStateValues, planValues, preferencesOf, savedPlanOf, versionOf, type Row } from "./fields";
 import { unknownTime } from "./hlc";
 import type { UnitPreferences } from "./preferences";
@@ -27,7 +27,7 @@ export const DEFAULT_UNITS: UnitPreferences = { depth: "imperial", pressure: "ps
 
 export type LibraryEvent =
   /** Another device or tab changed records. `cylinders` holds those that changed, as they were. */
-  | { readonly kind: "arrived"; readonly cylinders: ReadonlyMap<string, TankRecord>; /** Not shown any more, since another device has a later version that cannot be used here. No plan may go on with them. */ readonly hidden?: ReadonlySet<string> }
+  | { readonly kind: "arrived"; readonly cylinders: ReadonlyMap<string, TankRecord>; /** Not shown any more, since another device has a later version that cannot be used here. No plan may go on with them. */ readonly hidden?: ReadonlySet<string>; /** Values the diver discarded. No plan may go on with these, and one that has others of the cylinder keeps them. */ readonly discarded?: ReadonlyMap<string, Fill> }
   /** A change made here could not be stored. */
   | { readonly kind: "failed"; readonly message: string }
   /** Another tab started or changed syncing on this device. */
@@ -45,6 +45,8 @@ export type Library = {
   readonly database?: RecordDatabase;
   /** Sync stored these: show them, and tell the other tabs. */
   readonly arrived: (keys: readonly RecordKey[]) => Promise<void>;
+  /** The diver discarded what was here of these. No screen goes on with it, in this tab or another. */
+  readonly discarded: (what: Discarded) => Promise<void>;
   /** Tells the other tabs that syncing started or changed. */
   readonly syncChanged: () => void;
   /** Shows what other tabs stored, if this one slept through their word of it. */
@@ -85,6 +87,11 @@ export type Aside = {
 };
 export type Fill = Pick<TankRecord, "waterVolumeL" | "workingPressureBar" | "gas" | "maximumPPO2" | "currentPressureBar" | "minimumPressureBar">;
 
+/** Whether these are the size, gas, and pressures of this cylinder. */
+export const isFill = (record: Fill, fill: Fill | undefined): boolean => fill !== undefined
+  && (["waterVolumeL", "workingPressureBar", "maximumPPO2", "currentPressureBar", "minimumPressureBar"] as const).every((name) => record[name] === fill[name])
+  && record.gas.oxygen === fill.gas.oxygen && record.gas.helium === fill.gas.helium;
+
 const isPreferences = (value: unknown): value is Partial<UnitPreferences> => isObject(value);
 
 const UNITS: { readonly [Name in keyof UnitPreferences]: readonly UnitPreferences[Name][] } = { depth: ["imperial", "metric"], pressure: ["psi", "bar"], cylinderCapacity: ["imperial", "metric"] };
@@ -120,6 +127,7 @@ function localLibrary(given: StorageOptions, notices: readonly string[] = []): L
     savePreferences: (_shown, next) => options.storage.setItem(PREFERENCES_KEY, JSON.stringify(next)),
     subscribe: () => () => undefined,
     arrived: async () => undefined,
+    discarded: async () => undefined,
     syncChanged: () => undefined,
     reconcile: async () => undefined,
     notices,
@@ -387,15 +395,20 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
   const channel = (options.channel ?? (() => (typeof BroadcastChannel === "function" ? new BroadcastChannel(CHANNEL) : undefined)))();
 
   let closed = false;
-  const tell = (message: "sync" | readonly RecordKey[]): void => { if (!closed) channel?.postMessage(message); };
+  const tell = (message: "sync" | readonly RecordKey[] | { readonly discarded: Discarded }): void => { if (!closed) channel?.postMessage(message); };
 
   let older = taken.conflicts;
-  /** Shows what others stored. */
-  const take = async (keys: readonly RecordKey[]): Promise<void> => {
+  /** Shows what others stored. `discarded`: values of them that must not stay in a plan, also when the account's version is here already. */
+  const take = async (keys: readonly RecordKey[], discarded?: Discarded["fills"]): Promise<void> => {
     older = await database.older();
     const before = keep(keys, await database.read(keys));
     const hidden = new Set(keys.flatMap(([kind, id]) => { const row = rows.get(pathOf(kind, id)); return row !== undefined && (row.unsure || isOutdated(row)) ? [id] : []; }));
-    emit({ kind: "arrived", cylinders: new Map([...before].filter(([id]) => !hidden.has(id))), ...(hidden.size > 0 ? { hidden } : {}) });
+    emit({
+      kind: "arrived",
+      cylinders: new Map([...before].filter(([id, was]) => !hidden.has(id) && !isFill(was, discarded?.get(id)))),
+      ...(hidden.size > 0 ? { hidden } : {}),
+      ...(discarded === undefined ? {} : { discarded }),
+    });
   };
   /** What changed is not known here, so the values from before must not go into a plan. */
   const cannotRead = (): void => {
@@ -403,8 +416,8 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
     emit({ kind: "failed", message: broken });
   };
   /** Reads these records again, for example after sync stored them. */
-  const readAgain = (keys: readonly RecordKey[]): Promise<void> => next(async () => {
-    try { await take(keys); } catch { cannotRead(); }
+  const readAgain = (keys: readonly RecordKey[], discarded?: Discarded["fills"]): Promise<void> => next(async () => {
+    try { await take(keys, discarded); } catch { cannotRead(); }
   });
   /** Shows everything that others stored and this tab did not hear of. */
   const takeMissed = async (): Promise<void> => {
@@ -449,6 +462,10 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       void reconcile();
     }
     else if (Array.isArray(event.data)) void readAgain(event.data as RecordKey[]);
+    else if (isObject(event.data) && isObject(event.data.discarded)) {
+      const { keys, fills } = event.data.discarded as unknown as Discarded;
+      void readAgain(keys, fills);
+    }
   });
   // A tab the browser put to sleep hears nothing.
   const onReturn = () => { if (document.visibilityState === "visible") void reconcile(); };
@@ -622,6 +639,12 @@ export async function openLibrary(options: LibraryOptions = {}): Promise<Library
       // Not only these: a tab that was closed in the middle of a sync told nobody what it stored.
       await reconcile();
       // Then what is stored is not what the screens have, and no sync may call itself done.
+      if (broken !== undefined) throw new Error(broken);
+    },
+    discarded: async (what) => {
+      if (what.keys.length === 0) return;
+      tell({ discarded: what });
+      await readAgain(what.keys, what.fills);
       if (broken !== undefined) throw new Error(broken);
     },
     syncChanged: () => tell("sync"),

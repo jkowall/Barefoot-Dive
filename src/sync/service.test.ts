@@ -448,4 +448,31 @@ describe("when this tab syncs", () => {
     expect(world.calls).toHaveLength(2);
     service.close();
   });
+
+  it("discards only right after a sync that finished, in the signing-in it was asked in, and syncs again", async () => {
+    const { world, service } = setUp({ state: synced });
+    const done: string[] = [];
+    const discard = () => service.discard((session) => { done.push(`${session === world.signingIn} after ${world.calls.length}`); return Promise.resolve(); });
+    const page = world.answer;
+    world.answer = () => Promise.resolve({ kind: "offline" });
+    await discard();
+    expect(done).toEqual([]);
+    expect(world.statuses.at(-1)).toEqual({ running: false, outcome: "offline" });
+    world.answer = page;
+    world.account = undefined;
+    await discard();
+    world.account = "a-2";
+    await discard();
+    expect(done).toEqual([]);
+    world.account = "a-1";
+    world.calls.length = 0;
+    await discard();
+    expect(done).toEqual(["true after 1"]);
+    expect(world.calls).toHaveLength(2);
+    // Signed out here while the first of the two syncs ran.
+    world.answer = () => { service.stop(); return page(); };
+    await discard();
+    expect(done).toHaveLength(1);
+    service.close();
+  });
 });

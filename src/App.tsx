@@ -4,7 +4,7 @@ import { ENGINE_VERSION } from "./engine/planner";
 import { DIVER_NAME_MAX_LENGTH, readDiverName, storeDiverName } from "./platform/diverName";
 import { applyDisplayTheme, readDisplayTheme, storeDisplayTheme, type DisplayTheme } from "./platform/displayTheme";
 import type { SavedPlanRecord, TankRecord } from "./storage";
-import type { Library } from "./storage/library";
+import { isFill, type Library } from "./storage/library";
 import {
   AppShell,
   CompletionNotice,
@@ -268,7 +268,7 @@ export default function App({ library, libraryError, onRestore }: {
         setCavePins(untouched);
       } else if (event.kind === "arrived") {
         const { plan, cave } = used.current;
-        const usable = (current: Pins) => withoutPins(current, (id) => event.hidden?.has(id) === true);
+        const usable = (current: Pins) => withoutPins(current, (id, record) => event.hidden?.has(id) === true || isFill(record, event.discarded?.get(id)));
         setPlanPins((current) => pinChanged(usable(current), event.cylinders, plan));
         setCavePins((current) => pinChanged(usable(current), event.cylinders, cave));
       } else setGlobalError(event.message);

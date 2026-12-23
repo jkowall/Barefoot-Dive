@@ -45,6 +45,12 @@ export interface SyncService {
   begin(accountId: string, replace: boolean): Promise<void>;
   /** Syncs now, for example because the diver asked. Does nothing on a device that never started. */
   now(): Promise<void>;
+  /**
+   * Runs `work`, which takes records from this device that only the server brings back, so only right
+   * after a sync that finished: the server answers, and this account is still signed in. Syncs again
+   * after it. `work` hears in which signing-in it was asked for.
+   */
+  discard(work: (session: string) => Promise<void>): Promise<void>;
   /** This tab wrote something. Syncs shortly, if anything waits to be sent. */
   written(): void;
   /** The app came into view, or the device came online. */
@@ -288,6 +294,22 @@ export function createSyncService(options: SyncServiceOptions): SyncService {
     signedIn: (accountId) => agree(accountId, false, true),
     begin: (accountId, replace) => agree(accountId, replace, false),
     now: () => attempt("asked"),
+    async discard(work) {
+      const began = stops;
+      const overview = await store.overview().catch(() => undefined);
+      await attempt("asked");
+      if (closed || stops !== began || overview === undefined || (status.outcome !== "done" && status.outcome !== "full")) return;
+      try {
+        // Another tab can hold it up, and the diver can sign out meanwhile.
+        await exclusive(async () => { if (!closed && stops === began) await work(overview.session); }, true);
+      } catch {
+        report({ running: false, outcome: "storage" });
+        settle("storage");
+        return;
+      }
+      if (closed || stops !== began) return;
+      await attempt("asked");
+    },
     written() {
       if (!writesWait()) schedule(AFTER_WRITE_MS, "written");
     },

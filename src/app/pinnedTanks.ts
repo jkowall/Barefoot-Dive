@@ -44,8 +44,8 @@ export function pinsInUse(pins: Pins, used: CylinderUses): Pins {
   return same ? pins : new Map(kept);
 }
 
-export function withoutPins(pins: Pins, gone: (id: string) => boolean): Pins {
-  const kept = [...pins].filter(([id]) => !gone(id));
+export function withoutPins(pins: Pins, gone: (id: string, record: TankRecord) => boolean): Pins {
+  const kept = [...pins].filter(([id, { record }]) => !gone(id, record));
   return kept.length === pins.size ? pins : new Map(kept);
 }
 
