@@ -103,6 +103,8 @@ export type Batch = { readonly accountId: string; /** Which signing-in this is f
  * `was` is the stamp of the fill this one replaced, and `name` what a deleted record was called.
  */
 type OutboxEntry = { readonly seq?: number; readonly kind: RecordKind; readonly id: string; readonly hlc: string; readonly deleted: boolean; readonly body?: string; readonly refused?: RefusedReason; readonly unclaimed?: true; readonly was?: string; readonly name?: string; /** The record began with this change. */ readonly create?: true; /** It, or one that is part of it, was given out to be sent, so the server may have the record. */ readonly tried?: true };
+/** Whether it says what is in the cylinder now, and not only its name or role. */
+const changesFill = ({ kind, deleted, was }: OutboxEntry): boolean => kind === "cylinder" && !deleted && was !== undefined;
 type HeldEntry = PulledChange & { readonly reason: HeldReason; readonly decoder: number };
 type Clock = { readonly deviceId: string; readonly last?: string };
 /**
@@ -595,15 +597,17 @@ export class RecordDatabase {
   /**
    * What fits in a full account. Deletions first and alone, since they make room for more than `room`
    * says and nothing can keep them out, and then what takes no room. Then what a diver could be hurt
-   * by: what is in each cylinder. While one of those waits nothing else goes, so nothing takes its
-   * room. A plan goes alone, once nothing smaller is left to go.
+   * by: what is in each cylinder, and after that a cylinder's name or role. While one of those waits
+   * nothing after it goes, so nothing takes its room. A plan goes alone, once nothing smaller is left to go.
    */
   private async fitting(entries: readonly OutboxEntry[], { room, free }: Exclude<Sending, string>): Promise<readonly OutboxEntry[]> {
     for (const first of [entries.filter((entry) => entry.deleted), entries.filter((entry) => free.has(versionKeyOf(entry)))]) if (first.length > 0) return first;
     const plans = entries.filter((entry) => entry.kind === "savedPlan");
     // A title goes nowhere before its plan.
     const later = new Set(plans.map((entry) => entry.id));
-    const cylinders = entries.filter((entry) => entry.kind === "cylinder");
+    const every = entries.filter((entry) => entry.kind === "cylinder");
+    const filled = new Set(every.filter(changesFill).map(({ id }) => id));
+    const cylinders = filled.size > 0 ? every.filter(({ id }) => filled.has(id)) : every;
     const groups = cylinders.length > 0
       ? [...new Set(cylinders.map(({ id }) => id))].map((id) => cylinders.filter((entry) => entry.id === id))
       : entries.filter((entry) => entry.kind !== "savedPlan" && !(entry.kind === "savedPlanState" && later.has(entry.id))).map((entry) => [entry]);
@@ -639,7 +643,8 @@ export class RecordDatabase {
     let bytes = 0;
     const all = outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined);
     // An account can be full after any batch, so what matters most goes first here too.
-    const rank = ({ deleted, kind }: OutboxEntry) => (deleted ? 0 : kind === "cylinder" ? 1 : kind === "settings" ? 2 : 3);
+    const filled = new Set(all.filter(changesFill).map(({ id }) => id));
+    const rank = ({ deleted, kind, id }: OutboxEntry) => (deleted ? 0 : kind === "cylinder" ? (filled.has(id) ? 1 : 2) : kind === "settings" ? 3 : 4);
     const ready = sending === "all" ? [...all].sort((a, b) => rank(a) - rank(b)) : await this.fitting(all, sending);
     // All that waits of one cylinder goes together, since the other devices would show what came of it.
     const together = [...new Set(ready.map((entry) => (entry.kind === "cylinder" ? entry.id : entry)))].flatMap((one) => (typeof one === "string" ? ready.filter((entry) => entry.kind === "cylinder" && entry.id === one) : [one]));
@@ -824,7 +829,10 @@ export class RecordDatabase {
       // Before what was sent is forgotten: until then it says which fill this device started from.
       const changed = page.more ? [] : await this.publish(tx);
       const sent = new Set<string>();
-      for (const seq of batch.entries) {
+      // One that comes back got there though its answer was lost. No other device makes the same stamp.
+      const back = new Set(page.changes.map(versionKeyOf));
+      const arrived = page.changes.length === 0 ? [] : (await this.outbox(tx)).filter((entry) => entry.tried && back.has(versionKeyOf(entry))).map(({ seq }) => seq!);
+      for (const seq of new Set([...batch.entries, ...arrived])) {
         const entry = await requested(tx.objectStore("outbox").get(seq)) as OutboxEntry | undefined;
         if (entry?.was !== undefined) sent.add(entry.id);
         this.unqueue(tx, seq);

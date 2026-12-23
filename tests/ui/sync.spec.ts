@@ -532,7 +532,7 @@ test("a full account says what does not go out, and marks the menu", async ({ pa
   await addCylinder(page, "Left twin");
   await syncNow(page);
   const dialog = await openAccount(page);
-  await expect(dialog.getByText(/Your account is full, and changes to your cylinders were not sent\. Your other devices may show earlier gases and pressures/)).toBeVisible();
+  await expect(dialog.getByText(/Your account is full, and changes to your cylinders may not have been sent\. Your other devices may show earlier gases and pressures/)).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(page.getByRole("button", { name: /^Menu.+/ })).toBeVisible();
   state.full = false;

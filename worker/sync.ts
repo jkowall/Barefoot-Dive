@@ -114,6 +114,10 @@ const LIVE = `sent.value ->> 'deleted' = 0
           WHERE gone.user_id = ?1 AND gone.kind = CASE sent.value ->> 'kind' WHEN 'savedPlanState' THEN 'savedPlan' ELSE sent.value ->> 'kind' END
             AND gone.record_id = sent.value ->> 'id' AND gone.deleted = 1)`;
 
+/** The deletions of a push. A record deleted twice in it is deleted once. */
+const deletionsOf = (changes: readonly PushedChange[]): string =>
+  JSON.stringify([...new Map(changes.filter((change) => change.deleted).map((change) => [`${change.kind} ${change.id}`, change])).values()]);
+
 /** Of a push's deletions (`sent`), the stored versions they remove. */
 const REMOVED = `SELECT stored.seq FROM json_each(?2) AS sent CROSS JOIN planner_versions AS stored
                 ON stored.user_id = ?1 AND stored.kind = sent.value ->> 'kind' AND stored.record_id = sent.value ->> 'id' AND stored.deleted = 0
@@ -157,8 +161,7 @@ function storing(env: Env, userId: string, request: SyncRequest, now: number, li
         deleted = CASE WHEN excluded.deleted = planner_versions.deleted AND excluded.body IS planner_versions.body THEN planner_versions.deleted ELSE 2 END`;
   const dead = `NOT EXISTS (SELECT 1 FROM planner_versions AS gone
           WHERE gone.user_id = ?1 AND gone.kind = sent.value ->> 'kind' AND gone.record_id = sent.value ->> 'id' AND gone.deleted = 1)`;
-  // Deleted twice in one push is deleted once.
-  const deletions = JSON.stringify([...new Map(request.changes.filter((change) => change.deleted).map((change) => [`${change.kind} ${change.id}`, change])).values()]);
+  const deletions = deletionsOf(request.changes);
   return [
     env.DB.prepare("INSERT INTO planner_usage (user_id, bytes) VALUES (?, 0) ON CONFLICT (user_id) DO UPDATE SET previous = bytes").bind(userId),
     ...(request.changes.some((change) => change.deleted) ? [env.DB.prepare(insert(dead)).bind(userId, deletions, request.deviceId, now)] : []),
@@ -205,9 +208,10 @@ async function isPastLimit(env: Env, userId: string, { changes, deviceId }: Sync
   if (live.reduce((sum, { body }) => sum + VERSION_BYTES + encoder.encode(body ?? "").length, 0) <= left) return false;
   const added = await env.DB.prepare(`SELECT COALESCE(SUM(bytes), 0) AS bytes FROM (${ADDED})`)
     .bind(userId, JSON.stringify(live), deviceId).first<{ bytes: number }>();
+  // Each record once, so that deleting it again and again in one push is no more to read.
   const freed = deleted.size === 0 ? undefined : await env.DB.prepare(
     `SELECT COALESCE(SUM(${VERSION_BYTES} + LENGTH(CAST(body AS BLOB))), 0) AS bytes FROM planner_versions WHERE seq IN (${REMOVED})`,
-  ).bind(userId, JSON.stringify(changes.filter((change) => change.deleted))).first<{ bytes: number }>();
+  ).bind(userId, deletionsOf(changes)).first<{ bytes: number }>();
   return (added?.bytes ?? 0) - (freed?.bytes ?? 0) > Math.max(0, left);
 }
 
