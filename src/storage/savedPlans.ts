@@ -32,8 +32,8 @@ export class SavedPlansStore {
     this.copy = this.source.shared ? (value) => value : clone;
   }
   /** Whether the last change made here is stored for good. Ask right after making it, and before saying that it is saved. */
-  public stored(): Promise<boolean> { return this.source.stored?.() ?? Promise.resolve(true); }
-  private load(): StorageResult<SavedPlanRecord[]> { const result = this.source.read(); return result.ok ? { ok: true, value: result.value.map(this.copy), diagnostics: result.diagnostics } : result; }
+  public stored(): Promise<boolean> { return this.source.stored?.done() ?? Promise.resolve(true); }
+  private load(source: Pick<RecordSource<SavedPlanRecord>, "read"> = this.source): StorageResult<SavedPlanRecord[]> { const result = source.read(); return result.ok ? { ok: true, value: result.value.map(this.copy), diagnostics: result.diagnostics } : result; }
   private save(records: readonly SavedPlanRecord[]): StorageResult<SavedPlanRecord[]> { const result = this.source.write(records); return result.ok ? { ok: true, value: records.map(this.copy), diagnostics: result.diagnostics } : result; }
   private missing(id: string): StorageResult<never> { return { ok: false, error: { code: "STORAGE_INVALID", key: SAVED_PLANS_KEY, message: `Saved plan ${id} was not found.` }, diagnostics: [] }; }
   private snapshot(draft: SavedPlanDraft, id: string, now: string, lineageId: string, revision: number, parentRevisionId?: string): SavedPlanRecord {
@@ -43,8 +43,9 @@ export class SavedPlansStore {
     const gases = gasesForInput(input).map(clone);
     return { id, title: draft.title.trim() || "Untitled plan", createdAt: now, updatedAt: now, archived: false, revision, lineageId, ...(parentRevisionId ? { parentRevisionId } : {}), normalizedInputSnapshot: input, resolvedCylinderSnapshots: cylinders, resolvedGasSnapshots: gases, calculatedPlan: plan, engineVersion: plan.metadata.engineVersion, conventionId: plan.metadata.conventionId, conventionVersion: plan.metadata.conventionVersion, warnings: clone(draft.warnings ?? plan.diagnostics.filter((item) => item.severity !== "error")), ...(draft.caveInputSnapshot ? { caveInputSnapshot: clone(draft.caveInputSnapshot) } : {}), ...(draft.caveResultSnapshot ? { caveResultSnapshot: clone(draft.caveResultSnapshot) } : {}) };
   }
+  /** Only what is stored for good, not a change that is on its way there and may still fail. */
   public list(query: SavedPlanQuery = {}): StorageResult<readonly SavedPlanRecord[]> {
-    const loaded = this.load();
+    const loaded = this.load(this.source.stored);
     if (!loaded.ok) return loaded;
     const search = query.search?.trim().toLocaleLowerCase();
     const gas = query.gas?.trim().toLocaleLowerCase();

@@ -25,7 +25,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     statuses: [] as SyncStatus[],
   };
   const store = {
-    overview: () => Promise.resolve({ ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, arriving: false, held: [], refused: [] }),
+    overview: () => Promise.resolve({ ...(world.state === undefined ? {} : { state: world.state }), waiting: world.waiting, unclaimed: 0, unclaimedDeletions: [], arriving: false, held: [], refused: [] }),
     beginAccount: (accountId: string, replace: boolean) => {
       if (world.state !== undefined && world.state.accountId !== accountId && !replace) {
         world.elsewhere += 1;
@@ -35,7 +35,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
       return Promise.resolve("started" as const);
     },
     retryHeld: () => Promise.resolve([]),
-    nextBatch: () => Promise.resolve({ accountId: world.state?.accountId ?? "", deviceId: "d", cursor: 0, changes: [], entries: [] }),
+    nextBatch: () => Promise.resolve({ accountId: world.state?.accountId ?? "", session: "", deviceId: "d", cursor: 0, changes: [], entries: [] }),
     applyPage: (_batch: Batch, _page: unknown, stopped: () => boolean) => {
       if (stopped()) return Promise.resolve("dropped" as const);
       world.waiting = 0;
@@ -54,6 +54,7 @@ function setUp(options: { readonly state?: SyncState; readonly account?: string 
     },
     exclusive,
     changed: () => Promise.resolve(),
+    started: () => undefined,
     progress: () => undefined,
     onStatus: (status) => world.statuses.push(status),
     visible: () => world.visible,

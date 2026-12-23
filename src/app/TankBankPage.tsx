@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useCallback, useEffect, useState } from "react";
-import { DeleteIcon, InlineFlag } from "barefoot-design";
+import { Callout, DeleteIcon, InlineFlag } from "barefoot-design";
 import { calculateMOD } from "../calculations";
 import { DEFAULT_ENVIRONMENT } from "../domain/defaults";
 import type { CylinderRole } from "../domain/types";
@@ -25,6 +25,7 @@ import {
   depthUnit,
   formatDepth,
   formatDepthBound,
+  fillText,
   formatPressure,
   pressureInputStep,
   pressureInputToCanonical,
@@ -47,7 +48,7 @@ import {
   type TankBankDraftState,
 } from "./tankBankDraft";
 import { SYNC } from "./syncWords";
-import type { TankBankStore } from "../storage/tankBank";
+import { fillConflicts, type TankBankStore } from "../storage/tankBank";
 import type {
   TankRecord,
   StorageDiagnostic,
@@ -164,7 +165,7 @@ export function TankBankPage({
       ? store.edit(
           editing.opened.id,
           toTankDraft(editing.draft, editing.opened),
-          toTankDraft(draftStateFromRecord(editing.opened), editing.opened),
+          { record: editing.opened, draft: toTankDraft(draftStateFromRecord(editing.opened), editing.opened) },
         )
       : store.create(toTankDraft(editing.draft));
     if (mutate(result)) {
@@ -178,9 +179,15 @@ export function TankBankPage({
         label: editing.id ? "Cylinder updated locally" : "Cylinder saved locally",
         description: `${editing.draft.name.trim()} is now available in Tank Bank.`,
       }));
-      setEditing(undefined);
+      setEditing((current) => (current === editing ? undefined : current));
     }
   };
+  // Another device or tab changed the size, gas, or pressures since the editor opened, and so did the diver.
+  const stored = editing?.opened && !saving ? store.get(editing.opened.id) : undefined;
+  const changedElsewhere = editing?.opened && stored?.ok && stored.value
+    && fillConflicts(stored.value, toTankDraft(editing.draft, editing.opened), { record: editing.opened, draft: toTankDraft(draftStateFromRecord(editing.opened), editing.opened) })
+    ? stored.value
+    : undefined;
   const formatVolume = (record: TankRecord) =>
     `${ratedCapacityFromCanonical(record.waterVolumeL, record.workingPressureBar, units.cylinderCapacity).toFixed(1)} ${capacityUnit(units.cylinderCapacity)} ${units.cylinderCapacity === "imperial" ? "rated at working pressure" : "water volume"}`;
   const beginEdit = (record?: TankRecord) => {
@@ -214,7 +221,8 @@ export function TankBankPage({
   const switchDepthError = errors.find(isSwitchDepthError);
   const revalidateSwitchDepth = (draft: TankBankDraftState) => setErrors(validateTankBankDraft(draft));
   return (
-    <>
+    // Nothing else can be begun, or typed, while a cylinder is on its way to storage.
+    <div className="bf-tank-bank" inert={saving}>
       <PageHeader
         title="Tank Bank"
         description="Keep analyzed cylinders ready for explicit planner assignment."
@@ -535,8 +543,17 @@ export function TankBankPage({
               ))}
             </ul>
           )}
+          {changedElsewhere && <div className="bf-tank-changed"><Callout
+            actions={<>
+              <ActionButton onClick={() => beginEdit(changedElsewhere)} quiet>{SYNC.editTheirs}</ActionButton>
+              <ActionButton onClick={() => setEditing({ ...editing, opened: changedElsewhere })} quiet>{SYNC.editMine}</ActionButton>
+            </>}
+            announce
+            title={SYNC.editTitle}
+            tone="caution"
+          ><p>{SYNC.editBody(fillText(changedElsewhere, units))}</p></Callout></div>}
           <div className="bf-inline-actions bf-inline-actions--start">
-            <ActionButton disabled={Boolean(readError)} onClick={save}>Save cylinder</ActionButton>
+            <ActionButton disabled={Boolean(readError) || changedElsewhere !== undefined} onClick={save}>Save cylinder</ActionButton>
             <ActionButton onClick={() => setEditing(undefined)} quiet>
               Cancel
             </ActionButton>
@@ -557,6 +574,6 @@ export function TankBankPage({
         open={Boolean(confirm)}
         title="Delete this cylinder?"
       />
-    </>
+    </div>
   );
 }

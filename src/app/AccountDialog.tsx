@@ -22,6 +22,7 @@ import {
 } from "../auth";
 import type { Library } from "../storage/library";
 import { hasSeenAccounts, type AccountStatus } from "./accountStatus";
+import type { UnitPreferences } from "./helpers";
 import type { Sync } from "./sync";
 import { SyncIssues, SyncPanel } from "./SyncPanel";
 import { SYNC, SYNC_OUTCOMES } from "./syncWords";
@@ -229,10 +230,11 @@ type Account = ReturnType<typeof useAccount>;
  * Close; when the server does not answer, or the sign-in changes while the account is read, it
  * offers to ask again.
  */
-export function AccountDialog({ open, sync, library, hasUnsavedWork, onClose, onStatus }: {
+export function AccountDialog({ open, sync, library, units, hasUnsavedWork, onClose, onStatus }: {
   readonly open: boolean;
   readonly sync: Sync;
   readonly library?: Library;
+  readonly units: UnitPreferences;
   /** Whether leaving the page would lose something the diver entered or calculated. */
   readonly hasUnsavedWork: () => boolean;
   readonly onClose: () => void;
@@ -255,7 +257,7 @@ export function AccountDialog({ open, sync, library, hasUnsavedWork, onClose, on
           <h2 className="bf-dialog__title" id="account-title" ref={headingRef} tabIndex={-1}>{ACCOUNT.title}</h2>
           <IconButton icon={<CloseIcon />} label={ACCOUNT.close} onClick={close} variant="quiet" />
         </header>
-        <AccountPanel account={account} library={library} onAskReplace={setReplacingFor} sync={sync} />
+        <AccountPanel account={account} library={library} onAskReplace={setReplacingFor} sync={sync} units={units} />
       </div>
     </DialogFrame>
     {/* Beside the dialog and not in it, so that Escape here closes only the question. */}
@@ -269,8 +271,7 @@ export function AccountDialog({ open, sync, library, hasUnsavedWork, onClose, on
         if (view.kind !== "signed-in") return;
         const shown = view.sessionId;
         setConfirmingFor(undefined);
-        sync.stop();
-        void act(() => client.deleteAccount(shown), () => ({ tone: "info", text: ACTION_MESSAGES.deleted })).then(sync.now);
+        void act(async () => { await sync.stop(); return client.deleteAccount(shown); }, () => ({ tone: "info", text: ACTION_MESSAGES.deleted })).then(sync.now);
       }}
       open={open && view.kind === "signed-in" && confirmingFor === view.sessionId}
       title={ACCOUNT.confirmTitle}
@@ -297,17 +298,18 @@ export function AccountDialog({ open, sync, library, hasUnsavedWork, onClose, on
   </>;
 }
 
-function AccountPanel({ account, sync, library, onAskReplace }: {
+function AccountPanel({ account, sync, library, units, onAskReplace }: {
   readonly account: Account;
   readonly sync: Sync;
   readonly library?: Library;
+  readonly units: UnitPreferences;
   readonly onAskReplace: (accountId: string) => void;
 }) {
   const { view, busy, notice, setConfirmingFor, act, signIn, tryAgain } = account;
   return (
     <>
       {notice !== undefined && <Callout announce key={notice.key} title={notice.text} tone={notice.tone} />}
-      <SyncIssues library={library} sync={sync} />
+      <SyncIssues library={library} sync={sync} units={units} />
       {view.kind === "checking" && <p className="bf-field__hint" role="status">{view.again ? ACCOUNT.rereading : ACCOUNT.checking}</p>}
       {view.kind === "unavailable" && <p>{ACCOUNT.unavailable}</p>}
       {view.kind === "unreachable" && (
@@ -412,8 +414,7 @@ function AccountPanel({ account, sync, library, onAskReplace }: {
 
           <div className="bf-account__buttons">
             <Button disabled={busy} onClick={() => {
-              sync.stop();
-              void act(() => client.signOut(view.sessionId), () => ({ tone: "info", text: ACTION_MESSAGES.signedOut })).then(sync.now);
+              void act(async () => { await sync.stop(); return client.signOut(view.sessionId); }, () => ({ tone: "info", text: ACTION_MESSAGES.signedOut })).then(sync.now);
             }} variant="secondary">{ACCOUNT.signOut}</Button>
             <Button disabled={busy} icon={<DeleteIcon />} onClick={() => setConfirmingFor(view.sessionId)} variant="destructive">{ACCOUNT.deleteButton}</Button>
           </div>

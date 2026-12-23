@@ -6,12 +6,13 @@
  */
 import { MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, maxBodyBytes, type PulledChange, type PushedChange, type SyncPage, type VersionKey } from "../sync/transport";
 import { MAX_UNPACKED_BYTES, pack, unpack } from "../sync/compress";
-import { DAY_MS, mergeRow, readBody, stamped, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
+import { DAY_MS, cylinderOf, cylinderValues, mergeRow, readBody, stampOf, stamped, valueOf, writeBody, type BodyProblem, type Fields, type RecordKind, type Row, type Values } from "./fields";
 import { formatHlc, laterHlc, nextHlc, parseHlc, unknownTime } from "./hlc";
 
-export const DATABASE_NAME = "barefoot-planner";
+/** Not "barefoot-planner": builds of this version before its release kept other fields there. */
+export const DATABASE_NAME = "barefoot-planner-records";
 const DATABASE_VERSION = 1;
-const STORES = ["rows", "outbox", "held", "meta"] as const;
+const STORES = ["rows", "outbox", "bodies", "staged", "held", "meta"] as const;
 /** One request stays under the Worker's 1,500,000 bytes with everything around the changes. */
 const BATCH_BYTES = 1_450_000;
 const OPEN_TIMEOUT_MS = 8_000;
@@ -20,10 +21,14 @@ const DECODER = 1;
 
 export type RecordKey = readonly [kind: RecordKind, id: string];
 
-/** A change this device makes. `create` also starts a record that is not there. */
+/**
+ * A change this device makes. `create` also starts a record that is not there. `was` is the fill a
+ * new one replaces: when another device or tab stored a different one meanwhile, nothing is stored.
+ * `told`: the diver was told that a deletion reaches the other devices.
+ */
 export type Operation =
-  | { readonly kind: RecordKind; readonly id: string; readonly values: Values; readonly create?: boolean }
-  | { readonly kind: "cylinder" | "savedPlan"; readonly id: string; readonly deleted: true };
+  | { readonly kind: RecordKind; readonly id: string; readonly values: Values; readonly create?: boolean; readonly was?: unknown }
+  | { readonly kind: "cylinder" | "savedPlan"; readonly id: string; readonly deleted: true; readonly told: boolean };
 
 /** What an older version of the app had stored: the values, taken as saved at an unknown time. */
 export type LegacyRecord = {
@@ -47,6 +52,8 @@ export type SyncState = {
   readonly syncedAt?: number;
   /** The browser is signed in to another account. What is changed meanwhile is not sent before the diver says so. */
   readonly elsewhere?: true;
+  /** Part of what the server had is here, put aside, and the rest is still to come. */
+  readonly incomplete?: true;
 };
 export type HeldReason = BodyProblem | "unknown-kind";
 export type RefusedReason = "too-large" | "invalid";
@@ -55,8 +62,10 @@ export type SyncOverview = {
   readonly state?: SyncState;
   /** Changes that wait to be sent. */
   readonly waiting: number;
-  /** Records changed while the browser was signed in to another account. They wait for the diver's word. */
+  /** Records whose changes were not sent before the browser was signed in to another account. They wait for the diver's word. */
   readonly unclaimed: number;
+  /** The names of those deleted then. Sending that deletes them everywhere, so it is asked on its own. */
+  readonly unclaimedDeletions: readonly string[];
   /** Whether part of what the server had is here and the rest is still to come. */
   readonly arriving: boolean;
   /** Records too large or otherwise not taken by the server. They stay on this device. */
@@ -64,12 +73,15 @@ export type SyncOverview = {
   /** Why each version from another device was kept aside. */
   readonly held: readonly HeldReason[];
 };
-export type Batch = { readonly accountId: string; readonly deviceId: string; readonly cursor: number; readonly changes: readonly PushedChange[]; readonly entries: readonly number[] };
+export type Batch = { readonly accountId: string; /** Which signing-in this is for: a sign-out in any tab begins the next. */ readonly session: string; readonly deviceId: string; readonly cursor: number; readonly changes: readonly PushedChange[]; readonly entries: readonly number[] };
 
-/** A change to send. A saved plan's body is made when it is first sent, and kept: sent again, it must be the same. */
-type OutboxEntry = { readonly seq?: number; readonly kind: RecordKind; readonly id: string; readonly hlc: string; readonly deleted: boolean; readonly body?: string; readonly refused?: RefusedReason; readonly unclaimed?: true };
-/** `arriving`: nothing is wrong with it. More of the account is on its way, and it may be out of date until all is here. */
-type HeldEntry = PulledChange & { readonly reason: HeldReason | "arriving"; readonly decoder?: number };
+/**
+ * A change to send. A saved plan's body is not in it but in `bodies`, by its `seq`, since these are
+ * read often: it is made when it is first sent, and kept, because sent again it must be the same.
+ * `was` is the stamp of the fill this one replaced, and `name` what a deleted record was called.
+ */
+type OutboxEntry = { readonly seq?: number; readonly kind: RecordKind; readonly id: string; readonly hlc: string; readonly deleted: boolean; readonly body?: string; readonly refused?: RefusedReason; readonly unclaimed?: true; readonly was?: string; readonly name?: string };
+type HeldEntry = PulledChange & { readonly reason: HeldReason; readonly decoder: number };
 type Clock = { readonly deviceId: string; readonly last?: string };
 /**
  * For each record an older version stored, a mark of each value as it was last seen there, and the
@@ -83,12 +95,37 @@ export class RecordGone extends Error {
   public constructor() { super("This record was deleted on another device or in another tab."); }
 }
 
+/** The cylinder's size, gas, or pressures are not those the change was made to. */
+export class FillChanged extends Error {
+  public constructor() { super("This cylinder's size, gas, or pressures were changed on another device or in another tab."); }
+}
+
+/** The records began to sync since the question was shown, so the deletion would reach further than it said. */
+export class DeletesEverywhere extends Error {
+  public constructor() { super("This device syncs now, so this would also be deleted on your other devices and on the server."); }
+}
+
 const requested = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error ?? new Error("The database refused a request."));
 });
 
-const stampOf = (row: Row | undefined, name: string): string | undefined => (row !== undefined && Object.hasOwn(row.fields, name) ? row.fields[name].s : undefined);
+/** Reads the entries of a store one after another, so that no more than one is in memory. */
+const each = <T>(source: IDBObjectStore, work: (value: T) => Promise<void> | void): Promise<void> => new Promise((resolve, reject) => {
+  const request = source.openCursor();
+  request.onerror = () => reject(request.error ?? new Error("The database refused a request."));
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (cursor === null) return resolve();
+    (async () => { await work(cursor.value as T); })().then(() => cursor.continue()).catch(reject);
+  };
+});
+/** Every key that begins with this kind and ID. */
+const allOf = (kind: string, id: string): IDBKeyRange => IDBKeyRange.bound([kind, id], [kind, id, []]);
+const fillOf = (row: Row | undefined): string => {
+  const cylinder = cylinderOf(row);
+  return cylinder === undefined ? "" : JSON.stringify(cylinderValues(cylinder).fill);
+};
 const newDeviceId = (): string => [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => (byte % 36).toString(36)).join("");
 const isKind = (kind: string): kind is RecordKind => kind === "settings" || kind === "cylinder" || kind === "savedPlan" || kind === "savedPlanState";
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
@@ -117,7 +154,9 @@ export class RecordDatabase {
         const { result: db } = request;
         db.createObjectStore("rows", { keyPath: ["kind", "id"] });
         db.createObjectStore("outbox", { keyPath: "seq", autoIncrement: true });
-        db.createObjectStore("held", { keyPath: ["kind", "id", "hlc", "deviceId"] });
+        db.createObjectStore("bodies");
+        db.createObjectStore("staged", { keyPath: ["kind", "id"] });
+        db.createObjectStore("held", { keyPath: ["kind", "id", "hlc", "deviceId"] }).createIndex("reason", "reason");
         db.createObjectStore("meta");
       };
       // Some browsers have opened a database without ever answering. The app must not stay blank for it.
@@ -191,11 +230,16 @@ export class RecordDatabase {
   /** Absent in a database that never took over the records: a new one, or one the browser made after it lost the old. */
   public generation(): Promise<string | undefined> { return this.transaction("readonly", async (tx) => await requested(tx.objectStore("meta").get("generation")) as string | undefined); }
 
+  private unqueue(tx: IDBTransaction, seq: number): void {
+    tx.objectStore("outbox").delete(seq);
+    tx.objectStore("bodies").delete(seq);
+  }
+
   /** Nothing of a deleted record waits to be sent, and nothing kept aside can bring it back. */
   private async forget(tx: IDBTransaction, kind: RecordKind, id: string): Promise<void> {
     const belongs = (entry: { readonly kind: string; readonly id: string }) => entry.id === id && (entry.kind === kind || (kind === "savedPlan" && entry.kind === "savedPlanState"));
-    for (const entry of await this.outbox(tx)) if (belongs(entry) && !entry.deleted) tx.objectStore("outbox").delete(entry.seq!);
-    for (const entry of await requested(tx.objectStore("held").getAll()) as HeldEntry[]) if (belongs(entry)) tx.objectStore("held").delete([entry.kind, entry.id, entry.hlc, entry.deviceId]);
+    for (const entry of await this.outbox(tx)) if (belongs(entry) && !entry.deleted) this.unqueue(tx, entry.seq!);
+    for (const one of kind === "savedPlan" ? [kind, "savedPlanState"] : [kind]) tx.objectStore("held").delete(allOf(one, id));
     if (kind === "savedPlan") this.drop(tx, "savedPlanState", id);
   }
 
@@ -211,20 +255,23 @@ export class RecordDatabase {
     const row = await this.row(tx, kind, id);
     const gone = row === undefined ? !("create" in operation && operation.create === true) : row.deleted !== undefined;
     if (gone || (kind === "savedPlanState" && (await this.row(tx, "savedPlan", id))?.deleted !== undefined)) throw new RecordGone();
+    const state = await this.syncState(tx);
+    if ("deleted" in operation && state !== undefined && !operation.told) throw new DeletesEverywhere();
+    if ("values" in operation && operation.was !== undefined && Object.hasOwn(operation.values, "fill") && fillOf(row) !== JSON.stringify(operation.was)) throw new FillChanged();
     const clock = await this.clock(tx);
     const hlc = nextHlc(clock.last, this.now(), clock.deviceId);
     tx.objectStore("meta").put({ ...clock, last: hlc } satisfies Clock, "clock");
-    const state = await this.syncState(tx);
     if ("deleted" in operation) {
+      const named = kind === "savedPlan" ? valueOf(await this.row(tx, "savedPlanState", id), "title") : valueOf(row, "name");
       this.put(tx, mergeRow(row, { kind, id, fields: {}, deleted: hlc }));
       // Asked before `forget` takes away the changes that waited for the diver.
-      if (state !== undefined) await this.queue(tx, state, { kind, id, hlc, deleted: true });
+      if (state !== undefined) await this.queue(tx, state, { kind, id, hlc, deleted: true, ...(typeof named === "string" ? { name: named } : {}) });
       await this.forget(tx, kind, id);
       return;
     }
     const fields = stamped(operation.values, hlc);
     this.put(tx, mergeRow(row, { kind, id, fields }));
-    if (state !== undefined) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(fields) }) });
+    if (state !== undefined) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(fields) }), ...(Object.hasOwn(fields, "fill") ? { was: stampOf(row, "fill") ?? "" } : {}) });
   }
 
   /** Stores changes made here together, or none of them. */
@@ -266,7 +313,9 @@ export class RecordDatabase {
         }
         const newer = Object.entries(values).filter(([name]) => before.marks[name] !== marks[name]);
         if (newer.length === 0) continue;
-        taken[path] = { ...before, marks };
+        // A value the older copy does not name says nothing, and what was known of it stays known.
+        const known = { ...before.marks, ...marks };
+        taken[path] = { ...before, marks: known };
         // A calculated plan never changes, and a record that is gone here stays gone.
         if (kind === "savedPlan" || (row === undefined ? kind !== "settings" : row.deleted !== undefined)) continue;
         const untold = newer.filter(([name, value]) => stampOf(row, name) === undefined || markOf(row!.fields[name].x) !== markOf(value));
@@ -274,7 +323,7 @@ export class RecordDatabase {
         if (free.length < untold.length) conflicts.push([kind, id]);
         if (free.length === 0) continue;
         await this.change(tx, { kind, id, values: Object.fromEntries(free), create: true });
-        taken[path] = { marks, stamps: { ...before.stamps, ...stamps(await this.row(tx, kind, id), free.map(([name]) => name)) } };
+        taken[path] = { marks: known, stamps: { ...before.stamps, ...stamps(await this.row(tx, kind, id), free.map(([name]) => name)) } };
         changed.push([kind, id]);
       }
       meta.put(taken, "taken");
@@ -283,7 +332,7 @@ export class RecordDatabase {
   }
 
   /** Notes that all of a record has to be sent. Its fields keep the stamps they have. */
-  private async queueWhole(tx: IDBTransaction, row: Row, fresh = false): Promise<void> {
+  private async queueWhole(tx: IDBTransaction, row: Row, fresh = false, was = ""): Promise<void> {
     const state = await this.syncState(tx);
     if (state === undefined) return;
     const clock = await this.clock(tx);
@@ -291,21 +340,25 @@ export class RecordDatabase {
     tx.objectStore("meta").put({ ...clock, last: hlc } satisfies Clock, "clock");
     const { kind, id } = row;
     if (row.deleted !== undefined) await this.queue(tx, state, { kind, id, hlc: row.deleted, deleted: true }, fresh);
-    else if (Object.keys(row.fields).length > 0) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(row.fields) }) }, fresh);
+    else if (Object.keys(row.fields).length > 0) await this.queue(tx, state, { kind, id, hlc, deleted: false, ...(kind === "savedPlan" ? {} : { body: writeBody(row.fields) }), ...(Object.hasOwn(row.fields, "fill") ? { was } : {}) }, fresh);
   }
 
   public overview(): Promise<SyncOverview> {
     return this.transaction("readonly", async (tx) => {
-      const [state, outbox, held] = [await this.syncState(tx), await this.outbox(tx), await requested(tx.objectStore("held").getAll()) as HeldEntry[]];
+      const [state, outbox] = [await this.syncState(tx), await this.outbox(tx)];
+      // Only the reasons: a version kept aside can be a whole plan.
+      const held: HeldReason[] = [];
+      for (const reason of ["ahead", "invalid", "newer", "unknown-kind"] as const) held.push(...Array<HeldReason>(await requested(tx.objectStore("held").index("reason").count(reason))).fill(reason));
       const refused = outbox.flatMap(({ kind, id, refused: reason }) => reason === undefined ? [] : [{ kind, id, reason }]);
       return {
         ...(state === undefined ? {} : { state }),
         waiting: outbox.filter((entry) => entry.refused === undefined && entry.unclaimed === undefined).length,
-        unclaimed: new Set(outbox.flatMap((entry) => (entry.unclaimed === undefined ? [] : [entry.id]))).size,
+        unclaimed: new Set(outbox.flatMap((entry) => (entry.unclaimed === undefined || entry.deleted ? [] : [entry.id]))).size,
+        unclaimedDeletions: outbox.flatMap((entry) => (entry.unclaimed === undefined || !entry.deleted ? [] : [entry.name ?? ""])),
         // A plan that was not sent says it for its title too.
         refused: refused.filter((one) => one.kind !== "savedPlanState" || !refused.some((other) => other.kind === "savedPlan" && other.id === one.id)),
-        arriving: held.some(({ reason }) => reason === "arriving"),
-        held: held.flatMap(({ reason }) => (reason === "arriving" ? [] : [reason])),
+        arriving: state?.incomplete === true,
+        held,
       };
     });
   }
@@ -314,37 +367,44 @@ export class RecordDatabase {
    * Begins or goes on syncing with an account. The first time, every record on this device is noted
    * to be sent. With another account than the last one it stops, unless the diver chose to `replace`
    * it. A deletion was made for the account of its time, so it is not carried to another one: there
-   * it would delete a record the diver only asked to add to.
+   * it would delete a record the diver only asked to add to. On finding another account, whatever
+   * is not sent yet waits for the diver: nobody knows since when that one has been signed in.
    */
   public beginAccount(accountId: string, replace: boolean): Promise<"started" | "continued" | "other-account"> {
     return this.transaction("readwrite", async (tx) => {
       const state = await this.syncState(tx);
       const meta = tx.objectStore("meta");
       if (state?.accountId === accountId) {
-        if (state.elsewhere) meta.put({ accountId, cursor: state.cursor, ...(state.syncedAt === undefined ? {} : { syncedAt: state.syncedAt }) } satisfies SyncState, "sync");
+        if (state.elsewhere) {
+          const back = { ...state };
+          delete (back as { elsewhere?: true }).elsewhere;
+          meta.put(back, "sync");
+        }
         return "continued";
       }
       if (state !== undefined && !replace) {
-        if (!state.elsewhere) meta.put({ ...state, elsewhere: true } satisfies SyncState, "sync");
+        if (!state.elsewhere) {
+          meta.put({ ...state, elsewhere: true } satisfies SyncState, "sync");
+          for (const entry of await this.outbox(tx)) if (entry.refused === undefined) tx.objectStore("outbox").put({ ...entry, unclaimed: true } satisfies OutboxEntry);
+        }
         return "other-account";
       }
-      tx.objectStore("outbox").clear();
-      tx.objectStore("held").clear();
+      for (const store of ["outbox", "bodies", "staged", "held"] as const) tx.objectStore(store).clear();
       meta.put({ accountId, cursor: 0 } satisfies SyncState, "sync");
-      for (const row of await requested(tx.objectStore("rows").getAll()) as Row[]) {
+      await each<Row>(tx.objectStore("rows"), async (row) => {
         if (row.deleted === undefined) await this.queueWhole(tx, row, true);
         else this.drop(tx, row.kind, row.id);
-      }
+      });
       return "started";
     });
   }
 
-  /** The diver said that what was changed under another account belongs to this one. */
-  public claim(accountId: string): Promise<void> {
+  /** The diver said that what was changed under another account, or what was deleted then, belongs to this one. */
+  public claim(accountId: string, what: "changes" | "deletions"): Promise<void> {
     return this.transaction("readwrite", async (tx) => {
       if ((await this.syncState(tx))?.accountId !== accountId) return;
       for (const entry of await this.outbox(tx)) {
-        if (entry.unclaimed === undefined) continue;
+        if (entry.unclaimed === undefined || entry.deleted !== (what === "deletions")) continue;
         const claimed = { ...entry };
         delete (claimed as { unclaimed?: true }).unclaimed;
         tx.objectStore("outbox").put(claimed);
@@ -352,9 +412,31 @@ export class RecordDatabase {
     });
   }
 
-  /** The body of a saved plan as it is sent, made once and kept with its note. Undefined when it is gone, or why it cannot go. */
+  /** The diver said that what was deleted under another account stays in this one. It comes back with the next sync, which reads the account from its start. */
+  public keepDeleted(accountId: string): Promise<void> {
+    return this.transaction("readwrite", async (tx) => {
+      const state = await this.syncState(tx);
+      if (state?.accountId !== accountId) return;
+      for (const entry of await this.outbox(tx)) {
+        if (entry.unclaimed === undefined || !entry.deleted) continue;
+        this.unqueue(tx, entry.seq!);
+        this.drop(tx, entry.kind, entry.id);
+      }
+      tx.objectStore("meta").put({ ...state, cursor: 0, incomplete: true } satisfies SyncState, "sync");
+    });
+  }
+
+  private async session(tx: IDBTransaction): Promise<string> { return await requested(tx.objectStore("meta").get("session")) as string | undefined ?? ""; }
+  /** The browser signs out. Whatever a sync in any tab still brings is for before, and is dropped. */
+  public endSession(): Promise<void> {
+    return this.transaction("readwrite", async (tx) => { tx.objectStore("meta").put(newDeviceId(), "session"); });
+  }
+
+  /** The body of a saved plan as it is sent, made once and kept. Undefined when it is gone, or why it cannot go. */
   private async planBody(entry: OutboxEntry): Promise<string | "too-large" | undefined> {
-    const [row] = await this.read([[entry.kind, entry.id]]);
+    const seq = entry.seq!;
+    const [row, made] = await this.transaction("readonly", async (tx) => [await this.row(tx, entry.kind, entry.id), await requested(tx.objectStore("bodies").get(seq)) as string | undefined] as const);
+    if (made !== undefined) return made;
     // Deleted meanwhile, and its note with it.
     if (row === undefined || row.deleted !== undefined) return undefined;
     const text = writeBody(row.fields);
@@ -363,18 +445,18 @@ export class RecordDatabase {
     const body = await pack(text);
     if (byteLength(body) > maxBodyBytes(entry.kind)) return "too-large";
     return this.transaction("readwrite", async (tx) => {
-      const waits = await requested(tx.objectStore("outbox").get(entry.seq!)) as OutboxEntry | undefined;
-      if (waits === undefined) return undefined;
+      if (await requested(tx.objectStore("outbox").getKey(seq)) === undefined) return undefined;
       // Another tab may have made it first.
-      if (waits.body !== undefined) return waits.body;
-      tx.objectStore("outbox").put({ ...waits, body } satisfies OutboxEntry);
+      const first = await requested(tx.objectStore("bodies").get(seq)) as string | undefined;
+      if (first !== undefined) return first;
+      tx.objectStore("bodies").put(body, seq);
       return body;
     });
   }
 
-  /** What to send next, or undefined when this device no longer syncs with the account. */
-  public async nextBatch(accountId: string): Promise<Batch | undefined> {
-    const read = await this.transaction("readwrite", async (tx) => ({ state: await this.syncState(tx), clock: await this.clock(tx), outbox: await this.outbox(tx) }));
+  /** What to send next, or undefined when this device no longer syncs with the account. `takeOnly`: send nothing. */
+  public async nextBatch(accountId: string, takeOnly = false): Promise<Batch | undefined> {
+    const read = await this.transaction("readwrite", async (tx) => ({ state: await this.syncState(tx), session: await this.session(tx), clock: await this.clock(tx), outbox: takeOnly ? [] : await this.outbox(tx) }));
     if (read.state?.accountId !== accountId) return undefined;
     const changes: PushedChange[] = [];
     const entries: number[] = [];
@@ -385,7 +467,7 @@ export class RecordDatabase {
       if (changes.length === MAX_CHANGES_PER_PUSH) break;
       const { seq, kind, id, hlc, deleted } = entry;
       let body: string | null = entry.body ?? null;
-      if (kind === "savedPlan" && !deleted && body === null) {
+      if (kind === "savedPlan" && !deleted) {
         const made = await this.planBody(entry);
         if (made === undefined) continue;
         body = made;
@@ -403,7 +485,7 @@ export class RecordDatabase {
       changes.push(change);
       entries.push(seq!);
     }
-    return { accountId, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes, entries };
+    return { accountId, session: read.session, deviceId: read.clock.deviceId, cursor: read.state.cursor, changes, entries };
   }
 
   /** Reads a version, the text of its body given. */
@@ -412,8 +494,9 @@ export class RecordDatabase {
     if (!isKind(kind)) return { reason: "unknown-kind" };
     const stamp = parseHlc(hlc);
     if (stamp === undefined) return { reason: "invalid" };
-    if (stamp.ms > this.now() + DAY_MS) return { reason: "ahead" };
+    // A deletion is final whatever its time, so a clock that is behind must not hold one back.
     if (deleted) return kind === "cylinder" || kind === "savedPlan" ? { deleted: true } : { reason: "invalid" };
+    if (stamp.ms > this.now() + DAY_MS) return { reason: "ahead" };
     if (text === undefined) return { reason: "invalid" };
     const read = readBody(kind, text, this.now());
     if (typeof read === "string") return { reason: read };
@@ -424,50 +507,75 @@ export class RecordDatabase {
     return this.decoded(change, change.body === null ? undefined : change.kind === "savedPlan" ? await unpack(change.body) : change.body);
   }
 
-  /** Merges what was decoded and answers with the records that changed. */
-  private async merge(tx: IDBTransaction, versions: readonly { readonly change: PulledChange; readonly decoded: Decoded }[]): Promise<readonly RecordKey[]> {
-    const changed = new Map<string, RecordKey>();
-    let latest: string | undefined;
-    for (const { change, decoded } of versions) {
-      const { kind, id, hlc } = change;
-      if ("reason" in decoded) {
-        tx.objectStore("held").put({ ...change, reason: decoded.reason, decoder: DECODER } satisfies HeldEntry);
-        continue;
-      }
-      if (!isKind(kind)) continue;
-      latest = laterHlc(latest, hlc);
-      if ("fields" in decoded) for (const field of Object.values(decoded.fields)) latest = laterHlc(latest, field.s);
-      if (kind === "savedPlanState" && (await this.row(tx, "savedPlan", id))?.deleted !== undefined) continue;
+  /**
+   * Puts a version aside until the last page is here, or as one this app cannot use. Of a record's
+   * versions only the merged one is kept, so however long the account's past is, this is no larger
+   * than its records.
+   */
+  private async stage(tx: IDBTransaction, change: PulledChange, decoded: Decoded): Promise<void> {
+    const { kind, id, hlc } = change;
+    if ("reason" in decoded) {
+      tx.objectStore("held").put({ ...change, reason: decoded.reason, decoder: DECODER } satisfies HeldEntry);
+      return;
+    }
+    if (!isKind(kind)) return;
+    const row = await requested(tx.objectStore("staged").get([kind, id])) as Row | undefined;
+    const merged = mergeRow(row, "deleted" in decoded ? { kind, id, fields: {}, deleted: hlc } : { kind, id, fields: decoded.fields });
+    if (merged !== row) tx.objectStore("staged").put(merged);
+    // No later change is ordered against a deletion, so one from a clock far ahead does not pull this one along.
+    if ("deleted" in decoded) return;
+    const clock = await this.clock(tx);
+    tx.objectStore("meta").put({ ...clock, last: Object.values(decoded.fields).reduce((last, field) => laterHlc(last, field.s), laterHlc(clock.last, hlc)) } satisfies Clock, "clock");
+  }
+
+  /** The earliest fill that this device's unsent changes to each cylinder replaced. */
+  private async replaced(tx: IDBTransaction): Promise<ReadonlyMap<string, string>> {
+    const was = new Map<string, string>();
+    for (const entry of await this.outbox(tx)) if (entry.was !== undefined && (was.get(entry.id) ?? entry.was) >= entry.was) was.set(entry.id, entry.was);
+    return was;
+  }
+
+  /** Makes everything put aside the records of this device, all at once, and answers with those that changed. */
+  private async publish(tx: IDBTransaction): Promise<readonly RecordKey[]> {
+    const changed: RecordKey[] = [];
+    const was = await this.replaced(tx);
+    // In the order of their kinds, so a plan's deletion comes before its state.
+    await each<Row>(tx.objectStore("staged"), async (version) => {
+      const { kind, id } = version;
+      if (kind === "savedPlanState" && (await this.row(tx, "savedPlan", id))?.deleted !== undefined) return;
       const row = await this.row(tx, kind, id);
-      const merged = mergeRow(row, "deleted" in decoded ? { kind, id, fields: {}, deleted: hlc } : { kind, id, fields: decoded.fields });
-      if (merged === row) continue;
-      this.put(tx, merged);
+      const merged = mergeRow(row, version);
+      const incoming = Object.hasOwn(version.fields, "fill") ? version.fields.fill : undefined;
+      const mine = stampOf(merged, "fill");
+      const base = was.get(id);
+      if (incoming !== undefined && mine !== undefined && incoming.s < mine && base !== undefined && incoming.s > base && incoming.s > (merged.rival?.s ?? "")) {
+        const rival = { ...merged, rival: incoming };
+        if (merged === row) tx.objectStore("rows").put(rival);
+        else this.put(tx, rival);
+      } else if (merged !== row) this.put(tx, merged);
+      if (merged === row) return;
       if (merged.deleted !== undefined) await this.forget(tx, kind, id);
-      changed.set(pathOf(kind, id), [kind, id]);
-    }
-    if (latest !== undefined) {
-      const clock = await this.clock(tx);
-      tx.objectStore("meta").put({ ...clock, last: laterHlc(clock.last, latest) } satisfies Clock, "clock");
-    }
-    return [...changed.values()];
+      changed.push([kind, id]);
+    });
+    tx.objectStore("staged").clear();
+    return changed;
   }
 
   /**
-   * Applies an answer: what it brought, that the batch arrived, and where to go on, together or not
-   * at all. `dropped` when this device has moved on meanwhile, so the answer is for a past state,
-   * or when `stopped` says that nobody waits for it any more.
+   * Applies an answer: that the batch arrived, what it brought, and where to go on. `dropped` when
+   * this device has moved on meanwhile, so the answer is for a past state, or when `stopped` says
+   * that nobody waits for it any more.
    *
-   * The server sends every version there was, oldest first. While more is on its way, a cylinder here
-   * may be an old one, with a pressure that has long been used, so it is put aside until all is here.
-   * A calculated plan never changes, so it is stored at once, one at a time: unpacked they are large,
-   * and storing one twice does nothing.
+   * The server sends every version there was, oldest first. While more is on its way, a cylinder may
+   * have a pressure that has long been used, and a plan may lack its title, so nothing is shown
+   * before the last page: then all of it becomes the records here in one transaction. Plans are large
+   * unpacked, so they are put aside one at a time. Doing that twice changes nothing.
    */
   public async applyPage(batch: Batch, page: SyncPage, stopped: () => boolean = () => false): Promise<readonly RecordKey[] | "dropped"> {
     const current = async (tx: IDBTransaction): Promise<SyncState | undefined> => {
       const state = await this.syncState(tx);
-      return stopped() || state?.accountId !== batch.accountId || state.cursor !== batch.cursor ? undefined : state;
+      return stopped() || state?.accountId !== batch.accountId || state.cursor !== batch.cursor || await this.session(tx) !== batch.session ? undefined : state;
     };
-    const plans: RecordKey[] = [];
     const rest: PulledChange[] = [];
     for (const change of page.changes) {
       if (change.kind !== "savedPlan" || change.deleted) {
@@ -475,89 +583,134 @@ export class RecordDatabase {
         continue;
       }
       const decoded = await this.decode(change);
-      const keys = await this.transaction("readwrite", async (tx) => ((await current(tx)) === undefined ? "dropped" as const : this.merge(tx, [{ change, decoded }])));
-      if (keys === "dropped") return keys;
-      plans.push(...keys);
+      const put = await this.transaction("readwrite", async (tx) => {
+        if (await current(tx) === undefined) return false;
+        await this.stage(tx, change, decoded);
+        return true;
+      });
+      if (!put) return "dropped";
     }
     return this.transaction("readwrite", async (tx) => {
       const state = await current(tx);
       if (state === undefined) return "dropped" as const;
-      for (const seq of batch.entries) tx.objectStore("outbox").delete(seq);
-      tx.objectStore("meta").put({ ...state, cursor: page.cursor } satisfies SyncState, "sync");
-      const versions = rest.map((change) => ({ change, decoded: this.decoded(change, change.body ?? undefined) }));
-      if (page.more) {
-        for (const { change, decoded } of versions) if ("fields" in decoded) tx.objectStore("held").put({ ...change, reason: "arriving" } satisfies HeldEntry);
-        return [...plans, ...await this.merge(tx, versions.filter(({ decoded }) => !("fields" in decoded)))];
+      for (const change of rest) await this.stage(tx, change, this.decoded(change, change.body ?? undefined));
+      const next = { ...state, cursor: page.cursor, incomplete: true as const } satisfies SyncState;
+      if (!page.more) delete (next as { incomplete?: true }).incomplete;
+      tx.objectStore("meta").put(next, "sync");
+      // Before what was sent is forgotten: until then it says which fill this device started from.
+      const changed = page.more ? [] : await this.publish(tx);
+      const sent = new Set<string>();
+      for (const seq of batch.entries) {
+        const entry = await requested(tx.objectStore("outbox").get(seq)) as OutboxEntry | undefined;
+        if (entry?.was !== undefined) sent.add(entry.id);
+        this.unqueue(tx, seq);
       }
-      for (const { reason, ...change } of await requested(tx.objectStore("held").getAll()) as HeldEntry[]) {
-        if (reason !== "arriving") continue;
-        tx.objectStore("held").delete([change.kind, change.id, change.hlc, change.deviceId]);
-        versions.push({ change, decoded: this.decoded(change, change.body ?? undefined) });
+      // The server took this device's fill as the later one, so the other has nothing more to say.
+      for (const id of sent) {
+        const row = await this.row(tx, "cylinder", id);
+        if (row?.rival === undefined) continue;
+        const settled = { ...row };
+        delete (settled as { rival?: unknown }).rival;
+        tx.objectStore("rows").put(settled);
       }
-      return [...plans, ...await this.merge(tx, versions)];
+      return changed;
     });
   }
 
-  /** Reads what was kept aside again, one at a time: the app may be newer now, or the date reached. */
-  public async retryHeld(): Promise<readonly RecordKey[]> {
-    const held = await this.transaction("readonly", async (tx) => await requested(tx.objectStore("held").getAll()) as HeldEntry[]);
-    const changed: RecordKey[] = [];
-    for (const { reason, decoder, ...change } of held) {
-      if (reason === "arriving" || (reason !== "ahead" && decoder === DECODER)) continue;
+  /**
+   * Reads what was kept aside again, one at a time: the app may be newer now, or the date reached.
+   * What can be used now waits for the end of the next sync with the rest, since the server may have
+   * a later version that has not come here yet.
+   */
+  public async retryHeld(): Promise<void> {
+    const keys = await this.transaction("readonly", (tx) => requested(tx.objectStore("held").getAllKeys()));
+    for (const key of keys) {
+      const held = await this.transaction("readonly", async (tx) => await requested(tx.objectStore("held").get(key)) as HeldEntry | undefined);
+      if (held === undefined || (held.reason !== "ahead" && held.decoder === DECODER)) continue;
+      const { seq, kind, id, hlc, deviceId, deleted, body } = held;
+      const change: PulledChange = { seq, kind, id, hlc, deviceId, deleted, body };
       const decoded = await this.decode(change);
-      if ("reason" in decoded && decoded.reason === reason && decoder === DECODER) continue;
-      changed.push(...await this.transaction("readwrite", async (tx) => {
-        const key = [change.kind, change.id, change.hlc, change.deviceId];
-        if (await requested(tx.objectStore("held").get(key)) === undefined) return [];
+      if ("reason" in decoded && decoded.reason === held.reason && held.decoder === DECODER) continue;
+      await this.transaction("readwrite", async (tx) => {
+        const state = await this.syncState(tx);
+        if (state === undefined || await requested(tx.objectStore("held").getKey(key)) === undefined) return;
         tx.objectStore("held").delete(key);
-        return this.merge(tx, [{ change, decoded }]);
-      }));
+        await this.stage(tx, change, decoded);
+        if (!("reason" in decoded)) tx.objectStore("meta").put({ ...state, incomplete: true } satisfies SyncState, "sync");
+      });
     }
-    return changed;
   }
+
+  /** Whether this device's clock is close enough to the server's by now. While it is not, the diver has to set it. */
+  public isClockRight(serverNow: number): boolean { return this.now() <= serverNow + MAX_AHEAD_MS; }
 
   /**
    * Gives the changes that were made while this device's clock was ahead a stamp of now, in the
    * order they were made. The server takes none that is ahead of its own time, so no other device
-   * has seen them. `false` while the clock is still ahead: the diver has to set it first.
+   * has seen them. Call it only once everything the server has is here. Nobody knows when these
+   * changes were really made, so where another device filled the same cylinder since, its fill is the
+   * one that counts, and the one made here is put to the diver. Answers with the records that changed.
    */
-  public repairClock(accountId: string, serverNow: number): Promise<boolean> {
+  public repairClock(accountId: string, serverNow: number): Promise<readonly RecordKey[]> {
     return this.transaction("readwrite", async (tx) => {
+      if ((await this.syncState(tx))?.accountId !== accountId) return [];
       const limit = serverNow + MAX_AHEAD_MS;
-      if (this.now() > limit) return false;
-      if ((await this.syncState(tx))?.accountId !== accountId) return true;
       const isAhead = (stamp: string | undefined): stamp is string => stamp !== undefined && (parseHlc(stamp)?.ms ?? 0) > limit;
-      const rows = await requested(tx.objectStore("rows").getAll()) as Row[];
-      const stamps = rows.flatMap((row) => [...(row.deleted === undefined ? [] : [row.deleted]), ...Object.values(row.fields).map((field) => field.s)]);
       const clock = await this.clock(tx);
-      let last = stamps.filter((stamp) => !isAhead(stamp)).reduce<string>((a, b) => laterHlc(a, b), formatHlc(serverNow, 0, clock.deviceId));
+      const ahead = new Set<string>();
+      let last = formatHlc(serverNow, 0, clock.deviceId);
+      const unclaimed = new Set<string>();
+      const unsent = new Set<string>();
+      const was = await this.replaced(tx);
+      for (const entry of await this.outbox(tx)) {
+        if (!isAhead(entry.hlc)) continue;
+        this.unqueue(tx, entry.seq!);
+        unsent.add(pathOf(entry.kind, entry.id));
+        if (entry.unclaimed) unclaimed.add(entry.id);
+      }
+      // Only what was made here: a deletion from elsewhere can have any time, and is not this device's to change.
+      const concerns = (row: Row): boolean => unsent.has(pathOf(row.kind, row.id)) || Object.values(row.fields).some((field) => isAhead(field.s));
+      await each<Row>(tx.objectStore("rows"), (row) => {
+        for (const stamp of [...(row.deleted === undefined ? [] : [row.deleted]), ...Object.values(row.fields).map((field) => field.s)]) {
+          if (!isAhead(stamp)) last = laterHlc(last, stamp);
+          else if (concerns(row)) ahead.add(stamp);
+        }
+      });
       const again = new Map<string, string>();
-      for (const stamp of [...new Set(stamps.filter(isAhead))].sort()) {
+      for (const stamp of [...ahead].sort()) {
         last = nextHlc(last, this.now(), clock.deviceId);
         again.set(stamp, last);
       }
       tx.objectStore("meta").put({ ...clock, last } satisfies Clock, "clock");
-      const unclaimed = new Set<string>();
-      const unsent = new Set<string>();
-      for (const entry of await this.outbox(tx)) {
-        if (!isAhead(entry.hlc)) continue;
-        tx.objectStore("outbox").delete(entry.seq!);
-        unsent.add(pathOf(entry.kind, entry.id));
-        if (entry.unclaimed) unclaimed.add(entry.id);
-      }
-      for (const row of rows) {
-        if (!unsent.has(pathOf(row.kind, row.id)) && !isAhead(row.deleted) && !Object.values(row.fields).some((field) => isAhead(field.s))) continue;
+      const changed: RecordKey[] = [];
+      await each<Row>(tx.objectStore("rows"), async (row) => {
+        if (!concerns(row)) return;
+        const { rival, ...rest } = row;
+        const gives = rival !== undefined && isAhead(stampOf(row, "fill"));
         const next: Row = {
-          ...row,
-          fields: Object.fromEntries(Object.entries(row.fields).map(([name, field]) => [name, { ...field, s: again.get(field.s) ?? field.s }])),
+          ...rest,
+          fields: Object.fromEntries(Object.entries(row.fields).map(([name, field]) => [name, gives && name === "fill" ? rival : { ...field, s: again.get(field.s) ?? field.s }])),
           ...(row.deleted === undefined ? {} : { deleted: again.get(row.deleted) ?? row.deleted }),
+          ...(gives ? { aside: row.fields.fill.x, revision: row.revision + 1 } : {}),
         };
         this.put(tx, next);
-        await this.queueWhole(tx, next);
-      }
+        if (gives) changed.push([row.kind, row.id]);
+        await this.queueWhole(tx, next, false, was.get(row.id));
+      });
       // What waited for the diver goes on waiting.
       if (unclaimed.size > 0) for (const entry of await this.outbox(tx)) if (unclaimed.has(entry.id)) tx.objectStore("outbox").put({ ...entry, unclaimed: true } satisfies OutboxEntry);
-      return true;
+      return changed;
+    });
+  }
+
+  /** The diver chose between the fill in use and the one made here under a wrong clock. */
+  public settleAside(id: string, use: boolean): Promise<void> {
+    return this.transaction("readwrite", async (tx) => {
+      const row = await this.row(tx, "cylinder", id);
+      if (row?.aside === undefined) return;
+      const { aside, ...rest } = row;
+      this.put(tx, { ...rest, revision: row.revision + 1 });
+      if (use) await this.change(tx, { kind: "cylinder", id, values: { fill: aside } });
     });
   }
 

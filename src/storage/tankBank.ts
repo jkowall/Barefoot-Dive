@@ -15,12 +15,23 @@ type TankEntries = readonly StoredEntry<TankRecord>[];
 const loadedRecords = (entries: TankEntries): TankRecord[] => entries.flatMap((entry) => entry.valid ? [clone(entry.record)] : []);
 
 /** Values that are only safe together: a change to one sets them all, so none is left from another device. */
-const TOGETHER: readonly (readonly (keyof TankDraft)[])[] = [["name"], ["role"], ["waterVolumeL", "workingPressureBar", "gas", "maximumPPO2", "currentPressureBar", "minimumPressureBar"]];
+const FILL: readonly (keyof TankDraft)[] = ["waterVolumeL", "workingPressureBar", "gas", "maximumPPO2", "currentPressureBar", "minimumPressureBar"];
+const TOGETHER: readonly (readonly (keyof TankDraft)[])[] = [["name"], ["role"], FILL];
+
+/** What an editor opened with: the cylinder, and the values it showed of it, which display units can round. */
+export type OpenedTank = { readonly record: TankRecord; readonly draft: TankDraft };
+
+const pick = (from: Partial<TankDraft>, keys: readonly (keyof TankDraft)[]) => Object.fromEntries(keys.map((key) => [key, from[key]]));
+const same = (a: Partial<TankDraft>, b: Partial<TankDraft>, keys: readonly (keyof TankDraft)[]) => JSON.stringify(pick(a, keys)) === JSON.stringify(pick(b, keys));
 
 function changedDraft(record: TankRecord, draft: Partial<TankDraft>, opened: TankDraft): Partial<TankDraft> {
-  const pick = (from: Partial<TankDraft>, keys: readonly (keyof TankDraft)[]) => Object.fromEntries(keys.map((key) => [key, from[key]]));
   const next = { ...opened, ...draft };
-  return Object.assign({}, ...TOGETHER.map((keys) => JSON.stringify(pick(next, keys)) === JSON.stringify(pick(opened, keys)) ? pick(record, keys) : pick(next, keys))) as Partial<TankDraft>;
+  return Object.assign({}, ...TOGETHER.map((keys) => (same(next, opened, keys) ? pick(record, keys) : pick(next, keys)))) as Partial<TankDraft>;
+}
+
+/** Whether both the diver and somebody else changed the size, gas, or pressures since the editor opened. Only the diver knows which is right. */
+export function fillConflicts(record: TankRecord, draft: Partial<TankDraft>, opened: OpenedTank): boolean {
+  return !same({ ...opened.draft, ...draft }, opened.draft, FILL) && !same(record, opened.record, FILL);
 }
 
 /**
@@ -40,8 +51,10 @@ export class TankBankStore {
     };
   }
   private load(): StorageResult<TankEntries> { return this.source.read(); }
+  /** What the screens and calculations use: only what is stored for good, not a change that is on its way there and may still fail. */
+  private shown(): StorageResult<TankEntries> { return this.source.stored ? this.source.stored.read() : this.source.read(); }
   /** Whether the last change made here is stored for good. Ask right after making it, and before saying that it is saved. */
-  public stored(): Promise<boolean> { return this.source.stored?.() ?? Promise.resolve(true); }
+  public stored(): Promise<boolean> { return this.source.stored?.done() ?? Promise.resolve(true); }
   /** Writes `next`; failures leave storage untouched and report the loaded quarantine, success reports the written one. */
   private commit<T>(next: TankEntries, loadedDiagnostics: readonly StorageDiagnostic[], value: T): StorageResult<T> {
     const invalid = next.flatMap((entry) => entry.valid ? cylinderIssues(entry.record) : []);
@@ -62,7 +75,7 @@ export class TankBankStore {
     return this.commit(entries, loaded.diagnostics, record);
   }
   public list(query: TankBankQuery = {}): StorageResult<readonly TankRecord[]> {
-    const loaded = this.load(); if (!loaded.ok) return loaded;
+    const loaded = this.shown(); if (!loaded.ok) return loaded;
     const search = query.search?.trim().toLocaleLowerCase();
     const gas = query.gas?.trim().toLocaleLowerCase();
     return {
@@ -78,8 +91,19 @@ export class TankBankStore {
   }
   public get(id: string): StorageResult<TankRecord | undefined> { const result = this.list(); return result.ok ? { ok: true, value: result.value.find((record) => record.id === id), diagnostics: result.diagnostics } : result; }
   public create(draft: TankDraft): StorageResult<TankRecord> { const loaded = this.load(); if (!loaded.ok) return loaded; const now = this.options.clock(); const record: TankRecord = { ...clone(draft), id: this.options.idGenerator("cylinder"), revision: 1, archived: Boolean(draft.archived), createdAt: now, updatedAt: now, ...(draft.archived ? { archivedAt: now } : {}) }; return this.commit([...loaded.value, { valid: true, record }], loaded.diagnostics, record); }
-  /** With `opened`, the values the editor opened with, only what the diver changed since is set: another device may have changed the rest. */
-  public edit(id: string, draft: Partial<TankDraft>, opened?: TankDraft): StorageResult<TankRecord> { if (opened) return this.mutate(id, (record) => { const change = changedDraft(record, draft, opened); return { ...record, ...clone(change), id: record.id, revision: record.revision + 1, updatedAt: this.options.clock() }; }); return this.mutate(id, (record) => ({ ...record, ...clone(draft), id: record.id, revision: record.revision + 1, updatedAt: this.options.clock() })); }
+  /**
+   * With `opened`, only what the diver changed since is set: another device may have changed the
+   * rest. When it changed the size, gas, or pressures as the diver did, nothing is stored.
+   */
+  public edit(id: string, draft: Partial<TankDraft>, opened?: OpenedTank): StorageResult<TankRecord> {
+    if (opened) {
+      const loaded = this.load();
+      if (!loaded.ok) return loaded;
+      const now = loaded.value.find((entry) => entry.valid && entry.record.id === id);
+      if (now?.valid && fillConflicts(now.record, draft, opened)) return { ok: false, error: { code: "STORAGE_CONFLICT", key: TANK_BANK_KEY, message: "This cylinder was changed on another device or in another tab while it was open here. Nothing was saved." }, diagnostics: loaded.diagnostics };
+    }
+    return this.mutate(id, (record) => ({ ...record, ...clone(opened ? changedDraft(record, draft, opened.draft) : draft), id: record.id, revision: record.revision + 1, updatedAt: this.options.clock() }));
+  }
   public duplicate(id: string): StorageResult<TankRecord> { const found = this.get(id); if (!found.ok) return found; if (!found.value) return this.missing(id, found.diagnostics); const { name, waterVolumeL, workingPressureBar, currentPressureBar, minimumPressureBar, gas, maximumPPO2, role } = clone(found.value); return this.create({ name: `${name} copy`, waterVolumeL, workingPressureBar, currentPressureBar, ...(minimumPressureBar === undefined ? {} : { minimumPressureBar }), gas, maximumPPO2, ...(role === undefined ? {} : { role }), archived: false }); }
   public archive(id: string): StorageResult<TankRecord> { return this.mutate(id, (record) => { const now = this.options.clock(); return { ...record, archived: true, archivedAt: now, updatedAt: now, revision: record.revision + 1 }; }); }
   public restore(id: string): StorageResult<TankRecord> { return this.mutate(id, (record) => { const next = { ...record }; delete next.archivedAt; return { ...next, archived: false, updatedAt: this.options.clock(), revision: record.revision + 1 }; }); }

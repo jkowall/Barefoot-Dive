@@ -52,7 +52,6 @@ async function addCylinder(page: Page, name: string): Promise<void> {
   await page.getByRole("textbox", { name: "Cylinder name" }).fill(name);
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await expect(page.locator(".bf-record").filter({ hasText: name })).toBeVisible();
-  // The list shows it at once. The notice comes when it is stored, and only then may a test reload.
   await expect(page.getByText(`${name} is now available in Tank Bank.`)).toBeVisible();
 }
 async function startSync(page: Page): Promise<void> {
@@ -156,18 +155,77 @@ test("another tab shows a change at once and keeps its plan as it was", async ({
   await expect(notice).toHaveCount(0);
 });
 
+test("an editor that was open while another tab changed the pressure asks which one to keep", async ({ page, context }) => {
+  await connect(context, server());
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  const tab = await context.newPage();
+  await tab.goto("/");
+  await nav(tab, "Tank bank");
+  const pressure = tab.getByRole("spinbutton", { name: "Current pressure (psi)" });
+  const edit = tab.getByRole("button", { name: "Edit", exact: true });
+  const save = tab.getByRole("button", { name: "Save cylinder" });
+  const question = tab.getByText("This cylinder changed on another device or in another tab while you edited it");
+  await edit.click();
+  await editPressure(page, "1500");
+  await expect(tab.locator(".bf-record")).toContainText("1500 psi");
+  // Nothing typed yet that the other tab changed too.
+  await expect(question).toHaveCount(0);
+  await pressure.fill("2500");
+  await expect(question).toBeVisible();
+  await expect(tab.getByText(/It is now stored as .*1500 psi/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await tab.getByRole("button", { name: "Load the stored values" }).click();
+  await expect(pressure).toHaveValue("1500");
+  await expect(question).toHaveCount(0);
+
+  await pressure.fill("2400");
+  await editPressure(page, "1400");
+  await expect(question).toBeVisible();
+  await tab.getByRole("button", { name: "Keep what I typed" }).click();
+  await save.click();
+  await expect(tab.locator(".bf-record")).toContainText("2400 psi");
+});
+
+test("what was deleted while another account was signed in is deleted from this one only when asked", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state);
+  await page.goto("/");
+  await addCylinder(page, "Left twin");
+  await startSync(page);
+  state.accountId = "a-2";
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Menu, sync needs your attention" })).toBeVisible();
+  await nav(page, "Tank bank");
+  await moreAction(page.locator(".bf-record"), "Delete");
+  await page.getByRole("button", { name: "Delete cylinder" }).click();
+  await expect(page.locator(".bf-record")).toHaveCount(0);
+  state.accountId = "a-1";
+  await page.reload();
+  const dialog = await openAccount(page);
+  const question = dialog.getByText("1 record deleted around the time another account was signed in");
+  await expect(question).toBeVisible();
+  await expect(dialog.getByRole("listitem").filter({ hasText: "Left twin" })).toBeVisible();
+  expect(state.versions.filter((version) => version.deleted)).toEqual([]);
+  await dialog.getByRole("button", { name: "Keep them in this account" }).click();
+  await expect(question).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await nav(page, "Tank bank");
+  await expect(page.locator(".bf-record")).toHaveCount(1);
+});
+
 test("a browser that lost the records says so, and opens the old copy only when asked", async ({ page, context }) => {
   await connect(context, server());
   await page.goto("/");
   await addCylinder(page, "Left twin");
   await page.goto("/privacy-that-is-not-there.txt");
   await page.evaluate(() => new Promise<void>((resolve, reject) => {
-    const gone = indexedDB.deleteDatabase("barefoot-planner");
+    const gone = indexedDB.deleteDatabase("barefoot-planner-records");
     gone.onsuccess = () => resolve();
     gone.onerror = () => reject(new Error("still there"));
   }));
   await page.goto("/");
-  await expect(page.getByText("This browser no longer has your saved cylinders")).toBeVisible();
+  await expect(page.getByText("This browser no longer has your latest saved cylinders")).toBeVisible();
   await nav(page, "Tank bank");
   await expect(page.getByText("Tank Bank unavailable")).toBeVisible();
   await page.getByRole("button", { name: "Open the old copy" }).click();
@@ -188,12 +246,12 @@ test("what changed while another account was signed in waits for the diver's wor
   state.accountId = "a-1";
   await page.reload();
   const dialog = await openAccount(page);
-  await expect(dialog.getByText("1 record changed while another account was signed in")).toBeVisible();
+  await expect(dialog.getByText("1 record changed around the time another account was signed in")).toBeVisible();
   await expect(dialog).not.toContainText("everything the server had");
   expect(state.versions).toEqual([]);
   await dialog.getByRole("button", { name: "Add them to this account" }).click();
   await expect.poll(() => state.versions.length).toBe(1);
-  await expect(dialog.getByText("changed while another account")).toHaveCount(0);
+  await expect(dialog.getByText("changed around the time")).toHaveCount(0);
   await expect(dialog).toContainText("everything the server had");
 });
 

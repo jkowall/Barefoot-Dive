@@ -1,10 +1,14 @@
 /** Records and plans for the storage and sync tests. The plans are calculated, so they have every part a real one has. */
+import { IDBKeyRange as FakeKeyRange } from "fake-indexeddb";
 import { calculateCavePlan, type CavePlanInput } from "../../cave";
 import { AIR, DEFAULT_ENVIRONMENT, DEFAULT_PLANNER_SETTINGS, DEFAULT_RESERVE_POLICY, DEFAULT_RMV, EAN50 } from "../../domain/defaults";
 import type { DivePlanInput, OcDiveInput } from "../../domain/types";
 import { barAbsolute, barGauge, fraction, liters, meters, seconds } from "../../domain/units";
 import { calculateDivePlan } from "../../engine/planner";
 import type { SavedPlanDraft, StorageLike, TankDraft } from "../types";
+
+// Browsers have it beside the database, and the tests give only the database.
+globalThis.IDBKeyRange ??= FakeKeyRange;
 
 export class MemoryStorage implements StorageLike {
   public readonly values = new Map<string, string>();

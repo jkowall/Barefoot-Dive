@@ -6,7 +6,7 @@ export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export type Clock = () => string;
 export type IdGenerator = (kind: "cylinder" | "plan") => string;
 export type StorageDiagnostic = {
-  readonly code: "STORAGE_UNAVAILABLE" | "STORAGE_QUOTA" | "STORAGE_CORRUPT" | "STORAGE_INVALID" | "STORAGE_RECORD_QUARANTINED";
+  readonly code: "STORAGE_UNAVAILABLE" | "STORAGE_QUOTA" | "STORAGE_CORRUPT" | "STORAGE_INVALID" | "STORAGE_CONFLICT" | "STORAGE_RECORD_QUARANTINED";
   readonly message: string;
   readonly key: string;
   readonly cause?: unknown;
@@ -51,7 +51,7 @@ export type RecordSource<Entry> = {
   readonly shared?: boolean;
   readonly read: () => StorageResult<readonly Entry[]>;
   readonly write: (next: readonly Entry[]) => StorageResult<unknown>;
-  /** Absent where a write is stored by the time it answers. */
-  readonly stored?: () => Promise<boolean>;
+  /** Absent where a write is stored by the time it answers. `read`: only what is stored. `done`: whether the last write was. */
+  readonly stored?: { readonly read: () => StorageResult<readonly Entry[]>; readonly done: () => Promise<boolean> };
 };
 export type StorageOptions = { readonly storage: StorageLike; readonly clock?: Clock; readonly idGenerator?: IdGenerator };

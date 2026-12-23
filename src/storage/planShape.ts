@@ -6,7 +6,7 @@
  */
 import { isFiniteNumber, isObject } from "./codec";
 import { cylinderIssues, isSavedPlan } from "./schema";
-import type { DivePlan } from "../domain/types";
+import type { DivePlan, DivePlanInput } from "../domain/types";
 
 type Check = (value: unknown) => boolean;
 const text: Check = (value) => typeof value === "string";
@@ -49,7 +49,7 @@ const planParts: Check = shape({
 });
 // The summary names the depth that was planned, which a route need not reach.
 const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
-/** The schedule runs from the surface to its end without a gap, and the stops and the summary say what it does. */
+/** The schedule runs from the surface back to it without a gap, and the stops and the summary say what it does. */
 function agrees({ segments, stops, summary }: Pick<DivePlan, "segments" | "stops" | "summary">): boolean {
   let time = 0;
   let depth = 0;
@@ -61,7 +61,10 @@ function agrees({ segments, stops, summary }: Pick<DivePlan, "segments" | "stops
     deepest = Math.max(deepest, segment.startDepthM, segment.endDepthM);
   }
   const stopped = stops.reduce((sum, stop) => sum + stop.durationSeconds, 0);
-  return segments.length > 0 && near(summary.runtimeSeconds, time) && deepest <= summary.maximumDepthM + 1e-3 && near(summary.decompressionSeconds, stopped)
+  const held = segments.filter((segment) => segment.kind === "stop");
+  return segments.length > 0 && near(depth, 0)
+    && near(held.reduce((sum, segment) => sum + segment.durationSeconds, 0), stopped) && held.every((segment) => stops.some((stop) => near(stop.depthM, segment.endDepthM)))
+    && near(summary.runtimeSeconds, time) && deepest <= summary.maximumDepthM + 1e-3 && near(summary.decompressionSeconds, stopped)
     && stops.every((stop) => segments.some((segment) => segment.gasId === stop.gasId && segment.gasName === stop.gasName && near(segment.endDepthM, stop.depthM)))
     && (stops.length === 0 ? true : near(summary.firstStopDepthM ?? -1, stops[0].depthM));
 }
@@ -107,9 +110,25 @@ const PARTS: Readonly<Record<string, Check>> = {
   caveInputSnapshot: optional(caveInput), caveResultSnapshot: optional(caveResult),
 };
 
+/** On the loop, the schedule names the setpoint before the diluent. */
+const LOOP = /^CCR \d+\.\d+ \/ /;
+/** Every gas a plan breathes is one of the dive it was calculated for, so none is there without its mix. */
+function breathes(plan: DivePlan, input: DivePlanInput): boolean {
+  const gases = input.mode === "oc" ? [input.bottomGas, ...(input.travelGas ? [input.travelGas] : []), ...input.decoGases] : [input.diluent, ...input.bailoutGases];
+  const known = new Map(gases.map((one) => [one.id, one.name]));
+  return [...plan.segments, ...plan.stops, ...plan.gasLedger].every((part) => known.get(part.gasId) === part.gasName.replace(LOOP, "")) && (plan.bailoutPlan === undefined || breathes(plan.bailoutPlan, input));
+}
+
 /** The parts of a saved plan that fail; an empty list means that all of it can be shown. */
 export function savedPlanIssues(value: unknown): readonly string[] {
   if (!isObject(value) || !isSavedPlan(value)) return ["record"];
   const record: Record<string, unknown> = value;
-  return Object.entries(PARTS).flatMap(([name, check]) => check(record[name]) ? [] : [name]);
+  const missing = Object.entries(PARTS).flatMap(([name, check]) => check(record[name]) ? [] : [name]);
+  if (missing.length > 0) return missing;
+  const { normalizedInputSnapshot: input, calculatedPlan, caveInputSnapshot, caveResultSnapshot: result } = value;
+  const cavePlans = result === undefined ? [] : [result.base, ...result.scenarios.flatMap((scenario) => scenario.plan ?? [])];
+  return [
+    ...(breathes(calculatedPlan, input) ? [] : ["calculatedPlan"]),
+    ...(cavePlans.every((one) => breathes(one, caveInputSnapshot?.dive ?? input)) ? [] : ["caveResultSnapshot"]),
+  ];
 }
