@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, type RefObject, useContext, useId, useState } from "react";
 import { AlertIcon, Button, CautionIcon, ChevronDownIcon, ChevronUpIcon, ConfirmDialog as SharedConfirmDialog, DeleteIcon, DialogFrame, NavBar, StatusBadge, TankIcon, TextField, toneIcon, type MessageTone, type StatusTone } from "barefoot-design";
-import { AppMenus, MenuButtons, useAppMenu } from "./AppMenu";
+import { AppMenus, MenuButtons, useAppMenu, type AccountRow } from "./AppMenu";
 import { CaveIcon, PlanIcon, PlansIcon, ToolsIcon } from "./icons";
 
 export { EmptyState } from "barefoot-design";
@@ -48,7 +48,8 @@ const projectLinks = [
 /** The menu buttons, for the title row that phones show them in. */
 const ShellTools = createContext<ReactNode>(null);
 
-export function AppShell({ children, activeRoute, appVersion, engineVersion, diverName = "", navigation = defaultNavigation, onAddName, onNavigate, onOpenSettings }: {
+export function AppShell({ accountRow, children, activeRoute, appVersion, engineVersion, diverName = "", navigation = defaultNavigation, onAddName, onNavigate, onOpenSettings }: {
+  readonly accountRow?: AccountRow;
   readonly children: ReactNode;
   readonly activeRoute: RouteKey;
   readonly appVersion: string;
@@ -65,7 +66,7 @@ export function AppShell({ children, activeRoute, appVersion, engineVersion, div
   const navigate = (key: string) => onNavigate?.(key as RouteKey);
   return <ShellTools value={menuButtons}><div className="bf-app-shell">
     {/* First, so that a menu has closed and given the focus back before the Settings it leads to opens. */}
-    <AppMenus links={projectLinks} menu={menu} name={diverName} onAddName={onAddName} onOpenSettings={onOpenSettings} />
+    <AppMenus accountRow={accountRow} links={projectLinks} menu={menu} name={diverName} onAddName={onAddName} onOpenSettings={onOpenSettings} />
     {/* Wide screens: one row of words. Phones have the bottom bar instead, and the menu button in the page's title row. */}
     <header className="bf-topbar"><div className="bf-topbar__row">
       <NavBar active={activeRoute} items={navigation.map((item) => ({ ...item, icon: null }))} label="Primary navigation" onNavigate={navigate} placement="top" />

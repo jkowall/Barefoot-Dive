@@ -29,15 +29,17 @@ All output is decision support. Passing tests does not establish decompression s
 - Playwright for browser smoke, offline, accessibility-oriented, and visual-regression checks
 - Capacitor 8 iOS and Android shells
 - Vanilla mobile-first CSS: `src/index.css` imports the sectioned token, base, shell, controls, layout, results, profile, pages, and motion files in `src/styles/`
-- Versioned local persistence through `src/storage`; there is no backend
+- Versioned local persistence through `src/storage`
+- A Cloudflare Worker in `worker/` for `/api/*`, with optional sign-in and a sync transport, both switched off: read `documentation/backend.md` before changing it
 
-There are no accounts, bundled analytics, subscriptions, calculation services, provider credentials, or network calculation dependencies. The hosted web domain uses Cloudflare Web Analytics, injected at the edge; keep its CSP allowance limited to the two `cloudflareinsights.com` hosts in `public/_headers`.
+Accounts and sync are switched off, and no calculation may ever depend on them. There are no bundled analytics, subscriptions, calculation services, provider credentials, or network calculation dependencies. The hosted web domain uses Cloudflare Web Analytics, injected at the edge; keep its CSP allowance limited to the two `cloudflareinsights.com` hosts in `public/_headers`.
 
 ## Repository structure
 
 ```text
 src/
 ├── app/            # Plan, Cave, Tools, Tank Bank, Saved Plans, UI orchestration
+├── auth/           # Account client, words, and the way back from a sign-in (switched off)
 ├── calculations/   # Production functions behind all eleven Tools capabilities
 ├── cave/           # Route, access, limit, and failure-scenario layer
 ├── domain/         # Branded units, public types, defaults, and validation
@@ -45,11 +47,14 @@ src/
 ├── gas/            # Gas-use integration, reserves, and ledger calculations
 ├── platform/       # PWA/native platform boundaries
 ├── storage/        # Versioned local codecs, Tank Bank, and Saved Plan snapshots
+├── sync/           # What the Worker and a sync client agree on
 ├── ui/             # Shared presentation components
 ├── App.tsx         # Application routing and cross-workspace state
 ├── main.tsx        # Entry point and PWA registration
 ├── index.css       # Global visual system entry; imports src/styles/
 └── styles/         # Planner's own tokens, shell, controls, layout, results, profile, pages, motion
+worker/             # Cloudflare Worker for /api/*, and its tests
+migrations/         # Planner's own table in the shared database; only the owner applies one remotely
 scripts/            # Icon generation
 tests/ui/           # Playwright smoke and phone/tablet/desktop visual suites
 documentation/      # Architecture, calculations, flows, tests, tools, trust boundaries, and work briefs

@@ -1,10 +1,10 @@
 # Web deployment
 
-Barefoot Planner is deployed as an assets-only Cloudflare Worker. It remains a client-only application: calculations, Tank Bank records, and saved plans stay in the browser, and Cloudflare serves only the generated `dist/` bundle.
+Barefoot Planner is deployed as a Cloudflare Worker that serves the generated `dist/` bundle and answers `/api/*`. Calculations, Tank Bank records, and saved plans stay in the browser: the API is for sign-in and sync, which are switched off ([backend.md](backend.md)).
 
 ## Repository configuration
 
-- `wrangler.jsonc` names the `barefoot-planner` Worker, serves `dist/`, and declares `planner.barefootdive.app` as its only Custom Domain. `barefootdive.app` and `www.barefootdive.app` belong to the Barefoot family site, which has its own repository and Worker.
+- `wrangler.jsonc` names the `barefoot-planner` Worker, serves `dist/`, runs `worker/index.ts` for `/api/*` only, binds the shared D1 database and three rate limits, holds the two switches, and declares `planner.barefootdive.app` as its only Custom Domain. `barefootdive.app` and `www.barefootdive.app` belong to the Barefoot family site, which has its own repository and Worker.
 - `public/_headers` applies the same security-header baseline as Barefoot Blender, plus the two Cloudflare Web Analytics hosts described below.
 - Wrangler is pinned in `package.json`; `npm run check:deploy` validates the built upload without publishing it.
 - `.github/workflows/ci.yml` runs `npm ci`, a high-severity `npm audit --omit=dev` gate, `npm run check`, the scientific `verify:*` suites, the Wrangler dry run, browser smoke, and the unsigned Android compile gate for pull requests and `main` pushes. It does not deploy or hold Cloudflare credentials.
@@ -23,7 +23,7 @@ Cloudflare owns the deployment credential and connects directly to the GitHub re
 | Deploy command | `npx wrangler deploy` |
 | Non-production deploy command | `npx wrangler versions upload` |
 
-A successful Cloudflare build from `main` promotes the resulting Worker version. Other branches create preview versions but do not replace production. No Cloudflare token, account identifier, or application secret belongs in the repository or client bundle.
+A successful Cloudflare build from `main` promotes the resulting Worker version. Other branches upload versions but do not replace production. They get no address of their own, because every version binds the live database. No Cloudflare token, account identifier, or application secret belongs in the repository or client bundle.
 
 ## Move from barefootdive.app
 

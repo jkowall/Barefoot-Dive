@@ -22,6 +22,8 @@ import {
   type NavigationItem,
   type RouteKey,
 } from "./ui";
+import { AccountDialog, cameBackFromSignIn } from "./app/AccountDialog";
+import { accountRowValue, useAccountStatus } from "./app/accountStatus";
 import CavePage from "./app/CavePage";
 import { collectCaveDiagnostics } from "./app/caveDiagnostics";
 import { createInitialCaveWorkspaceSession, type CaveWorkspaceSession } from "./app/caveWorkspace";
@@ -247,6 +249,8 @@ export default function App() {
   const [theme, setTheme] = useState(readDisplayTheme);
   const [route, setRoute] = useState<RouteKey>("plan");
   const [diverName, setDiverName] = useState(readDiverName);
+  const [accountOpen, setAccountOpen] = useState(cameBackFromSignIn);
+  const [accountStatus, reportAccountStatus] = useAccountStatus(accountOpen);
   const [settingsOpen, setSettingsOpen] = useState<"settings" | "name">();
   const [globalError, setGlobalError] = useState<string>();
   const [openedRecord, setOpenedRecord] = useState<SavedPlanRecord>();
@@ -257,6 +261,9 @@ export default function App() {
   const [planNotice, setPlanNotice] = useState<{ readonly revision: number; readonly label: string; readonly description: string }>();
   const [toolsSession, setToolsSession] = useState<ToolsSessionState>(createInitialToolsSessionState);
   const [dataRevision, setDataRevision] = useState(0);
+  // Signing in leaves the page, and none of this is stored: what differs from the start would be lost.
+  const unsavedWork = () => JSON.stringify([planDraft, planSession, caveSession, toolsSession]);
+  const [workAtStart] = useState(unsavedWork);
 
   const saveDiverName = (next: string) => {
     setDiverName(next);
@@ -395,6 +402,7 @@ export default function App() {
   }
 
   return <AppShell
+    accountRow={accountStatus === "off" ? undefined : { value: accountRowValue(accountStatus), onOpen: () => setAccountOpen(true) }}
     activeRoute={route}
     appVersion={__APP_VERSION__}
     diverName={diverName}
@@ -421,6 +429,7 @@ export default function App() {
       label={planNotice.label}
     />}
     {content}
+    <AccountDialog hasUnsavedWork={() => unsavedWork() !== workAtStart} onClose={() => setAccountOpen(false)} onStatus={reportAccountStatus} open={accountOpen} />
     <SettingsDialog
       onChange={savePreferences}
       onClose={() => setSettingsOpen(undefined)}

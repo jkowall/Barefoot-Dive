@@ -1,0 +1,16 @@
+/* The Account dialog. Nothing here is the accent color, green, or red: signing in is not the
+   primary action of any screen, and no account state is a check. */
+.bf-account__buttons { display: flex; flex-wrap: wrap; gap: var(--bf-space-3); }
+.bf-account__part { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--bf-space-3); }
+.bf-account__heading { margin: 0; font-size: 1.0625rem; font-weight: 600; }
+.bf-account__list { display: grid; margin: 0; padding: 0; border-top: 1px solid var(--bf-line); list-style: none; }
+.bf-account__item { display: flex; min-height: 64px; flex-wrap: wrap; align-items: center; gap: var(--bf-space-2) var(--bf-space-4); padding: var(--bf-space-2) 0; border-bottom: 1px solid var(--bf-line); }
+.bf-account__name { font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
+.bf-account__state { margin-left: auto; color: var(--bf-text-muted); }
+.bf-account__session { display: grid; min-width: 0; flex: 1 1 15rem; gap: 2px; }
+.bf-account__times { display: flex; flex-wrap: wrap; gap: 0 var(--bf-space-4); margin: 0; color: var(--bf-text-muted); font-size: var(--bf-text-sm); font-variant-numeric: tabular-nums; line-height: 1.5; }
+.bf-account__times > div { display: flex; gap: 6px; }
+.bf-account__times dd { margin: 0; white-space: nowrap; }
+@media (max-width: 519px) {
+  .bf-account__buttons .bf-button { flex: 1 1 100%; }
+}

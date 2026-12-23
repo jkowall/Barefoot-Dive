@@ -13,6 +13,7 @@
 - Delete and Remove buttons are neutral with a bin icon instead of red, so red marks only errors and unsafe results. Deleting a cylinder or a saved plan still asks first.
 - A round button now opens a menu with Settings, the support links, and the other Barefoot apps, Choptima and Blender, which open in a new tab. It replaces the Settings button. On wide screens the apps have a button of their own beside it.
 - Settings has an optional name. Its initials show on the menu button. It stays on the device and is never synced or sent.
+- The web app is ready for optional sign-in with Google or Apple, which is switched off. Nothing changes on screen. As it opens, the website asks its own server once whether accounts are available. The iOS and Android apps do not.
 - The iOS and Android shells use Capacitor 8.7.1, and the committed iOS Swift package pin moved from 8.4.3 to 8.7.1 to match. The Capacitor CLI's `tar` dependency is 8.1.12. No signed native build has been released with this change.
 
 ## [0.9.0] - 2026-12-21
