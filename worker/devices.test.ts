@@ -156,8 +156,18 @@ describe("two devices", () => {
     for (const device of [phone, tablet, third]) expect(value(device.library.tankBank.get(id))).toMatchObject({ name: "Named ahead", currentPressureBar: 65 });
     expect(phone.library.asides()).toMatchObject([{ id, name: "Named ahead", here: { currentPressureBar: 190 }, inUse: { currentPressureBar: 65 } }]);
     expect(tablet.library.asides()).toEqual([]);
-    await phone.library.database!.settleAside(id, true);
-    await phone.library.arrived([["cylinder", id]]);
+    const [aside] = phone.library.asides();
+    const events: LibraryEvent[] = [];
+    phone.library.subscribe((event) => { events.push(event); });
+    // Filled again elsewhere since the question was shown: the choice was not about that.
+    world.now += 5;
+    await phone.library.settleAside({ ...aside, inUse: { ...aside.inUse, currentPressureBar: barGauge(70) } }, true);
+    expect(events).toMatchObject([{ kind: "failed" }]);
+    expect(phone.library.asides()).toHaveLength(1);
+    // A change made here, so that a plan does not keep the fill the diver turned down.
+    await phone.library.settleAside(aside, true);
+    expect(events.slice(1)).toEqual([{ kind: "written", keys: [["cylinder", id]] }]);
+    expect(value(phone.library.tankBank.get(id))?.currentPressureBar).toBe(190);
     expect(phone.library.asides()).toEqual([]);
     await settle(phone, tablet);
     expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(190);
@@ -229,6 +239,53 @@ describe("two devices", () => {
     const fresh = await world.device("account-2");
     await fresh.sync();
     for (const device of [tablet, fresh]) expect(device.shown().cylinders).toMatchObject([{ currentPressureBar: 65 }]);
+  });
+
+  it.each([["right", 0], ["behind", -36 * 3_600_000]])("carry the pressure to another account that a cut-off answer brought, with a clock that is %s", async (_name, skew) => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    world.now += 86_400_000;
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    for (let count = 0; count < MAX_CHANGES_PER_PUSH; count += 1) value(phone.library.tankBank.edit(id, { name: `Name ${count}` }));
+    await phone.sync();
+    tablet.skew = skew;
+    let calls = 0;
+    tablet.network = (send) => { calls += 1; return calls > 1 ? offline() : send(); };
+    expect(await tablet.sync()).toBe("offline");
+    expect(calls).toBe(2);
+    expect(await tablet.library.database!.overview()).toMatchObject({ arriving: true });
+    expect(tablet.shown().cylinders).toMatchObject([{ currentPressureBar: 200 }]);
+    tablet.network = (send) => send();
+    world.account("account-2");
+    tablet.accountId = "account-2";
+    tablet.cookie = await world.cookie("account-2");
+    expect(await tablet.sync({ replace: true })).toBe("done");
+    const fresh = await world.device("account-2");
+    await fresh.sync();
+    // Not known while the clock is wrong, and then shown nowhere.
+    if (skew !== 0) for (const device of [tablet, fresh]) expect(device.shown().cylinders).toEqual([]);
+    tablet.skew = 0;
+    await settle(tablet, fresh);
+    for (const device of [tablet, fresh]) expect(device.shown().cylinders).toMatchObject([{ currentPressureBar: 65 }]);
+  });
+
+  it("show in every tab a cylinder that was taken away and came back", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    await tablet.sync();
+    const other = await phone.tab();
+    phone.accountId = "account-2";
+    expect(await phone.sync()).toBe("other-account");
+    value(other.tankBank.delete(id));
+    await other.settled();
+    phone.accountId = "account-1";
+    const database = phone.library.database!;
+    await database.beginAccount("account-1", false);
+    await database.keepDeleted("account-1", (await database.overview()).unclaimedDeletions);
+    expect(await phone.sync()).toBe("done");
+    expect(phone.shown().cylinders).toMatchObject([{ currentPressureBar: 65 }]);
+    other.close();
   });
 
   it("show what a tab stored that was closed before it could tell the others", async () => {

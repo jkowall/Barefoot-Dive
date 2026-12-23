@@ -50,7 +50,11 @@ export async function runSync(options: SyncRunOptions): Promise<SyncResult> {
 async function run({ store, call, accountId, replace = false, changed, started = () => undefined, progress = () => undefined, stopped = () => false }: SyncRunOptions): Promise<SyncResult> {
   const begun = await store.beginAccount(accountId, replace);
   if (begun === "other-account") return { kind: "other-account" };
-  if (begun === "started") started();
+  if (begun === "started") {
+    // What waited of the account before is in the records now.
+    await changed([]);
+    started();
+  }
   await store.retryHeld();
 
   let session: string | undefined;

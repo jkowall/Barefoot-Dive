@@ -36,7 +36,7 @@ export type Sync = {
   /** The diver said that these, deleted under another account, stay in this one. */
   readonly keepDeleted: (accountId: string, deletions: readonly UnclaimedDeletion[]) => void;
   /** The diver chose between a fill made here under a wrong clock and the one in use. */
-  readonly settleAside: (id: string, use: boolean) => void;
+  readonly settleAside: (aside: Aside, use: boolean) => void;
 };
 
 export function useSync(library: Library | undefined): Sync {
@@ -90,7 +90,7 @@ export function useSync(library: Library | undefined): Sync {
   const then = useCallback((done: Promise<void> | undefined) => { done?.then(() => service.current?.now(), () => undefined); }, []);
   const claim = useCallback((accountId: string, what: "changes" | readonly UnclaimedDeletion[]) => then(library?.database?.claim(accountId, what)), [library, then]);
   const keepDeleted = useCallback((accountId: string, deletions: readonly UnclaimedDeletion[]) => then(library?.database?.keepDeleted(accountId, deletions)), [library, then]);
-  const settleAside = useCallback((id: string, use: boolean) => then(library?.database?.settleAside(id, use).then(() => library.arrived([["cylinder", id]]))), [library, then]);
+  const settleAside = useCallback((aside: Aside, use: boolean) => then(library?.settleAside(aside, use)), [library, then]);
   const syncs = overview?.state !== undefined;
   // After the screens say it, and not before.
   useEffect(() => { library?.tellsOfSync(syncs); }, [library, syncs]);

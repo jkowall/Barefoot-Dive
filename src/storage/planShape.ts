@@ -153,6 +153,40 @@ function breathes(plan: DivePlan, input: DivePlanInput): boolean {
     && (plan.bailoutPlan === undefined || breathes(plan.bailoutPlan, input));
 }
 
+/** How long the way in took, without the descent to where the route begins. */
+const timeIn = ({ segments }: DivePlan): number => segments.reduce((sum, segment) => segment.kind === "penetration" ? sum + segment.durationSeconds : sum, 0);
+/**
+ * After the loop fails, the time to surface counts from the end of the way out: one second to go
+ * off the loop, and the way in once more. A change of gas on the way is not in those. A leg on
+ * which the setpoint changes is in parts, each rounded to a second.
+ */
+function surfacesFromExit(plan: DivePlan): boolean {
+  const from = plan.segments.map((segment) => segment.kind).lastIndexOf("penetration") + 1;
+  const parts = plan.segments.filter((segment) => segment.kind === "penetration").length;
+  const way = 1 + timeIn(plan);
+  let time = 0;
+  return plan.segments.slice(from).some((segment) => {
+    if (segment.kind === "gas-switch") return false;
+    time += segment.durationSeconds;
+    return Math.abs(time - way) < parts && near(plan.summary.runtimeSeconds - plan.summary.ttsSeconds, segment.startRuntimeSeconds + segment.durationSeconds);
+  });
+}
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * The gas a CCR cave plan needs is that of a loop that fails at the end of the way in. Where that
+ * uses no cylinder whose gas is known, there is none to show, and it is that of the dive itself.
+ */
+function bailsOut(dive: DivePlanInput, result: CavePlanResult): boolean {
+  if (dive.mode !== "ccr") return true;
+  const failures = result.scenarios.flatMap((scenario) => scenario.kind === "ccr-loop-failure" && scenario.plan !== undefined ? [scenario.plan] : []);
+  if (!failures.every(surfacesFromExit)) return false;
+  const atEnd = failures.find((plan) => near(timeIn(plan), timeIn(result.base)));
+  if (atEnd === undefined) return result.gasLedger.length > 0 || result.base.gasLedger.length === 0;
+  const isKnown = atEnd.gasLedger.some((entry) => entry.cylinderId !== undefined && entry.startingVolumeL !== undefined && entry.reserveL !== undefined && entry.totalUsedL > 0)
+    && !atEnd.diagnostics.some((item) => item.severity === "warning" && (item.code === "CYLINDER_UNASSIGNED" || item.code === "CYLINDER_ASSIGNMENT_AMBIGUOUS"));
+  return same(result.gasLedger, isKnown ? atEnd.gasLedger : result.base.gasLedger);
+}
+
 const TURNED = { none: "none", drop: "recover", recover: "drop" } as const;
 /** The way out is the way in, turned round, and the totals are those of the legs. */
 function routeAgrees({ dive, mode: kind, route }: CavePlanInput, result: CavePlanResult): boolean {
@@ -163,7 +197,7 @@ function routeAgrees({ dive, mode: kind, route }: CavePlanInput, result: CavePla
       && leg.propulsion === back[index].propulsion && leg.stageCylinderId === back[index].stageCylinderId && (leg.stageAction ?? "none") === TURNED[back[index].stageAction ?? "none"]
       && JSON.stringify(leg.accessibleCylinderIds) === JSON.stringify(back[index].accessibleCylinderIds))
     && route.every((leg) => leg.accessibleCylinderIds.every((id) => dive.cylinders.some((cylinder) => cylinder.id === id)))
-    && (kind === "ccr" ? result.gasLedger.length > 0 || result.base.gasLedger.length === 0 : result.base.gasLedger.every((entry) => result.gasLedger.some((other) => other.gasId === entry.gasId && other.cylinderId === entry.cylinderId)))
+    && (kind === "ccr" || result.base.gasLedger.every((entry) => result.gasLedger.some((other) => other.gasId === entry.gasId && other.cylinderId === entry.cylinderId)))
     && near(result.route.penetrationDistanceM, total((leg) => leg.distanceM)) && near(result.route.exitDistanceM, total((leg) => leg.distanceM))
     && near(result.route.penetrationTimeSeconds, total((leg) => leg.durationSeconds)) && near(result.route.exitTimeSeconds, total((leg) => leg.durationSeconds))
     && near(result.route.runtimeSeconds, result.base.summary.runtimeSeconds);
@@ -176,10 +210,11 @@ export function savedPlanIssues(value: unknown): readonly string[] {
   const missing = Object.entries(PARTS).flatMap(([name, check]) => check(record[name]) ? [] : [name]);
   if (missing.length > 0) return missing;
   const { normalizedInputSnapshot: input, calculatedPlan, caveInputSnapshot, caveResultSnapshot: result } = value;
-  const cavePlans = result === undefined ? [] : [result.base, ...result.scenarios.flatMap((scenario) => scenario.plan ?? [])];
+  const dive = caveInputSnapshot?.dive ?? input;
+  const cavePlans = result === undefined ? [] : [result.base, { ...result.base, gasLedger: result.gasLedger }, ...result.scenarios.flatMap((scenario) => scenario.plan ?? [])];
   return [
     ...(breathes(calculatedPlan, input) ? [] : ["calculatedPlan"]),
     ...((caveInputSnapshot === undefined) === (result === undefined) && (caveInputSnapshot === undefined || result === undefined || routeAgrees(caveInputSnapshot, result)) ? [] : ["caveInputSnapshot"]),
-    ...(cavePlans.every((one) => breathes(one, caveInputSnapshot?.dive ?? input)) && (result === undefined || isOfDive(result.gasLedger, caveInputSnapshot?.dive ?? input)) ? [] : ["caveResultSnapshot"]),
+    ...(cavePlans.every((one) => breathes(one, dive)) && (result === undefined || bailsOut(dive, result)) ? [] : ["caveResultSnapshot"]),
   ];
 }

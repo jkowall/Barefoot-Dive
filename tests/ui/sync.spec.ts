@@ -155,6 +155,26 @@ test("another tab shows a change at once and keeps its plan as it was", async ({
   await expect(notice).toHaveCount(0);
 });
 
+test("a pressure saved in a tab with the older version is in the next plan here without a reload", async ({ page, context }) => {
+  await connect(context, server());
+  // Stands for that tab: it writes the old key, as that version does, and nothing else.
+  await page.goto("/privacy-that-is-not-there.txt");
+  const save = (currentPressureBar: number) => page.evaluate((pressure) => localStorage.setItem("barefoot-dive:tank-bank", JSON.stringify({ schemaVersion: 1, records: [{
+    id: "cylinder-1", name: "Left twin", waterVolumeL: 24, workingPressureBar: 232, currentPressureBar: pressure, maximumPPO2: 1.4, role: "bottom", archived: false, revision: 1,
+    createdAt: "2026-10-01T08:00:00.000Z", updatedAt: "2026-10-01T08:00:00.000Z", gas: { id: "air", name: "Air", oxygen: 0.21, helium: 0, role: "bottom" },
+  }] })), currentPressureBar);
+  await save(200);
+  const tab = await context.newPage();
+  await tab.goto("/");
+  await nav(tab, "Tank bank");
+  await expect(tab.locator(".bf-record")).toContainText("2901 psi");
+  await save(65);
+  await expect(tab.locator(".bf-record")).toContainText("943 psi");
+  await tab.locator(".bf-record").getByRole("button", { name: "Use", exact: true }).click();
+  await expect(tab.getByText("Plan started")).toBeVisible();
+  await expect(tab.getByText("A cylinder in this plan changed on another device or in another tab")).toHaveCount(0);
+});
+
 test("an editor that was open while another tab changed the pressure asks which one to keep", async ({ page, context }) => {
   await connect(context, server());
   await page.goto("/");

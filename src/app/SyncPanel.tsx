@@ -79,8 +79,8 @@ export function SyncIssues({ sync, library, units }: { readonly sync: Sync; read
   return <>
     {sync.asides.map((aside) => <Callout
       actions={<>
-        <Button onClick={() => sync.settleAside(aside.id, false)} variant="secondary">{SYNC.asideKeep}</Button>
-        <Button onClick={() => sync.settleAside(aside.id, true)} variant="secondary">{SYNC.asideUse}</Button>
+        <Button onClick={() => sync.settleAside(aside, false)} variant="secondary">{SYNC.asideKeep}</Button>
+        <Button onClick={() => sync.settleAside(aside, true)} variant="secondary">{SYNC.asideUse}</Button>
       </>}
       key={aside.id}
       title={SYNC.asideTitle(aside.name)}
