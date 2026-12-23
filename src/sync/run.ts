@@ -128,6 +128,9 @@ async function run({ store, call, accountId, replace = false, changed, started =
         // A copied browser profile makes two devices with one id. A new id ends that, and once is enough.
         if (renewed) return { kind: "server" };
         renewed = true;
+        // What the server has of the old id is new to it under the next one.
+        free.clear();
+        sending = "all";
         await store.renewDevice();
         break;
       case "clock-ahead":

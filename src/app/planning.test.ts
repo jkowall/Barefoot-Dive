@@ -25,9 +25,9 @@ import {
   reviewStaysOpen,
   withGasIncluded,
   applyGasToDraft,
-  copiesOf,
+  staleCopies,
   withCurrentGases,
-  withoutCopies,
+  withKeptCopies,
   withGasPlanning,
   withStopGrid,
   withTankSourceSelection,
@@ -621,14 +621,20 @@ describe("gas-planning mode and switch-depth entry", () => {
     expect(withCurrentGases(applyGasToDraft(draft, mix, tank.id), changed, [lower]).bottomGas).toMatchObject({ ...mix, maximumPPO2Bar: 1.1 });
     expect(withCurrentGases(applyToolPlanPatch(draft, { kind: "best-mix", ...mix, preserveCylinderId: tank.id }), changed, [lower]).bottomGas).toMatchObject({ ...mix, maximumPPO2Bar: 1.1 });
     expect(applyToolPlanPatch(draft, { kind: "best-mix", ...mix }).bottomGas.copied).toBeUndefined();
-    expect(copiesOf(draft, changed)).toEqual([tank.id]);
-    expect(copiesOf({ ...draft, gasPlanning: "cylinders" }, changed)).toEqual([]);
+    const states = (of: PlanDraft, tanks: readonly TankRecord[], doubt = new Set<string>()) => staleCopies(of, tanks, doubt).map(({ state }) => state);
+    expect(states(draft, [tank])).toEqual([]);
+    expect(states(draft, [{ ...tank, gas: { ...tank.gas, name: "Other" }, currentPressureBar: barGauge(50) }])).toEqual([]);
+    expect(states(draft, [now])).toEqual(["changed"]);
+    expect(states(draft, [{ ...tank, maximumPPO2: barAbsolute(1.1), archived: true }])).toEqual(["changed"]);
+    expect(states(draft, [])).toEqual(["gone"]);
+    expect(states(draft, [tank], changed)).toEqual(["in-doubt"]);
+    expect(states({ ...draft, gasPlanning: "cylinders" }, [now])).toEqual([]);
+    expect(states(withKeptCopies(draft, new Set(["bottom"])), [])).toEqual([]);
+    expect(withKeptCopies(draft, new Set([draft.bottomGas.key])).bottomGas.cylinderId).toBe(tank.id);
     // From an archived one too: the plan calculates with what it copied.
     expect(withCurrentGases(draft, changed, [{ ...tank, maximumPPO2: barAbsolute(1.1), archived: true }]).bottomGas).toMatchObject({ maximumPPO2Bar: 1.1 });
     expect(withCurrentGases(draft, changed, [])).toEqual(draft);
     expect(withCurrentGases(named, changed, [{ ...tank, gas: { ...tank.gas, name: " ", helium: fraction(0) } }]).bottomGas.name).toBe("O₂ 21%");
-    expect(withoutCopies(draft, changed).bottomGas).toEqual({ ...draft.bottomGas, cylinderId: undefined, copied: undefined });
-    expect(copiesOf(withoutCopies(draft, changed), changed)).toEqual([]);
     // One the diver typed stays theirs, also when the cylinder happens to have the same for a while.
     const same = { ...typed, bottomGas: withTyped(typed.bottomGas, "oxygenPercent", draft.bottomGas.oxygenPercent) };
     expect(withCurrentGases(same, changed, [now])).toEqual(same);

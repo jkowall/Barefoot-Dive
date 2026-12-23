@@ -1128,6 +1128,37 @@ describe("a full account", () => {
     expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(65);
   });
 
+  it("sends a pressure before an earlier rename", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    const other = value(phone.library.tankBank.create(tank("Other")));
+    await settle(phone, tablet);
+    world.accountBytes = held() + 900 - 5_000_000;
+    value(phone.library.tankBank.edit(other.id, { name: "Renamed" }));
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    expect(await phone.sync()).toBe("full");
+    await tablet.sync();
+    expect(value(tablet.library.tankBank.get(id))?.currentPressureBar).toBe(65);
+    expect(value(tablet.library.tankBank.get(other.id))?.name).toBe("Other");
+  });
+
+  it("knows a plan again that arrived though the answer was lost, and sends its title", async () => {
+    await settle(phone, tablet);
+    const plan = value(phone.library.savedPlans.create(ocPlan("Arrived")));
+    phone.network = async (send) => {
+      const answer = await send();
+      return answer.ok && phone.sent.some((change) => change.kind === "savedPlan") ? offline() : answer;
+    };
+    expect(await phone.sync()).toBe("offline");
+    phone.network = (send) => send();
+    value(phone.library.savedPlans.rename(plan.id, "Later"));
+    // No room for another plan, so the server is asked for nothing it could name.
+    world.accountBytes = held() - 1_000;
+    value(phone.library.savedPlans.create(ocPlan("Waits")));
+    expect(await phone.sync()).toBe("full");
+    await tablet.sync();
+    expect(tablet.shown().plans.map(({ title }) => title)).toEqual(["Later"]);
+  });
+
   it("keeps a deletion of what the account never had, so that a late device does not bring it back", async () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);
