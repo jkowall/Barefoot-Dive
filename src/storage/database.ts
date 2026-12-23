@@ -591,16 +591,19 @@ export class RecordDatabase {
   }
 
   /**
-   * What fits in a full account. Deletions first, since they make room, and then what a diver could
+   * What fits in a full account. Deletions first and alone, since they make room for more than `room`
+   * says and nothing can keep them out, and then what a diver could
    * be hurt by: what is in each cylinder. A plan goes alone, once nothing smaller is left to go.
    */
   private async fitting(entries: readonly OutboxEntry[], room: Room): Promise<readonly OutboxEntry[]> {
-    const plans = entries.filter((entry) => entry.kind === "savedPlan" && !entry.deleted);
+    const deletions = entries.filter((entry) => entry.deleted);
+    if (deletions.length > 0) return deletions;
+    const plans = entries.filter((entry) => entry.kind === "savedPlan");
     // A title goes nowhere before its plan.
     const later = new Set(plans.map((entry) => entry.id));
-    const small = entries.filter((entry) => !entry.deleted && entry.kind !== "savedPlan" && !(entry.kind === "savedPlanState" && later.has(entry.id)));
+    const small = entries.filter((entry) => entry.kind !== "savedPlan" && !(entry.kind === "savedPlanState" && later.has(entry.id)));
     const groups = [...new Set(small.filter(({ kind }) => kind === "cylinder").map(({ id }) => id))].map((id) => small.filter((entry) => entry.kind === "cylinder" && entry.id === id));
-    const chosen = entries.filter((entry) => entry.deleted);
+    const chosen: OutboxEntry[] = [];
     let left = room.small;
     for (const group of [...groups, ...small.filter(({ kind }) => kind !== "cylinder").map((entry) => [entry])]) {
       const size = group.reduce((sum, entry) => sum + sizeOf(entry), 0);

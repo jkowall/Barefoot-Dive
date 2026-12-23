@@ -62,9 +62,9 @@ async function run({ store, call, accountId, replace = false, changed, started =
   let session: string | undefined;
   let renewed = false;
   let repaired = false;
-  // A full account says how much it still takes, and what fits goes. Once deletions went, all of it is tried again.
+  // A full account says how much it still takes, and what fits goes: deletions alone first, and
+  // then all of it is tried again, since they made room.
   let sending: Sending = "all";
-  let freed = false;
   let refusals = 0;
   for (;;) {
     if (stopped()) return { kind: "stopped" };
@@ -98,19 +98,18 @@ async function run({ store, call, accountId, replace = false, changed, started =
           break;
         }
         progress();
-        if (typeof sending === "object") {
-          const taken = batch.changes.reduce((sum, change) => sum + (change.deleted ? 0 : sizeOf(change)), 0);
+        // Each time fewer deletions wait, so this comes to an end.
+        if (typeof sending === "object" && batch.changes.some((change) => change.deleted)) {
+          sending = "all";
+          refusals = 0;
+        } else if (typeof sending === "object") {
+          const taken = batch.changes.reduce((sum, change) => sum + sizeOf(change), 0);
           sending = { plans: sending.plans - taken, small: sending.small - taken };
-          freed ||= batch.changes.some((change) => change.deleted);
         }
         if (result.page.more) break;
         if ((await store.overview()).waiting > 0) {
           if (sending === "all" || batch.changes.length > 0) break;
-          if (!freed) return { kind: "full" };
-          sending = "all";
-          freed = false;
-          refusals = 0;
-          break;
+          return { kind: "full" };
         }
         return { kind: await store.finished(batch) ? "done" : "stopped" };
       }

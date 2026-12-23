@@ -43,6 +43,8 @@ import { SESSION_APP, SESSION_COOKIE, createSession, currentSession, isFresh, re
 export interface Deps {
   /** What an account may hold; MAX_ACCOUNT_BYTES when absent. Tests ask for less. */
   readonly accountBytes?: number;
+  /** How many marks of deleted records an account keeps; MAX_ACCOUNT_MARKS when absent. */
+  readonly accountMarks?: number;
   readonly now: () => number;
   readonly fetch: typeof fetch;
   /** Versions in one page of a pull; PULL_PAGE when absent. Tests ask for smaller ones. */

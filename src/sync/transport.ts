@@ -34,11 +34,13 @@ export const MAX_REQUEST_BYTES = 1_500_000;
 /**
  * What one account may hold here: each version's body, and VERSION_BYTES for its row. A push with a
  * saved plan has to stay under it. One without may pass it by SMALL_SPARE_BYTES, so that a full account
- * still gets a cylinder's new pressure to the other devices. A deletion always goes through.
+ * still gets a cylinder's new pressure to the other devices. A deletion always goes through: its mark
+ * is counted apart, and of an account with more than MAX_ACCOUNT_MARKS the oldest are dropped.
  */
 export const MAX_ACCOUNT_BYTES = 50_000_000;
 export const SMALL_SPARE_BYTES = 5_000_000;
 export const VERSION_BYTES = 512;
+export const MAX_ACCOUNT_MARKS = 20_000;
 /** What a full account still takes, in bytes: for a push with a saved plan in it, and for one without. */
 export type Room = { readonly plans: number; readonly small: number };
 

@@ -59,6 +59,11 @@ export const SYNC = {
   mendTitle: (name: string) => `Correct “${name}” in Tank Bank`,
   mendBody: "Tank Bank shows the cylinder again, with the values below. Edit its size, gas, and pressures there. No plan or tool offers it, and nothing of it is sent, until you say that they are right.",
   uncheckedNote: "You said that these values are wrong. Edit them. No plan or tool offers this cylinder, and nothing of it is sent to your other devices, until you say that they are right.",
+  /** Where a plan or tool holds values of a cylinder that nobody has confirmed yet. */
+  waitingTitle: (names: string) => `The values of “${names}” may be wrong`,
+  waitingTool: "Nothing is calculated from them. Check the cylinder, then choose its values under Account, or correct them in Tank Bank. This tool then takes the values you say are right. To go on without the cylinder, choose Manual inputs.",
+  waitingPlan: "This plan holds a copy of its mix. Check the cylinder, then choose its values under Account, or correct them in Tank Bank. This plan then takes the mix you say is right, except where you typed your own.",
+  confirmChanged: "The values of this cylinder changed since they were shown. Look at them again, then say whether they are right.",
   partialTitle: (count: number) => (count === 1 ? "1 record came here only in part" : `${count} records came here only in part`),
   partialBody: "No screen shows it, because a part is missing. Sync the device it was changed on, and look there under Account for what was not sent.",
   signOutNote: "Signing out stops syncing on this device. Its records stay here, and what you change waits until you sign in again.",
@@ -91,7 +96,7 @@ const MAKE_ROOM = "To make room, delete saved plans you no longer need. That del
 /** What a full account did not take. A cylinder is named first: elsewhere its old pressure can look right. */
 export const fullWords = (waiting: readonly string[]): string => (waiting.includes("cylinder")
   ? `Your account is full, and changes to your cylinders were not sent. Your other devices may show earlier gases and pressures, so check each cylinder there before you plan with it. ${MAKE_ROOM}`
-  : waiting.includes("savedPlan") ? `Your account has no room for more saved plans, so some stay on this device only. Your cylinders were sent. ${MAKE_ROOM}` : SYNC_OUTCOMES.full);
+  : waiting.includes("savedPlan") ? `Your account has no room for more saved plans, so some stay on this device only. ${MAKE_ROOM}` : SYNC_OUTCOMES.full);
 
 /** How the last sync ended, when it did not finish. */
 export const SYNC_OUTCOMES: Readonly<Record<Exclude<SyncOutcome, "done" | "stopped">, string>> = {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { DeleteIcon, InlineFlag, PendingIcon } from "barefoot-design";
+import { Callout, DeleteIcon, InlineFlag, PendingIcon } from "barefoot-design";
 import * as calc from "../calculations";
 import { DEFAULT_ENVIRONMENT } from "../domain/defaults";
 import type { CalculationResult, Diagnostic, Fraction } from "../domain/types";
@@ -32,7 +32,8 @@ import {
   type UnitPreferences,
 } from "./helpers";
 import { EMERGENCY_MODES, TOOL_CATEGORIES, TOOLS, toolById, type ToolId } from "./toolsCatalog";
-import { createInitialToolsSessionState, type EmergencyInputSnapshot, type StoredToolResult, type ToolsSessionState } from "./toolsSession";
+import { SYNC } from "./syncWords";
+import { createInitialToolsSessionState, tankSnapshot, type EmergencyInputSnapshot, type StoredToolResult, type ToolsSessionState } from "./toolsSession";
 import type { ToolPlanPatch } from "./toolUse";
 
 export type ToolName = ToolId;
@@ -42,6 +43,8 @@ export type ToolsPageProps = {
   readonly units: UnitPreferences;
   readonly tanks?: TankBankStore;
   readonly tankRevision?: number;
+  /** Cylinders whose values nobody has confirmed yet, so nothing is calculated from them. */
+  readonly waiting?: ReadonlyMap<string, string>;
   readonly planMode?: "oc" | "ccr";
   readonly session?: ToolsSessionState;
   readonly onSessionChange?: (session: ToolsSessionState) => void;
@@ -179,7 +182,7 @@ function EmergencyInputs({ draft, units, fieldError, setField, patchDraft, press
   return <><SegmentedControl label="Emergency mode" onChange={(value) => setField("emergencyMode", value)} options={EMERGENCY_MODES.map((label) => ({ value: label === EMERGENCY_MODES[0] ? "rock-bottom" : "simplified-bailout", label }))} value={draft.emergencyMode} /><p className="bf-tool-note"><strong>Planning context: {draft.planningMode === "oc" ? "Open circuit" : "CCR"}.</strong> Rock Bottom / Minimum Gas is an OC team check. Simplified Bailout is a CCR single-cylinder schedule check.</p><div className="bf-form-grid">{stressedRmv}<NumberField error={fieldError("teamSize")} disabled={draft.planningMode === "ccr"} label="OC team size" min={1} onChange={(value) => setField("teamSize", value)} value={draft.teamSize} /><DepthField error={fieldError("failureDepthM")} label={`Failure depth (${depthLabel})`} min={0} onChange={(value) => setField("failureDepthM", value)} units={units.depth} valueM={draft.failureDepthM} /></div><div className="bf-segment-editor"><div className="bf-row-header"><h3>Entered emergency schedule</h3><ActionButton onClick={() => patchDraft({ segments: [...draft.segments, { kind: "stop", startDepthM: 6, endDepthM: 6, durationSeconds: 60 }] })} quiet>Add segment</ActionButton></div>{draft.segments.map((segment, index) => <div className="bf-segment-row" key={index}><SelectField label={`Segment ${index + 1} kind`} options={[{ value: "ascent", label: "Ascent" }, { value: "stop", label: "Stop" }]} onChange={(value) => updateSegment(index, { kind: value as "ascent" | "stop" })} value={segment.kind} /><DepthField error={fieldError(`segments.${index}.startDepthM`)} label={`Start depth (${depthLabel})`} min={0} onChange={(value) => updateSegment(index, { startDepthM: value })} units={units.depth} valueM={segment.startDepthM} /><DepthField error={fieldError(`segments.${index}.endDepthM`)} label={`End depth (${depthLabel})`} min={0} onChange={(value) => updateSegment(index, { endDepthM: value })} units={units.depth} valueM={segment.endDepthM} /><NumberField error={fieldError(`segments.${index}.durationSeconds`)} label="Duration (min)" min={0} onChange={(value) => updateSegment(index, { durationSeconds: value * 60 })} value={segment.durationSeconds / 60} /><ActionButton disabled={draft.segments.length <= 1} icon={<DeleteIcon />} onClick={() => patchDraft({ segments: draft.segments.filter((_, current) => current !== index) })} quiet>Remove</ActionButton></div>)}</div>{showCylinder && <div className="bf-form-grid">{capacity}{working}{pressureField("startingPressureBar", "Starting pressure", draft.startingPressureBar, (value) => setField("startingPressureBar", value))}{pressureField("reservePressureBar", "Reserve pressure", draft.reservePressureBar, (value) => setField("reservePressureBar", value))}</div>}</>;
 }
 
-export default function ToolsPage({ units, tanks, tankRevision, planMode = "oc", session: controlledSession, onSessionChange, onRequestPlanPatch }: ToolsPageProps) {
+export default function ToolsPage({ units, tanks, tankRevision, waiting, planMode = "oc", session: controlledSession, onSessionChange, onRequestPlanPatch }: ToolsPageProps) {
   void tankRevision;
   const [uncontrolledSession, setUncontrolledSession] = useState<ToolsSessionState>(createInitialToolsSessionState);
   const session = controlledSession ?? uncontrolledSession;
@@ -243,7 +246,7 @@ export default function ToolsPage({ units, tanks, tankRevision, planMode = "oc",
   const selectTank = (id: string) => {
     const tank = cylinders.find((item) => item.id === id);
     if (!tank) { patchDraft({ tankId: "", tankRevision: undefined, tankName: undefined, tankGasId: undefined, tankGasName: undefined }, true); return; }
-    patchDraft({ tankId: tank.id, tankRevision: tank.revision, tankName: tank.name, tankGasId: tank.gas.id, tankGasName: tank.gas.name, oxygen: tank.gas.oxygen, helium: tank.gas.helium, cylinderWaterVolumeL: tank.waterVolumeL, workingPressureBar: tank.workingPressureBar, startingPressureBar: tank.currentPressureBar, reservePressureBar: tank.minimumPressureBar ?? 0 }, true);
+    patchDraft(tankSnapshot(tank), true);
   };
   const calculateSimple = (): StoredToolResult => {
     const d = draft;
@@ -263,7 +266,9 @@ export default function ToolsPage({ units, tanks, tankRevision, planMode = "oc",
     }
     return calculated.ok ? { value: calculated.value, warnings: calculated.warnings, errors: calculated.errors } : { value: undefined, warnings: calculated.warnings, errors: calculated.errors };
   };
-  const liveResult = isEmergency(session.activeTool) ? (emergencyPending ? undefined : result) : calculateSimple();
+  const showTankBankSource = activeTool.tankBank && !(session.activeTool === "sac-rmv" && draft.sacMode === "surface-volume") && !(session.activeTool === "emergency-gas" && !emergencyHasCylinder);
+  const waitingName = showTankBankSource ? waiting?.get(selectedTankId) : undefined;
+  const liveResult = waitingName !== undefined ? undefined : isEmergency(session.activeTool) ? (emergencyPending ? undefined : result) : calculateSimple();
   const useResult = () => {
     if (!liveResult?.value || emergencyPending) return;
     if (session.activeTool === "best-mix" && planMode === "oc") {
@@ -292,7 +297,6 @@ export default function ToolsPage({ units, tanks, tankRevision, planMode = "oc",
   const hasPlanAction = (session.activeTool === "best-mix" && planMode === "oc") || session.activeTool === "sac-rmv" || (session.activeTool === "emergency-gas" && (d as EmergencyDraft).planningMode === "oc" && planMode === "oc");
   const resultState = emergencyPending ? "updating" : currentResult?.value ? "ready" : "invalid";
   const resultStatus = resultState === "updating" ? "Updating" : resultState === "ready" ? "Live result" : "Check inputs";
-  const showTankBankSource = activeTool.tankBank && !(session.activeTool === "sac-rmv" && d.sacMode === "surface-volume") && !(session.activeTool === "emergency-gas" && !emergencyHasCylinder);
   // By its values too: a cylinder that was deleted and came back counts its revisions from the start.
   const isOlder = (tank: TankRecord) => draft.tankRevision !== undefined && (draft.tankRevision !== tank.revision || draft.oxygen !== tank.gas.oxygen || draft.helium !== tank.gas.helium
     || draft.cylinderWaterVolumeL !== tank.waterVolumeL || draft.workingPressureBar !== tank.workingPressureBar || draft.startingPressureBar !== tank.currentPressureBar || draft.reservePressureBar !== (tank.minimumPressureBar ?? 0));
@@ -305,6 +309,7 @@ export default function ToolsPage({ units, tanks, tankRevision, planMode = "oc",
         : `${tank.name} · ${tank.gas.name} · rev ${tank.revision}`,
     };
   });
+  if (waitingName !== undefined) tankOptions.push({ value: selectedTankId, label: waitingName });
   return <>
     <PageHeader eyebrow={activeTool.category} title={activeTool.name} description={activeTool.purpose} actions={<ActionButton onClick={backToLibrary} quiet>All tools</ActionButton>} />
     <div className="bf-tool-workspace">
@@ -312,7 +317,8 @@ export default function ToolsPage({ units, tanks, tankRevision, planMode = "oc",
         <div onBlurCapture={(event) => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) setTouched((current) => ({ ...current, [session.activeTool]: true })); }}>
           <p className="bf-tool-purpose">Complete the fields below. {session.activeTool === "emergency-gas" ? "The result updates automatically after a short pause." : "The result updates as you edit."} Depth, cylinder pressure, surface gas, and SAC/RMV follow your display settings; PPO₂ and ambient pressure remain bar absolute.</p>
           {showTankBankSource && <SelectField label="Tank Bank source" options={[{ value: "", label: "Manual inputs" }, ...tankOptions]} onChange={selectTank} value={selectedTankId} />}
-          {showTankBankSource && tankDisplayName && <p className="bf-source-note" role="status">Snapshot from Tank Bank: {tankDisplayName}{tankDisplayGas ? ` · ${tankDisplayGas}` : ""}, revision {draft.tankRevision}. Editing sourced fields detaches to Manual.{selectedTank && isOlder(selectedTank) ? ` Tank Bank now rev ${selectedTank.revision}; reselect to refresh.` : ""}</p>}
+          {waitingName !== undefined && <Callout announce title={SYNC.waitingTitle(waitingName)} tone="caution"><p>{SYNC.waitingTool}</p></Callout>}
+          {showTankBankSource && tankDisplayName && waitingName === undefined && <p className="bf-source-note" role="status">Snapshot from Tank Bank: {tankDisplayName}{tankDisplayGas ? ` · ${tankDisplayGas}` : ""}, revision {draft.tankRevision}. Editing sourced fields detaches to Manual.{selectedTank && isOlder(selectedTank) ? ` Tank Bank now rev ${selectedTank.revision}; reselect to refresh.` : ""}</p>}
           {session.activeTool === "emergency-gas" && <SegmentedControl label="Cylinder context" onChange={(value) => setField("cylinderMode", value)} options={(d as EmergencyDraft).planningMode === "ccr" ? [{ value: "single-cylinder", label: "Required cylinder" }] : [{ value: "single-cylinder", label: "Check cylinder" }, { value: "schedule-only", label: "Schedule only" }]} value={(d as EmergencyDraft).cylinderMode} />}
           <ToolInputs draft={d} id={session.activeTool} planMode={planMode} units={units} fieldError={fieldError} setField={setField} patchDraft={patchDraft} pressureField={pressureField} />
         </div>

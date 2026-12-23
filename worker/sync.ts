@@ -16,7 +16,7 @@ import { error, isSameOrigin, json, readJson } from "./http";
 import { currentSession } from "./sessions";
 import { authEnabled, mayLookUp, withinLimit, type Deps } from "./auth";
 import { parseHlc } from "../src/storage/hlc";
-import { ACCOUNT_HEADER, MAX_ACCOUNT_BYTES, MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, MAX_REQUEST_BYTES, PULL_PAGE, PULL_PAGE_BYTES, SMALL_SPARE_BYTES, SYNC_KINDS, TOMBSTONE_KINDS, maxBodyBytes } from "../src/sync/transport";
+import { ACCOUNT_HEADER, MAX_ACCOUNT_BYTES, MAX_ACCOUNT_MARKS, MAX_AHEAD_MS, MAX_CHANGES_PER_PUSH, MAX_REQUEST_BYTES, PULL_PAGE, PULL_PAGE_BYTES, SMALL_SPARE_BYTES, SYNC_KINDS, TOMBSTONE_KINDS, VERSION_BYTES, maxBodyBytes } from "../src/sync/transport";
 import type { PushedChange, Room, SyncKind, SyncPage, SyncRequest, VersionKey } from "../src/sync/transport";
 
 const ID_PATTERN = /^[A-Za-z0-9_:.-]{1,128}$/;
@@ -108,6 +108,12 @@ function repeatedKeys(request: SyncRequest): VersionKey[] {
   return conflicts;
 }
 
+/** Of a push (`sent`), what is no deletion and belongs to no deleted record: what may be stored. */
+const LIVE = `sent.value ->> 'deleted' = 0
+        AND NOT EXISTS (SELECT 1 FROM planner_versions AS gone
+          WHERE gone.user_id = ?1 AND gone.kind = CASE sent.value ->> 'kind' WHEN 'savedPlanState' THEN 'savedPlan' ELSE sent.value ->> 'kind' END
+            AND gone.record_id = sent.value ->> 'id' AND gone.deleted = 1)`;
+
 /** How much the account may hold once this push is stored. */
 function limitFor(changes: readonly PushedChange[], limit: number): number {
   return changes.some((change) => change.kind === "savedPlan" && !change.deleted) ? limit : limit + SMALL_SPARE_BYTES;
@@ -127,47 +133,70 @@ function limitFor(changes: readonly PushedChange[], limit: number): number {
  * written by a request racing this one, sets deleted to 2, which the table's CHECK refuses, so the
  * whole batch rolls back and nothing from this push is stored.
  *
- * Of each deleted record one mark stays. A record the account has nothing of gets one only while the
- * account is less than half full: the mark is there for a device that sends the record late, and
- * marks can never be deleted, so they must not be able to fill the account.
+ * Of each deleted record one mark stays, also of one the account has nothing of: a device that has not
+ * heard of the deletion can still send that record. Marks are not counted as what the account holds, so
+ * a deletion always goes through. So that they cannot pile up for ever, an account keeps the newest
+ * `marks` of them. Only a device that has not synced since that many deletions could miss one.
  *
  * Triggers count what the account takes up, in the same transaction. When that is past `limit` and
  * more than before, the last statement breaks planner_usage's CHECK, and nothing is stored either.
- * So a deletion always goes through: its mark is no larger than what it removes.
  */
-function storing(env: Env, userId: string, request: SyncRequest, now: number, limit: number) {
+function storing(env: Env, userId: string, request: SyncRequest, now: number, limit: number, marks: number) {
   const insert = (which: string) => `INSERT INTO planner_versions (user_id, kind, record_id, hlc, device_id, deleted, body, received_at)
       SELECT ?1, sent.value ->> 'kind', sent.value ->> 'id', sent.value ->> 'hlc', ?3, sent.value ->> 'deleted', sent.value ->> 'body', ?4
       FROM json_each(?2) AS sent WHERE ${which} ORDER BY sent.key
       ON CONFLICT (user_id, kind, record_id, hlc, device_id) DO UPDATE SET
         deleted = CASE WHEN excluded.deleted = planner_versions.deleted AND excluded.body IS planner_versions.body THEN planner_versions.deleted ELSE 2 END`;
-  const changes = JSON.stringify(request.changes);
-  const live = `sent.value ->> 'deleted' = 0
-        AND NOT EXISTS (SELECT 1 FROM planner_versions AS gone
-          WHERE gone.user_id = ?1 AND gone.kind = CASE sent.value ->> 'kind' WHEN 'savedPlanState' THEN 'savedPlan' ELSE sent.value ->> 'kind' END
-            AND gone.record_id = sent.value ->> 'id' AND gone.deleted = 1)`;
-  const known = (kind: string) => `EXISTS (SELECT 1 FROM planner_versions AS known WHERE known.user_id = ?1 AND known.kind = ${kind} AND known.record_id = sent.value ->> 'id')`;
-  const dead = `sent.value ->> 'deleted' = 1
-        AND NOT EXISTS (SELECT 1 FROM planner_versions AS gone
-          WHERE gone.user_id = ?1 AND gone.kind = sent.value ->> 'kind' AND gone.record_id = sent.value ->> 'id' AND gone.deleted = 1)
-        AND (${known("sent.value ->> 'kind'")} OR ${known("CASE sent.value ->> 'kind' WHEN 'savedPlan' THEN 'savedPlanState' END")}
-          OR (SELECT bytes FROM planner_usage WHERE user_id = ?1) < ?5)`;
+  const dead = `NOT EXISTS (SELECT 1 FROM planner_versions AS gone
+          WHERE gone.user_id = ?1 AND gone.kind = sent.value ->> 'kind' AND gone.record_id = sent.value ->> 'id' AND gone.deleted = 1)`;
   const removed = `SELECT stored.seq FROM json_each(?2) AS sent CROSS JOIN planner_versions AS stored
                 ON stored.user_id = ?1 AND stored.kind = sent.value ->> 'kind' AND stored.record_id = sent.value ->> 'id' AND stored.deleted = 0
               UNION ALL
               SELECT stored.seq FROM json_each(?2) AS sent CROSS JOIN planner_versions AS stored
                 ON stored.user_id = ?1 AND stored.kind = CASE sent.value ->> 'kind' WHEN 'savedPlan' THEN 'savedPlanState' END
                   AND stored.record_id = sent.value ->> 'id' AND stored.deleted = 0`;
-  const deletions = JSON.stringify(request.changes.filter((change) => change.deleted));
+  // Deleted twice in one push is deleted once.
+  const deletions = JSON.stringify([...new Map(request.changes.filter((change) => change.deleted).map((change) => [`${change.kind} ${change.id}`, change])).values()]);
   return [
     env.DB.prepare("INSERT INTO planner_usage (user_id, bytes) VALUES (?, 0) ON CONFLICT (user_id) DO UPDATE SET previous = bytes").bind(userId),
-    env.DB.prepare(insert(dead)).bind(userId, changes, request.deviceId, now, limit / 2),
-    env.DB.prepare(insert(live)).bind(userId, changes, request.deviceId, now),
+    ...(request.changes.some((change) => change.deleted) ? [env.DB.prepare(insert(dead)).bind(userId, deletions, request.deviceId, now)] : []),
+    env.DB.prepare(insert(LIVE)).bind(userId, JSON.stringify(request.changes), request.deviceId, now),
     ...(request.changes.some((change) => change.deleted)
-      ? [env.DB.prepare(`DELETE FROM planner_versions WHERE seq IN (${removed})`).bind(userId, deletions)]
+      ? [
+          env.DB.prepare(`DELETE FROM planner_versions WHERE seq IN (${removed})`).bind(userId, deletions),
+          env.DB.prepare(
+            `DELETE FROM planner_versions WHERE seq IN (SELECT oldest.seq FROM planner_versions AS oldest WHERE oldest.user_id = ?1 AND oldest.deleted = 1
+              ORDER BY oldest.seq LIMIT MAX(0, COALESCE((SELECT marks FROM planner_usage WHERE user_id = ?1), 0) - ?2))`,
+          ).bind(userId, marks),
+        ]
       : []),
     env.DB.prepare("UPDATE planner_usage SET bytes = -1 WHERE user_id = ? AND bytes > ? AND bytes > previous").bind(userId, limitFor(request.changes, limit)),
   ];
+}
+
+const usedBytes = async (env: Env, userId: string): Promise<number> =>
+  (await env.DB.prepare("SELECT bytes FROM planner_usage WHERE user_id = ?").bind(userId).first<{ bytes: number }>())?.bytes ?? 0;
+
+/**
+ * Whether a push is past the limit before anything is written: a full account sends the same again
+ * and again, and storing a push only to roll it back is much work for nothing. A push racing this one
+ * can still take the room, so `storing` checks again. One with a deletion makes room, and only
+ * storing it tells how much.
+ */
+async function isPastLimit(env: Env, userId: string, request: SyncRequest, limit: number): Promise<boolean> {
+  if (request.changes.some((change) => change.deleted)) return false;
+  const left = limitFor(request.changes, limit) - await usedBytes(env, userId);
+  const encoder = new TextEncoder();
+  if (request.changes.reduce((sum, { body }) => sum + VERSION_BYTES + encoder.encode(body ?? "").length, 0) <= left) return false;
+  // What is stored already, or belongs to a deleted record, adds nothing.
+  const added = await env.DB.prepare(
+    `SELECT COALESCE(SUM(bytes), 0) AS bytes FROM (
+      SELECT DISTINCT sent.value ->> 'kind', sent.value ->> 'id', sent.value ->> 'hlc', ${VERSION_BYTES} + LENGTH(CAST(sent.value ->> 'body' AS BLOB)) AS bytes
+      FROM json_each(?2) AS sent WHERE ${LIVE}
+        AND NOT EXISTS (SELECT 1 FROM planner_versions AS stored WHERE stored.user_id = ?1 AND stored.kind = sent.value ->> 'kind'
+          AND stored.record_id = sent.value ->> 'id' AND stored.hlc = sent.value ->> 'hlc' AND stored.device_id = ?3))`,
+  ).bind(userId, JSON.stringify(request.changes), request.deviceId).first<{ bytes: number }>();
+  return (added?.bytes ?? 0) > Math.max(0, left);
 }
 
 export async function routeSync(request: Request, env: Env, path: string[], deps: Deps): Promise<Response | null> {
@@ -201,16 +230,20 @@ export async function routeSync(request: Request, env: Env, path: string[], deps
     const conflicts = await conflictingVersions(env, session.userId, parsed);
     if (conflicts.length > 0) return json({ error: "conflicting-version", conflicts }, 409);
     const limit = deps.accountBytes ?? MAX_ACCOUNT_BYTES;
+    const full = async () => {
+      const used = await usedBytes(env, session.userId);
+      const room = { plans: Math.max(0, limit - used), small: Math.max(0, limit + SMALL_SPARE_BYTES - used) } satisfies Room;
+      return json({ error: "storage-full", room }, 507);
+    };
+    if (await isPastLimit(env, session.userId, parsed, limit)) return full();
     try {
-      await env.DB.batch(storing(env, session.userId, parsed, now, limit));
+      await env.DB.batch(storing(env, session.userId, parsed, now, limit, deps.accountMarks ?? MAX_ACCOUNT_MARKS));
     } catch (cause) {
       // One of two CHECKs refused the push. What is stored tells which.
       if (!(cause instanceof Error) || !/CHECK constraint/i.test(cause.message)) throw cause;
       const conflicts = await conflictingVersions(env, session.userId, parsed);
       if (conflicts.length > 0) return json({ error: "conflicting-version", conflicts }, 409);
-      const used = (await env.DB.prepare("SELECT bytes FROM planner_usage WHERE user_id = ?").bind(session.userId).first<{ bytes: number }>())?.bytes ?? 0;
-      const room = { plans: Math.max(0, limit - used), small: Math.max(0, limit + SMALL_SPARE_BYTES - used) } satisfies Room;
-      return json({ error: "storage-full", room }, 507);
+      return full();
     }
   }
 
