@@ -1293,6 +1293,34 @@ describe("a full account", () => {
     expect(phone.library.asides()).toEqual([]);
   });
 
+  it("asks about no pressure that its own later one replaced, whose answer was lost", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    world.now += 1_000;
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(180) }));
+    expect(await tablet.sync()).toBe("done");
+    world.now += 1_000;
+    phone.accountId = "account-2";
+    expect(await phone.sync()).toBe("other-account");
+    phone.accountId = "account-1";
+    fill(id, 155)();
+    expect(await phone.sync()).toBe("done");
+    const { unclaimedChanges } = await phone.library.database!.overview();
+    await phone.library.database!.claim("account-1", unclaimedChanges);
+    fill(id, 100)();
+    phone.network = async (send) => { await send(); return offline(); };
+    expect(await phone.sync()).toBe("offline");
+    phone.network = (send) => send();
+    phone.skew = 3_600_000;
+    fill(id, 60)();
+    expect(await phone.sync()).toBe("clock");
+    phone.skew = 0;
+    expect(await phone.sync()).toBe("done");
+    await tablet.sync();
+    expect([phone, tablet].map((device) => value(device.library.tankBank.get(id))?.currentPressureBar)).toEqual([60, 60]);
+    expect(phone.library.asides()).toEqual([]);
+  });
+
   it("asks when a copy of this browser's profile changed the pressure meanwhile, though it has the same id", async () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);
