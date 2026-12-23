@@ -255,12 +255,13 @@ export default function App({ library, libraryError, onRestore }: {
   if (usedPlanPins !== planPins) setPlanPins(usedPlanPins);
   const usedCavePins = pinsInUse(cavePins, usedInCave);
   if (usedCavePins !== cavePins) setCavePins(usedCavePins);
-  const usedPlanReplaced = pinsInUse(planReplaced, usedInPlan);
-  if (usedPlanReplaced !== planReplaced) setPlanReplaced(usedPlanReplaced);
-  const usedCaveReplaced = pinsInUse(caveReplaced, usedInCave);
-  if (usedCaveReplaced !== caveReplaced) setCaveReplaced(usedCaveReplaced);
   const pinnedInPlan = useMemo(() => pinnedRecords(usedPlanPins), [usedPlanPins]);
   const pinnedInCave = useMemo(() => pinnedRecords(usedCavePins), [usedCavePins]);
+  // Reads the uses afresh: with those from above, the compiler takes the pins for changed here.
+  const usedPlanReplaced = pinsInUse(planReplaced, cylindersIn(planDraft));
+  if (usedPlanReplaced !== planReplaced) setPlanReplaced(usedPlanReplaced);
+  const usedCaveReplaced = pinsInUse(caveReplaced, cylindersIn(caveSession.draft));
+  if (usedCaveReplaced !== caveReplaced) setCaveReplaced(usedCaveReplaced);
   const used = useRef({ plan: usedInPlan, cave: usedInCave });
   useEffect(() => { used.current = { plan: usedInPlan, cave: usedInCave }; });
   useEffect(() => {
