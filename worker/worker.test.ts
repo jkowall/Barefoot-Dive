@@ -1195,3 +1195,104 @@ describe("sync transport", () => {
     expect(touches.filter((line) => line.startsWith("SCAN") || line.endsWith("(user_id=?)"))).toEqual([]);
   });
 });
+
+describe("a recent sign-in", () => {
+  /** The whole trip to Google that confirms the account of the session `shown`. */
+  async function confirmWithGoogle(browser: Browser, subject: string, shown: string, before: () => Promise<unknown> = async () => undefined): Promise<Response> {
+    const start = await browser.request(`/api/auth/google/start?confirm=1&session=${shown}`);
+    if (start.status !== 302) return start;
+    const authorize = new URL(start.headers.get("location")!);
+    expect(authorize.href).not.toContain(shown);
+    await before();
+    nextGoogleToken = () => google.sign(idClaims("https://accounts.google.com", "google-client", subject, authorize.searchParams.get("nonce")!));
+    return browser.request(`/api/auth/google/callback?state=${authorize.searchParams.get("state")}&code=auth-code`);
+  }
+  const count = (table: string) => (db.raw.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  const confirmed = async (browser: Browser) => ((await (await browser.request("/api/auth/session")).json()) as { confirmed?: boolean }).confirmed;
+
+  it("is needed to link a method and to delete the account, and for nothing else", async () => {
+    const browser = new Browser();
+    await browser.signInWithGoogle("g-1");
+    clock += 600_000;
+    expect(await confirmed(browser)).toBe(true);
+    clock += 1;
+    expect(await confirmed(browser)).toBe(false);
+    const refused = await browser.write("/api/account", "DELETE");
+    expect([refused.status, await refused.json()]).toEqual([403, { error: "confirm-first" }]);
+    expect(outcome(await browser.request(await browser.startPath("apple", true)))).toBe("confirm-first");
+    expect([count("users"), count("identities"), count("oauth_transactions")]).toEqual([1, 1, 0]);
+    expect((await browser.write("/api/auth/signout", "POST")).status).toBe(200);
+  });
+
+  it("puts a new session in the old one's place, and then the account can be deleted", async () => {
+    const browser = new Browser();
+    await browser.signInWithGoogle("g-1");
+    const old = await browser.sessionId();
+    clock += 86_400_000;
+    expect(outcome(await confirmWithGoogle(browser, "g-1", old))).toBe("confirmed");
+    expect(await browser.sessionId()).not.toBe(old);
+    expect([await confirmed(browser), count("sessions"), count("users")]).toEqual([true, 1, 1]);
+    expect(outcome(await browser.signInWithApple("a-1", true))).toBe("linked");
+    expect((await browser.write("/api/account", "DELETE")).status).toBe(200);
+    expect(count("users")).toBe(0);
+  });
+
+  it("is not given by another account's sign-in, nor by one nobody has, and makes no account", async () => {
+    const [browser, other] = [new Browser(), new Browser()];
+    await other.signInWithGoogle("g-2");
+    await browser.signInWithGoogle("g-1");
+    const shown = await browser.sessionId();
+    clock += 86_400_000;
+    for (const subject of ["g-2", "g-new"]) expect(outcome(await confirmWithGoogle(browser, subject, shown))).toBe("confirm-other");
+    expect([await browser.sessionId(), await confirmed(browser), count("users"), count("sessions")]).toEqual([shown, false, 2, 2]);
+  });
+
+  it("is started only for the session shown, and not given once that one has ended", async () => {
+    const browser = new Browser();
+    await browser.signInWithGoogle("g-1");
+    const shown = await browser.sessionId();
+    expect(outcome(await confirmWithGoogle(browser, "g-1", `${shown}x`))).toBe("session-changed");
+    expect(outcome(await confirmWithGoogle(new Browser(), "g-1", shown))).toBe("signed-out");
+    expect(outcome(await confirmWithGoogle(browser, "g-1", shown, () => browser.write("/api/auth/signout", "POST")))).toBe("confirm-other");
+    expect(count("sessions")).toBe(0);
+  });
+
+  /** The database, with `first` done just before the statements that match. */
+  const racingDb = (match: RegExp, first: () => void): Env["DB"] => ({
+    prepare: (sql: string) => {
+      if (match.test(sql)) first();
+      return db.prepare(sql);
+    },
+    batch: (statements: Parameters<Env["DB"]["batch"]>[0]) => db.batch(statements),
+  }) as Env["DB"];
+
+  it("brings back no session, and links nothing, when the session is ended at the last moment", async () => {
+    const browser = new Browser();
+    await browser.signInWithGoogle("g-1");
+    browser.setEnv(makeEnv({ DB: racingDb(/INSERT INTO sessions/, () => { db.raw.exec("DELETE FROM sessions"); }) }));
+    expect(outcome(await confirmWithGoogle(browser, "g-1", await browser.sessionId()))).toBe("confirm-other");
+    expect(count("sessions")).toBe(0);
+    browser.setEnv(makeEnv());
+    await browser.signInWithGoogle("g-1");
+    browser.setEnv(makeEnv({ DB: racingDb(/INTO identities/, () => { db.raw.exec("DELETE FROM sessions"); }) }));
+    expect(outcome(await browser.signInWithApple("a-1", true))).toBe("signed-out");
+    expect(count("identities")).toBe(1);
+  });
+
+  it("leaves one session when the old one cannot be deleted, and nothing of a sign-in under way when the account is", async () => {
+    const browser = new Browser();
+    await browser.signInWithGoogle("g-1");
+    const shown = await browser.sessionId();
+    db.raw.exec("CREATE TRIGGER stuck BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'stuck'); END");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(outcome(await confirmWithGoogle(browser, "g-1", shown))).toBe("uncertain");
+    logged.mockRestore();
+    expect([await browser.sessionId(), count("sessions")]).toEqual([shown, 1]);
+    db.raw.exec("DROP TRIGGER stuck");
+    await new Browser().request("/api/auth/google/start");
+    await browser.request(`/api/auth/google/start?confirm=1&session=${shown}`);
+    expect(count("oauth_transactions")).toBe(2);
+    expect((await browser.write("/api/account", "DELETE")).status).toBe(200);
+    expect(count("oauth_transactions")).toBe(1);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SESSION_HEADER, createAccountClient, listIsFor, startUrl, type FetchLike } from "./client";
+import { confirmUrl, SESSION_HEADER, createAccountClient, listIsFor, startUrl, type FetchLike } from "./client";
 
 interface Call {
   readonly url: string;
@@ -116,7 +116,11 @@ describe("answers", () => {
       "GET /api/auth/session": () => json({ signedIn: true, sessionId: "s1", accountId: "a1", providers: ["apple", "google"] }),
       "GET /api/account/sessions": () => json({ sessions: [{ id: "s1", app: "planner", client: "web", createdAt: 1, lastSeenAt: 2, expiresAt: 3, current: true }, { id: "s2", client: "web", createdAt: 1, lastSeenAt: 2, expiresAt: 3, current: false }] }),
     });
-    expect(await client.session()).toEqual({ ok: true, value: { signedIn: true, sessionId: "s1", accountId: "a1", providers: ["apple", "google"] } });
+    expect(await client.session()).toEqual({ ok: true, value: { signedIn: true, sessionId: "s1", accountId: "a1", confirmed: true, providers: ["apple", "google"] } });
+    const old = stand({ "GET /api/auth/session": () => json({ signedIn: true, sessionId: "s1", accountId: "a1", confirmed: false, providers: [] }), "DELETE /api/account": () => json({ error: "confirm-first" }, 403) }).client;
+    expect(await old.session()).toMatchObject({ value: { confirmed: false } });
+    expect(await old.deleteAccount("s1")).toEqual({ ok: false, failure: "confirm-first" });
+    expect(confirmUrl("google", "s1")).toBe("/api/auth/google/start?confirm=1&session=s1");
     expect(await client.sessions()).toEqual({ ok: true, value: [{ id: "s1", app: "planner", client: "web", createdAt: 1, lastSeenAt: 2, expiresAt: 3, current: true }, { id: "s2", app: null, client: "web", createdAt: 1, lastSeenAt: 2, expiresAt: 3, current: false }] });
   });
 
