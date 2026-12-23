@@ -211,7 +211,8 @@ test("a cylinder is checked by the diver when the account changed before everyth
   await expect(dialog.getByText("Correct “Left twin” in Tank Bank")).toHaveCount(0);
 });
 
-test("a gas-only plan and a tool stop trusting a cylinder that waits for the diver, and take what they say is right", async ({ page, context }) => {
+/** A gas-only plan and a tool that took “Left twin”, which the diver then called wrong. */
+async function callWrong(page: Page, context: BrowserContext): Promise<{ readonly dialog: Locator; readonly source: Locator; readonly result: Locator; readonly doubt: Locator }> {
   const state = server();
   await connect(context, state);
   await page.goto("/");
@@ -242,17 +243,24 @@ test("a gas-only plan and a tool stop trusting a cylinder that waits for the div
   await dialog.getByRole("button", { name: "They are wrong" }).click();
   await expect(dialog.getByText("Correct “Left twin” in Tank Bank")).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();
+  return { dialog, source, result, doubt: page.getByText("The values of “Left twin” may be wrong") };
+}
 
-  const doubt = page.getByText("The values of “Left twin” may be wrong");
+test("a gas-only plan and a tool stop trusting a cylinder that waits for the diver, and take what they say is right", async ({ page, context }) => {
+  const { dialog, result, doubt } = await callWrong(page, context);
   await expect(doubt).toBeVisible();
   await expect(result).toHaveText("Check inputs");
   await nav(page, "Plan");
   await expect(doubt).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check the cylinder first" })).toBeDisabled();
   await nav(page, "Tank bank");
   const record = page.locator(".bf-record");
   await expect(record).toContainText("Minimum pressure:");
   await record.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(record.getByRole("button", { name: "They are right" })).toBeDisabled();
+  await openAccount(page);
+  await expect(dialog.getByRole("button", { name: "They are right" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("spinbutton", { name: /O₂|Oxygen/ }).first().fill("25");
   await page.getByRole("button", { name: "Save cylinder" }).click();
   await record.getByRole("button", { name: "They are right" }).click();
@@ -263,6 +271,27 @@ test("a gas-only plan and a tool stop trusting a cylinder that waits for the div
   await nav(page, "Tools");
   await expect(result).toHaveText("Live result");
   await expect(page.getByRole("spinbutton", { name: "O₂ fraction (%)" })).toHaveValue("25");
+});
+
+test("deleting a cylinder that was called wrong does not make its values right again", async ({ page, context }) => {
+  const { source, result, doubt } = await callWrong(page, context);
+  await nav(page, "Tank bank");
+  await page.getByRole("button", { name: "More actions for Left twin" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: "Delete cylinder" }).click();
+  await expect(page.locator(".bf-record")).toHaveCount(0);
+  await nav(page, "Tools");
+  await expect(doubt).toBeVisible();
+  await expect(result).toHaveText("Check inputs");
+  await source.selectOption("");
+  await expect(doubt).toHaveCount(0);
+  await expect(result).toHaveText("Live result");
+  await nav(page, "Plan");
+  await expect(doubt).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check the cylinder first" })).toBeDisabled();
+  await page.getByRole("button", { name: "I have checked them, use them" }).click();
+  await expect(doubt).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Calculate plan" })).toBeEnabled();
 });
 
 test("another tab shows a change at once and keeps its plan as it was", async ({ page, context }) => {

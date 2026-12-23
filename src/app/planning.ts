@@ -168,7 +168,7 @@ export function withGasPlanning(
   return withEachGas({ ...draft, gasPlanning }, (gas) => {
     const tank = usableTank(tanks, gas);
     if (tank === undefined) return gas;
-    const copied = carriedFrom(tank, gas);
+    const copied = carriedFrom(tank);
     return { ...gas, ...copied, copied };
   });
 }
@@ -181,14 +181,20 @@ export function withGasPlanning(
 export function withCurrentGases(draft: PlanDraft, cylinders: { readonly has: (id: string) => boolean }, tanks: readonly TankRecord[]): PlanDraft {
   if (draft.gasPlanning !== "gas-only") return draft;
   return withEachGas(draft, (gas) => {
-    const tank = gas.cylinderId !== undefined && cylinders.has(gas.cylinderId) ? usableTank(tanks, gas) : undefined;
+    // An archived one too: the plan calculates with what it copied, and that has to be right.
+    const tank = gas.cylinderId !== undefined && cylinders.has(gas.cylinderId) ? tanks.find(({ id }) => id === gas.cylinderId) : undefined;
     if (tank === undefined || gas.copied === undefined) return gas;
-    const now = carriedFrom(tank, gas);
+    const now = carriedFrom(tank);
     const mixChanged = gas.copied.oxygenPercent !== undefined && (now.oxygenPercent !== gas.oxygenPercent || now.heliumPercent !== gas.heliumPercent);
     const names = Object.keys({ ...gas.copied, ...(mixChanged ? { name: now.name } : {}) });
     const copied = Object.fromEntries(names.map((name) => [name, now[name as keyof typeof now]])) as CopiedGas;
     return { ...gas, ...copied, copied };
   });
+}
+
+/** The diver answers for what the plan copied of these cylinders, which are gone: it is theirs from now on. */
+export function withoutCopies(draft: PlanDraft, cylinders: { readonly has: (id: string) => boolean }): PlanDraft {
+  return withEachGas(draft, (gas) => (gas.cylinderId !== undefined && cylinders.has(gas.cylinderId) ? { ...gas, cylinderId: undefined, copied: undefined } : gas));
 }
 
 /** What of a gas is still a copy once another mix is put in its place: the PPO₂ limit, while the cylinder stays the same. */
@@ -215,12 +221,14 @@ export function withTyped<K extends keyof GasDraft>(gas: GasDraft, key: K, value
 const usableTank = (tanks: readonly TankRecord[], { cylinderId }: GasDraft): TankRecord | undefined =>
   cylinderId ? tanks.find((candidate) => candidate.id === cylinderId && !candidate.archived) : undefined;
 
-function carriedFrom(tank: TankRecord, gas: GasDraft) {
+function carriedFrom(tank: TankRecord) {
   const percent = (value: number) => Math.round(value * 100 * 1e6) / 1e6;
+  const [oxygen, helium] = [percent(tank.gas.oxygen), percent(tank.gas.helium)];
   return {
-    name: tank.gas.name || gas.name,
-    oxygenPercent: percent(tank.gas.oxygen),
-    heliumPercent: percent(tank.gas.helium),
+    // Never the name of the mix that was here before.
+    name: tank.gas.name.trim() || (tank.gas.helium > 0 ? `Tx${Math.round(oxygen)}/${Math.round(helium)}` : `O₂ ${Math.round(oxygen)}%`),
+    oxygenPercent: oxygen,
+    heliumPercent: helium,
     maximumPPO2Bar: tank.maximumPPO2,
   };
 }
