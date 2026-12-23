@@ -57,7 +57,7 @@ export type SyncState = {
   readonly cursor: number;
   readonly syncedAt?: number;
   /** The browser is signed in to another account. What is changed meanwhile is not sent before the diver says so. */
-  readonly elsewhere?: true;
+  readonly elsewhere?: string;
   /** Part of what the server had is here, put aside, and the rest is still to come. */
   readonly incomplete?: true;
   /** The last answer that came was not the last one there is. */
@@ -293,7 +293,7 @@ export class RecordDatabase {
    */
   private async queue(tx: IDBTransaction, state: SyncState, made: OutboxEntry, fresh = false): Promise<void> {
     const others = fresh ? [] : (await this.outbox(tx)).filter((other) => other.id === made.id);
-    const unclaimed = state.elsewhere === true || others.some((other) => other.unclaimed === true);
+    const unclaimed = state.elsewhere !== undefined || others.some((other) => other.unclaimed === true);
     let entry = made;
     for (const other of others) {
       if (other.kind !== made.kind || made.body === undefined || other.body === undefined || other.refused !== undefined || (other.unclaimed === true) !== unclaimed) continue;
@@ -476,24 +476,26 @@ export class RecordDatabase {
    * it. A deletion was made for the account of its time, so it is not carried to another one: there
    * it would delete a record the diver only asked to add to. On finding another account, whatever
    * is not sent yet waits for the diver: nobody knows since when that one has been signed in.
-   * `asked`: the server just said that this account is signed in. Only that ends such a wait.
+   * `known`: the note of another account that was here before the server was asked and said that this
+   * one is signed in. Only that ends such a wait: with a later note, the answer may be out of date.
    */
-  public beginAccount(accountId: string, replace: boolean, asked = true): Promise<"started" | "continued" | "other-account"> {
+  public beginAccount(accountId: string, replace: boolean, known?: string): Promise<"started" | "continued" | "other-account" | "ask-again"> {
     return this.transaction("readwrite", async (tx) => {
       const state = await this.syncState(tx);
       const meta = tx.objectStore("meta");
       if (state?.accountId === accountId) {
         if (state.elsewhere) {
-          if (!asked) return "other-account";
+          if (state.elsewhere !== known) return "ask-again";
           const back = { ...state };
-          delete (back as { elsewhere?: true }).elsewhere;
+          delete (back as { elsewhere?: string }).elsewhere;
           meta.put(back, "sync");
         }
         return "continued";
       }
       if (state !== undefined && !replace) {
+        // A new note each time, so that an answer from before this one ends nothing.
+        meta.put({ ...state, elsewhere: newDeviceId() } satisfies SyncState, "sync");
         if (!state.elsewhere) {
-          meta.put({ ...state, elsewhere: true } satisfies SyncState, "sync");
           for (const entry of await this.outbox(tx)) if (entry.refused === undefined) tx.objectStore("outbox").put({ ...entry, unclaimed: true } satisfies OutboxEntry);
         }
         return "other-account";

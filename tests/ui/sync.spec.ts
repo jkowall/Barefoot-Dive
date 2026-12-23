@@ -18,7 +18,9 @@ interface Server {
 }
 const server = (): Server => ({ sync: true, accountId: "a-1", signedIn: true, versions: [], calls: [], offline: false });
 
-async function connect(context: BrowserContext, state: Server): Promise<void> {
+/** `noticeRead`: as on a device where the diver read, before they signed in, what syncing does. */
+async function connect(context: BrowserContext, state: Server, noticeRead = state.signedIn): Promise<void> {
+  if (noticeRead) await context.addInitScript(() => localStorage.setItem("barefoot-planner:sync-notice-shown", "true"));
   await context.addInitScript(() => localStorage.setItem("barefoot-dive:safety-acknowledged", "true"));
   await context.route("**/api/**", async (route) => {
     const request = route.request();
@@ -96,6 +98,19 @@ test("sync starts by itself once signed in, and the sign-in says what that does"
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: /^Menu/ }).click();
   await expect(menu(page).getByRole("button", { name: /^Account/ })).toContainText(/Synced /);
+});
+
+test("somebody signed in already reads what syncing does before it starts, whatever the address says", async ({ page, context }) => {
+  const state = server();
+  await connect(context, state, false);
+  await page.goto("/?account=signed-in");
+  const dialog = account(page);
+  await expect(dialog).toContainText("Sync is not a backup.");
+  await expect(dialog.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  expect(state.calls).not.toContain("/api/sync");
+  await dialog.getByRole("button", { name: "Sync now" }).click();
+  await expect(dialog.getByText("Waiting to be sent")).toBeVisible();
+  await expect.poll(() => state.calls).toContain("/api/sync");
 });
 
 test("with sync off on the server, the dialog says as before that nothing is copied", async ({ page, context }) => {

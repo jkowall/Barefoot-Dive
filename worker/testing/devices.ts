@@ -67,7 +67,8 @@ export class Device {
       this.sent.push(...(JSON.parse(init!.body as string) as SyncRequest).changes);
       return this.network(() => this.world.send(init!, this.cookie));
     };
-    const { kind } = await runSync({ store: this.library.database!, call: createSyncCall({ fetch: post }), accountId: this.accountId, ...options, changed: this.library.arrived });
+    const known = (await this.library.database!.overview()).state?.elsewhere;
+    const { kind } = await runSync({ store: this.library.database!, call: createSyncCall({ fetch: post }), accountId: this.accountId, ...(known === undefined ? {} : { known }), ...options, changed: this.library.arrived });
     // As the screens do once the device syncs.
     this.library.tellsOfSync((await this.library.database!.overview()).state !== undefined);
     return kind;

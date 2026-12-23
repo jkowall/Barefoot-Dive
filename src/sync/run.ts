@@ -28,8 +28,8 @@ export type SyncRunOptions = {
   readonly accountId: string;
   /** The diver chose to add this device's records to this account though it last synced with another. */
   readonly replace?: boolean;
-  /** False when the last sync went well and the session was not asked for again. */
-  readonly asked?: boolean;
+  /** The note of another account that was here before the session was read. None when it was not read. */
+  readonly known?: string;
   /** Called with the records each answer changed, so this tab and the others read them again. */
   readonly changed: (keys: readonly RecordKey[]) => Promise<void>;
   /** Called once this device has a new account to sync with, before anything is sent: from then on a deletion reaches further. */
@@ -49,12 +49,13 @@ export async function runSync(options: SyncRunOptions): Promise<SyncResult> {
   }
 }
 
-async function run({ store, call, accountId, replace = false, asked = true, changed, started = () => undefined, progress = () => undefined, stopped = () => false }: SyncRunOptions): Promise<SyncResult> {
+async function run({ store, call, accountId, replace = false, known, changed, started = () => undefined, progress = () => undefined, stopped = () => false }: SyncRunOptions): Promise<SyncResult> {
   // The diver may have signed out here while the account was asked for: then the device is not tied to it.
   if (stopped()) return { kind: "stopped" };
-  const begun = await store.beginAccount(accountId, replace, asked);
-  // Another tab met another account since: now the server has to say which one is signed in.
-  if (begun === "other-account") return { kind: asked ? "other-account" : "account-changed" };
+  const begun = await store.beginAccount(accountId, replace, known);
+  if (begun === "other-account") return { kind: "other-account" };
+  // Another tab met another account since: the server has to say again which one is signed in.
+  if (begun === "ask-again") return { kind: "account-changed" };
   if (begun === "started") {
     // What waited of the account before is in the records now.
     await changed([]);

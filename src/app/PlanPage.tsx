@@ -69,6 +69,7 @@ import {
   type ReserveDraft,
   type TankBankSnapshot,
   type UnavailableTankSource,
+  nameOfCopy,
 } from "./planning";
 import { NO_PINNED, withPins, type PinnedTanks } from "./pinnedTanks";
 import { PlanResultView, type ReviewGasSwitch } from "./PlanResultView";
@@ -250,7 +251,7 @@ function GasEditor({
     {open && included && !gasOnly && unavailable && <UnavailableSourceNotice
       onDetach={() => {
         // The notice lists what the gas then has, so that is the diver's answer. Of an archived cylinder Tank Bank still knows better.
-        onChange({ ...value, cylinderId: undefined, copied: unavailable.reason === "archived" ? value.copied : undefined });
+        onChange({ ...value, cylinderId: undefined, copied: unavailable.reason === "archived" ? value.copied : nameOfCopy(value) });
         // The detach button leaves with the notice; keep keyboard focus on this gas's source control.
         sourceRef.current?.focus();
       }}
