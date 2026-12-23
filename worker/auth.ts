@@ -35,7 +35,7 @@ import type { Env, RateLimit } from "./env";
 import { randomToken, sha256Base64Url, timingSafeEqual } from "./encoding";
 import { error, hostCookie, isFromElsewhere, isSameOrigin, json, readCookie, readLimitedText, redirect } from "./http";
 import { appleIdentity, authorizeUrl, clientId, googleIdentity, isProviderName, type ProviderName } from "./providers";
-import { SESSION_COOKIE, createSession, currentSession, type Session } from "./sessions";
+import { SESSION_APP, SESSION_COOKIE, createSession, currentSession, type Session } from "./sessions";
 
 export interface Deps {
   readonly now: () => number;
@@ -241,8 +241,8 @@ async function finish(env: Env, provider: ProviderName, subject: string, linkSes
   if (linkSessionId !== null) {
     // The session that started the link must still be signed in. Apple's cross-site POST carries no
     // session cookie, so the session is checked by the ID the transaction recorded.
-    const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?")
-      .bind(linkSessionId, now)
+    const session = await env.DB.prepare("SELECT user_id FROM sessions WHERE id = ? AND expires_at > ? AND (app = ? OR app IS NULL)")
+      .bind(linkSessionId, now, SESSION_APP)
       .first<{ user_id: string }>();
     if (session === null) return backToApp(env, "signed-out", []);
     const userId = session.user_id;
@@ -389,13 +389,14 @@ export async function routeAuth(request: Request, env: Env, path: string[], deps
   if (first === undefined && method === "DELETE") return deleteAccount(env, session);
   if (first === "sessions" && second === undefined && method === "GET") {
     const { results } = await env.DB.prepare(
-      "SELECT id, client, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC",
+      "SELECT id, app, client, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC",
     )
       .bind(session.userId, now)
-      .all<{ id: string; client: string; created_at: number; last_seen_at: number; expires_at: number }>();
+      .all<{ id: string; app: string | null; client: string; created_at: number; last_seen_at: number; expires_at: number }>();
     return json({
       sessions: results.map((row) => ({
         id: row.id,
+        app: row.app,
         client: row.client,
         createdAt: row.created_at,
         lastSeenAt: row.last_seen_at,

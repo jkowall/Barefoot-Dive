@@ -37,7 +37,7 @@ function signedInAccount(): FakeAccount {
     available: ["google", "apple"],
     sessions: [
       { id: "s-this", client: "web", createdAt: now - 2 * DAY, lastSeenAt: now - 3_600_000, expiresAt: now + 88 * DAY, current: true },
-      { id: "s-other", client: "web", createdAt: now - 10 * DAY, lastSeenAt: now - 5 * DAY, expiresAt: now + 80 * DAY, current: false },
+      { id: "s-other", app: "blender", client: "web", createdAt: now - 10 * DAY, lastSeenAt: now - 5 * DAY, expiresAt: now + 80 * DAY, current: false },
     ],
     calls: [],
   };
@@ -256,6 +256,7 @@ test("signed in: linked methods, sessions with the current one marked, ending an
   await expect(sessions).toHaveCount(2);
   await expect(sessions.filter({ hasText: "Planner, this browser" })).toHaveCount(1);
   await expect(sessions.filter({ hasText: "Planner, this browser" }).getByRole("button")).toHaveCount(0);
+  await expect(sessions.filter({ hasText: "Blender" })).toHaveCount(1);
   await sessions.filter({ hasNotText: "Planner, this browser" }).getByRole("button", { name: "End this session" }).click();
   await expect(account.getByRole("alert")).toHaveText(/The session is ended\./);
   await expect(account.getByRole("listitem").filter({ hasText: "Last used" })).toHaveCount(1);
