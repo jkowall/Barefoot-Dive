@@ -96,7 +96,7 @@ const MAKE_ROOM = "To make room, delete saved plans you no longer need. That del
 /** What a full account did not take. A cylinder is named first: elsewhere its old pressure can look right. */
 export const fullWords = (waiting: readonly string[]): string => (waiting.includes("cylinder")
   ? `Your account is full, and changes to your cylinders were not sent. Your other devices may show earlier gases and pressures, so check each cylinder there before you plan with it. ${MAKE_ROOM}`
-  : waiting.includes("savedPlan") ? `Your account has no room for more saved plans, so some stay on this device only. Your cylinders were sent. ${MAKE_ROOM}` : SYNC_OUTCOMES.full);
+  : waiting.includes("savedPlan") ? `Your account has no room for more saved plans, so some stay on this device only. ${MAKE_ROOM}` : SYNC_OUTCOMES.full);
 
 /** How the last sync ended, when it did not finish. */
 export const SYNC_OUTCOMES: Readonly<Record<Exclude<SyncOutcome, "done" | "stopped">, string>> = {

@@ -1054,7 +1054,8 @@ describe("a full account", () => {
     const { id } = value(phone.library.tankBank.create(tank()));
     await settle(phone, tablet);
     world.accountBytes = -5_000_000;
-    value(phone.library.tankBank.create(tank("Waits")));
+    // More than the deletion gives back.
+    for (const name of ["Waits", "Waits too"]) value(phone.library.tankBank.create(tank(name)));
     expect(await phone.sync()).toBe("full");
     value(phone.library.tankBank.delete(id));
     expect(await phone.sync()).toBe("full");
@@ -1087,5 +1088,31 @@ describe("a full account", () => {
     await tablet.sync();
     expect(tablet.shown().cylinders).toEqual([]);
   });
-  const held = () => world.rows().reduce((sum, row) => sum + 512 + (row.body?.length ?? 0), 0);
+
+  it("sends a cylinder before the settings once a deletion makes room for one of them", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    const other = value(phone.library.tankBank.create(tank("Goes")));
+    await settle(phone, tablet);
+    world.accountBytes = held() - 5_000_000;
+    phone.library.savePreferences({ depth: "imperial", pressure: "psi", cylinderCapacity: "imperial" }, { depth: "metric", pressure: "bar", cylinderCapacity: "metric" });
+    value(phone.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    value(phone.library.tankBank.delete(other.id));
+    const size = held() / 2;
+    world.accountBytes = held() - size + 900 - 5_000_000;
+    expect(await phone.sync()).toBe("full");
+    expect((await phone.library.database!.overview()).waitingKinds).toEqual(["settings"]);
+  });
+
+  it("keeps a deletion of what the account never had, so that a late device does not bring it back", async () => {
+    const { id } = value(phone.library.tankBank.create(tank()));
+    await settle(phone, tablet);
+    world.accountBytes = -5_000_000;
+    value(tablet.library.tankBank.edit(id, { currentPressureBar: barGauge(65) }));
+    value(phone.library.tankBank.delete(id));
+    expect(await phone.sync()).toBe("done");
+    expect(await tablet.sync()).toBe("done");
+    expect([phone.shown().cylinders, tablet.shown().cylinders]).toEqual([[], []]);
+  });
+
+  const held = () => world.rows().reduce((sum, row) => sum + (row.deleted ? 0 : 512 + (row.body?.length ?? 0)), 0);
 });
